@@ -107,6 +107,25 @@ const { disputesForAdmin, decideDispute, REASONS: DISPUTE_REASONS } = require('.
 const support = require('./_support');
 const lookup = require('./_admin-lookup');
 const migrations = require('./_migrations');
+
+// occasion_overrides rows → the shape aerva-occasions.js merges over its
+// own table. A row carries only what DIFFERS from the code, so a null
+// column means "leave the file's value alone" rather than "set it to
+// nothing" — hence the explicit null checks rather than a spread.
+function occasionOverrides(rows) {
+  const out = {};
+  for (const r of rows || []) {
+    const o = {};
+    if (r.dates && Object.keys(r.dates).length) o.dates = r.dates;
+    if (r.off) o.off = true;
+    if (r.accent) o.accent = r.accent;
+    if (r.wash) o.wash = r.wash;
+    if (r.before_days != null) o.before = r.before_days;
+    if (r.after_days != null) o.after = r.after_days;
+    out[r.id] = o;
+  }
+  return out;
+}
 const actions = require('./_support-actions');
 const priceReview = require('./_price-review');
 const { ENV: AERVA_ENV, IS_UAT: IS_UAT_ENV } = require('./_env');
@@ -1168,6 +1187,43 @@ module.exports = async (req, res) => {
     }
   }
 
+  // ---- Admin → Occasions (aerva-occasions.js) ----
+  // The dates the site dresses for. The code holds them; this screen
+  // corrects one, switches an occasion off, or adds a year — without a
+  // deploy. Both Eids depend on the moon being sighted, so theirs are the
+  // dates most likely to need it, which is why this exists at all.
+  //
+  // GET ?occasions=1 · POST { saveOccasion: { id, dates?, off?, accent?, wash?, before?, after? } }
+  if (req.method === 'GET' && req.query.occasions === '1') {
+    try {
+      const OCC = require('../aerva-occasions.js');
+      let rows = [];
+      try { rows = await sql`SELECT * FROM occasion_overrides`; }
+      catch (e) { require('./_not-migrated').skipIfMissing(e, 'reading occasion overrides'); }
+      const by = Object.fromEntries(rows.map(r => [r.id, r]));
+      const thisYear = new Date().getUTCFullYear();
+      const years = [thisYear, thisYear + 1, thisYear + 2, thisYear + 3];
+      const list = OCC.OCCASIONS.map(o => {
+        const r = by[o.id];
+        const merged = Object.assign({}, o, r ? { dates: Object.assign({}, o.dates || {}, r.dates || {}) } : {});
+        const dates = {};
+        for (const y of years) dates[y] = OCC.dateFor(merged, y);
+        return {
+          id: o.id, name: o.name, fixed: !!(o.month && o.day), dates,
+          overridden: !!r, off: r ? !!r.off : false,
+          accent: (r && r.accent) || o.accent, wash: (r && r.wash) || o.wash,
+          before: r && r.before_days != null ? r.before_days : (o.before || 0),
+          after: r && r.after_days != null ? r.after_days : (o.after || 0),
+          updatedAt: r ? r.updated_at : null, updatedBy: r ? r.updated_by : null
+        };
+      });
+      return res.status(200).json({ years, occasions: list, today: OCC.current(null, occasionOverrides(rows)) });
+    } catch (err) {
+      console.error('occasions failed:', err);
+      return res.status(500).json({ error: 'Could not read the occasions.' });
+    }
+  }
+
   // ---- Database updates (_migrations.js): migrations/*.sql applied from here, never by hand ----
   // GET ?dbMigrations=1 · POST { applyMigrations: { onlyName?, confirm } }
   if (req.method === 'GET' && req.query.dbMigrations === '1') {
@@ -1182,6 +1238,59 @@ module.exports = async (req, res) => {
       return res.status(200).json({ environment: AERVA_ENV, ...out });
     } catch (err) { console.error('dbSchema failed:', err); return res.status(500).json({ error: 'Could not export the database structure: ' + String(err.message || err).slice(0, 200) }); }
   }
+  // POST { saveOccasion: { id, dates?, off?, accent?, wash?, before?, after? } }
+  // Saves only what differs from the code. Clearing a field (sending null)
+  // removes the override and the occasion goes back to following the file,
+  // which is the way out of a mistake.
+  if (req.method === 'POST' && req.body && req.body.saveOccasion) {
+    const b = req.body.saveOccasion || {};
+    try {
+      const OCC = require('../aerva-occasions.js');
+      const known = OCC.OCCASIONS.find(o => o.id === String(b.id || ''));
+      if (!known) return res.status(400).json({ error: 'There is no occasion with that name.' });
+
+      // Dates are typed by a person. A bad one must be refused here, not
+      // discovered by the page refusing to paint.
+      const dates = {};
+      if (b.dates && typeof b.dates === 'object') {
+        for (const [y, v] of Object.entries(b.dates)) {
+          if (v === null || v === '') continue;                  // cleared: fall back to the file
+          if (!/^\d{4}$/.test(String(y))) return res.status(400).json({ error: 'That is not a year.' });
+          const iso = String(v);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return res.status(400).json({ error: `"${iso}" is not a date. Use YYYY-MM-DD.` });
+          const d = new Date(iso + 'T00:00:00Z');
+          if (isNaN(d) || d.toISOString().slice(0, 10) !== iso) return res.status(400).json({ error: `There is no such date as ${iso}.` });
+          if (iso.slice(0, 4) !== String(y)) return res.status(400).json({ error: `${iso} is not in ${y}.` });
+          dates[String(y)] = iso;
+        }
+      }
+      const colour = (v) => (v === null || v === '' || v === undefined) ? null
+        : (/^#[0-9a-fA-F]{6}$/.test(String(v)) ? String(v).toLowerCase() : undefined);
+      const accent = colour(b.accent), wash = colour(b.wash);
+      if (accent === undefined || wash === undefined) return res.status(400).json({ error: 'A colour must look like #a9884f.' });
+      const win = (v) => (v === null || v === undefined || v === '') ? null
+        : (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 30 ? Number(v) : undefined);
+      const before = win(b.before), after = win(b.after);
+      if (before === undefined || after === undefined) return res.status(400).json({ error: 'The days either side must be a whole number from 0 to 30.' });
+
+      await sql`
+        INSERT INTO occasion_overrides (id, dates, off, accent, wash, before_days, after_days, updated_at, updated_by)
+        VALUES (${known.id}, ${JSON.stringify(dates)}::jsonb, ${!!b.off}, ${accent}, ${wash}, ${before}, ${after}, now(), ${ADMIN_AUDIT.actorIdentifier || null})
+        ON CONFLICT (id) DO UPDATE SET dates = EXCLUDED.dates, off = EXCLUDED.off, accent = EXCLUDED.accent,
+          wash = EXCLUDED.wash, before_days = EXCLUDED.before_days, after_days = EXCLUDED.after_days,
+          updated_at = now(), updated_by = EXCLUDED.updated_by`;
+      await logAudit(sql, { action: 'occasion_saved', success: true, actorType: 'admin', ...ADMIN_AUDIT,
+        targetType: 'occasion', targetId: null, metadata: { id: known.id, dates, off: !!b.off } });
+      return res.status(200).json({ saved: true, id: known.id });
+    } catch (err) {
+      if (err && (err.code === '42P01' || err.code === '42703')) {
+        return res.status(503).json({ error: 'Run the database update for Occasions first (Admin → Database updates).' });
+      }
+      console.error('saveOccasion failed:', err);
+      return res.status(500).json({ error: 'Could not save that occasion.' });
+    }
+  }
+
   if (req.method === 'POST' && req.body && req.body.applyMigrations) {
     const b = req.body.applyMigrations;
     // On production the admin types the environment name, as a deliberate step.

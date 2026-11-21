@@ -554,7 +554,12 @@ module.exports = async (req, res) => {
         if (actingCtx) return res.status(403).json({ error: 'Aerva Support is reached from your own account.' });
         try {
           if (mode === 'supportChatSummary') return res.status(200).json(await supportChat.summary(sql, guestId));
-          return res.status(200).json(await supportChat.getThread(sql, guestId));
+          // One chat per issue (owner, 22 Nov 2026). ?chat=list gives the
+          // rows Messages shows; ?chat=<id> or 'new' opens one. Without
+          // either, the newest conversation opens, so an old link and an
+          // old app build both still land somewhere sensible.
+          if (req.query.chat === 'list') return res.status(200).json(await supportChat.list(sql, guestId));
+          return res.status(200).json(await supportChat.getThread(sql, guestId, { chatId: req.query.chat || null }));
         } catch (err) {
           if (!err.isUserFacing) console.error(mode + ' failed:', err);
           return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Could not load Aerva Support right now.' });
@@ -976,10 +981,37 @@ module.exports = async (req, res) => {
       if (mode === 'conversationTemplates') {
         const conversationId = Number(req.query.conversationId);
         if (!conversationId) return res.status(400).json({ error: 'Missing conversation.' });
-        const convRows = await sql`SELECT id, guest_id, host_id, listing_id FROM conversations WHERE id = ${conversationId}`;
+        const convRows = await sql`SELECT id, guest_id, host_id, listing_id, order_id FROM conversations WHERE id = ${conversationId}`;
         const conv = convRows[0];
         if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
         if (conv.guest_id !== guestId && (myHostId == null || conv.host_id !== myHostId)) return res.status(403).json({ error: 'Not your conversation.' });
+
+        // NOT BEFORE THE BOOKING IS CONFIRMED.
+        //
+        // Owner, 22 Nov 2026: "Templates and self created templates can't
+        // be shared before booking confirmation. for an inquiry, guest
+        // shouldn't be able to see these options."
+        //
+        // A template is written for a confirmed guest: check-in
+        // instructions, the door code, directions, house rules. Sending
+        // one into an inquiry hands that to somebody who has not booked
+        // and may never book.
+        //
+        // An inquiry thread has no order behind it, and a thread whose
+        // order exists but is not yet paid is not confirmed either. Both
+        // get an empty list AND a reason, so the host is told why rather
+        // than left looking at a blank panel.
+        let confirmed = false;
+        if (conv.order_id) {
+          const o = (await sql`SELECT status FROM orders WHERE id = ${conv.order_id}`)[0];
+          confirmed = !!(o && o.status === 'paid');
+        }
+        if (!confirmed) {
+          return res.status(200).json({
+            templates: [], locked: 'not_confirmed',
+            why: 'Templates can be sent once the booking is confirmed. Until then, please write to the guest directly.'
+          });
+        }
 
         // message_templates.host_id stores the owning account's own
         // guests.id (see the 'templates'/'saveTemplate' modes below —
