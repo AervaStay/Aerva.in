@@ -21,6 +21,47 @@
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin">
 <script src="aerva-env.js?v=2026-10-10h"></script>
+<!-- Aerva dresses for the day: a festival or a national day shifts the
+     accent and lays a faint wash behind the page (aerva-occasions.js +
+     the occasion block at the end of aerva.css). Set here, before the
+     stylesheet paints, so the colour is right on the first frame instead
+     of flickering in afterwards. Any failure leaves the brand's own
+     colours exactly as they are. -->
+<script src="aerva-occasions.js?v=2026-11-21"></script>
+<script>
+(function(){
+  try{
+    if(!window.AervaOccasions) return;
+    // What Admin → Occasions saves, cached by the page's own fetch. Read
+    // from storage here because this runs before anything is fetched: a
+    // slightly stale override beats a page that paints twice.
+    var over = null;
+    try{ over = JSON.parse(localStorage.getItem('aerva_occasions') || 'null'); }catch(e){}
+    var occ = window.AervaOccasions.current(null, over || {});
+    if(!occ) return;
+    var r = document.documentElement;
+    r.style.setProperty('--occasion-accent', occ.accent);
+    r.style.setProperty('--occasion-wash', occ.wash);
+    r.setAttribute('data-occasion-id', occ.id);
+    window.AERVA_OCCASION = occ;
+  }catch(e){ /* an ordinary day, then */ }
+
+  // Then, quietly and well after the page is up, refresh whatever Admin →
+  // Occasions has changed. This never blocks the paint: the theme above
+  // already ran from the cached copy, and anything new applies on the next
+  // load. That is the point of caching it — a corrected Eid date, which
+  // depends on the moon actually being sighted, reaches the site without a
+  // deploy and without ever risking a page that paints twice.
+  try{
+    setTimeout(function(){
+      fetch((window.AERVA_API_BASE || '') + '/api/get-listings?occasions=1')
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){ if(d && typeof d === 'object'){ try{ localStorage.setItem('aerva_occasions', JSON.stringify(d)); }catch(e){} } })
+        .catch(function(){});
+    }, 2000);
+  }catch(e){}
+})();
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23f4ebe3'/><text x='50' y='68' font-family='Georgia,serif' font-size='60' text-anchor='middle' fill='%23A9885A'>A</text></svg>">
 <meta http-equiv="Content-Security-Policy" content="
   default-src 'self';

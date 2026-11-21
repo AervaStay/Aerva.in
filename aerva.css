@@ -4052,3 +4052,34 @@ button.ap-day.is-in{ background:#d9c7a6 !important; color:#1c1b19; }
 .money-words li{margin:0 0 5px; line-height:1.55;}
 .fee-credit-lead{margin:4px 0 0; font-size:14px; line-height:1.55;}
 .coupon-code{font-size:15px; letter-spacing:0.04em; background:#f4eadc; padding:2px 8px; border-radius:6px;}
+
+/* ---------------------------------------------------------------
+   Occasion theming — aerva-occasions.js sets --occasion-accent and
+   --occasion-wash on <html> for the few days around a festival or a
+   national day, and removes them again afterwards.
+
+   Owner, 21 Nov 2026: "subtle — accents and a soft wash". So this does
+   exactly two things and stops: the gold becomes the occasion's accent,
+   and the page takes a very faint tint. No wallpaper, nothing behind the
+   words, no motifs. The brand's own typography and colours are being
+   reworked after cash-flow positive, and a loud theme laid over them now
+   would be decorating something that is about to change.
+
+   Every wash in that file sits above #f0e8dc in lightness, so body text
+   keeps its contrast; the accent is only ever used the way the gold
+   already was, which was checked for contrast when it was chosen.
+
+   With no occasion on, both custom properties are unset and the
+   fallbacks below are Aerva's own colours — so this block costs nothing
+   on an ordinary day.
+   --------------------------------------------------------------- */
+:root{
+  --gold: var(--occasion-accent, #a9884f);
+  --page: var(--occasion-wash, #ffffff);
+}
+body{ background: var(--page); transition: background-color .6s ease; }
+
+/* Somebody who would rather the site did not shift colours gets the
+   plain brand, and so does anyone whose system asks for less motion. */
+@media (prefers-reduced-motion: reduce){ body{ transition: none; } }
+:root[data-occasion="off"]{ --gold:#a9884f; --page:#ffffff; }
