@@ -48,7 +48,8 @@ const TABS = [
   ['batch', 'Batch Jobs'],
   ['traffic', 'Traffic'],
   ['audit', 'Audit Log'],
-  ['policies', 'Policies']
+  ['policies', 'Policies'],
+  ['occasions', 'Occasions']
 ];
 const TAB_KEYS_SET = new Set(TABS.map(t => t[0]));
 const TAB_LABEL = Object.fromEntries(TABS);
@@ -80,7 +81,11 @@ const TAB_KEYS = {
   roles:     { get: ['adminRoles'], post: ['createRole', 'updateRole', 'deleteRole'] },
   db:        { get: ['dbMigrations'], post: ['applyMigrations'] },
   audit:     { get: ['auditLog'], post: [] },
-  policies:  { get: ['policyDocs'], post: [] }
+  policies:  { get: ['policyDocs'], post: [] },
+  // Admin → Occasions: the festival dates the site dresses for.
+  // Changing a date changes what every visitor sees, so it is a tab
+  // of its own rather than something bundled into Policies.
+  occasions: { get: ['occasions'], post: ['saveOccasion'] }
 };
 // Everyone signed in may ask who they are and sign themselves out.
 const ALWAYS = { get: ['adminMe'], post: ['adminSignOutEverywhere'] };
@@ -121,8 +126,16 @@ async function all(sql) {
     if (!rows.length) return { ...BUILTIN };
     const out = {};
     for (const r of rows) {
-      out[r.key] = { key: r.key, label: r.label, builtin: !!r.builtin,
-        tabs: (Array.isArray(r.tabs) ? r.tabs : []).filter(t => TAB_KEYS_SET.has(t)),
+      // The built-in Admin means "everything", by definition. Its stored
+      // tab list is a snapshot from whenever the row was written, so a tab
+      // added to TABS later would not reach admins until somebody noticed
+      // and re-saved the role — silently, with no error anywhere. Found
+      // 22 Nov 2026 adding the Occasions tab: roles_test said the admin
+      // held 26 of 27. Read it from the code instead, every time.
+      const tabs = (r.key === 'admin' && r.builtin)
+        ? TABS.map(t => t[0])
+        : (Array.isArray(r.tabs) ? r.tabs : []).filter(t => TAB_KEYS_SET.has(t));
+      out[r.key] = { key: r.key, label: r.label, builtin: !!r.builtin, tabs,
         createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by };
     }
     return out;

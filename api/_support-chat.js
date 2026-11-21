@@ -188,10 +188,73 @@ function modeOf(t) {
 
 // The whole conversation, oldest first: the assistant's part and every
 // request it turned into (without the attached transcript or internal notes).
-async function getThread(sql, guestId, { markSeen = true } = {}) {
+// One chat per issue (owner, 22 Nov 2026). Every request this person has
+// raised from the chat, newest first, plus whether anything is still
+// unread — this is what Messages lists, one row per issue, instead of a
+// single "Aerva Support" entry holding everything they have ever asked.
+//
+// The draft (ticket_id IS NULL) is the conversation they are having right
+// now that has not become a request yet. There is at most one, because
+// handoff stamps it the moment it turns into one.
+async function list(sql, guestId) {
   const tickets = await chatTickets(sql, guestId);
-  const current = tickets.find(t => t.status !== 'closed') || null;
-  const chat = await sql`SELECT id, role, body, meta, ticket_id, created_at FROM support_chat_messages WHERE guest_id = ${guestId} ORDER BY created_at DESC, id DESC LIMIT 200`;
+  const counts = await sql`SELECT ticket_id, count(*)::int AS n, max(created_at) AS last_at
+                             FROM support_chat_messages WHERE guest_id = ${guestId}
+                            GROUP BY ticket_id`;
+  const byTicket = new Map(counts.filter(c => c.ticket_id != null).map(c => [Number(c.ticket_id), c]));
+  const draft = counts.find(c => c.ticket_id == null) || null;
+
+  // Two plain queries rather than one with a spliced-in fragment: this
+  // driver takes no nested sql`` pieces, and "IS NULL" cannot be a bound
+  // parameter.
+  const last = async (tid) => (tid == null
+    ? (await sql`SELECT body FROM support_chat_messages WHERE guest_id = ${guestId} AND ticket_id IS NULL
+                   ORDER BY created_at DESC, id DESC LIMIT 1`)[0]
+    : (await sql`SELECT body FROM support_chat_messages WHERE guest_id = ${guestId} AND ticket_id = ${tid}
+                   ORDER BY created_at DESC, id DESC LIMIT 1`)[0]);
+  const chats = [];
+  for (const t of tickets) {
+    const c = byTicket.get(Number(t.id));
+    const l = await last(t.id);
+    chats.push({
+      chatId: String(t.id), ref: t.ref, subject: t.subject, category: t.category,
+      status: t.status, statusLabel: support.STATUS_LABELS[t.status] || t.status,
+      open: support.OPEN_STATUSES.includes(t.status),
+      orderId: t.order_id || null,
+      messages: c ? c.n : 0,
+      lastAt: c ? c.last_at : t.created_at,
+      preview: l ? String(l.body).slice(0, 120) : ''
+    });
+  }
+  if (draft) {
+    const l = await last(null);
+    chats.unshift({
+      chatId: 'new', ref: null, subject: 'New request', category: null,
+      status: 'draft', statusLabel: 'Not raised yet', open: true, orderId: null,
+      messages: draft.n, lastAt: draft.last_at, preview: l ? String(l.body).slice(0, 120) : ''
+    });
+  }
+  chats.sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
+  return { chats };
+}
+
+// One conversation. chatId is a ticket id, or 'new' for the draft that has
+// not been raised yet. Without one, the newest chat opens — which is what
+// a person tapping "Aerva Support" expects.
+async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) {
+  const tickets = await chatTickets(sql, guestId);
+  const current = chatId && chatId !== 'new'
+    ? (tickets.find(t => String(t.id) === String(chatId)) || null)
+    : (chatId === 'new' ? null : tickets.find(t => t.status !== 'closed') || null);
+  // Scope the messages to the chat asked for. Before 22 Nov 2026 this read
+  // every message the person had ever sent, which is exactly the pile the
+  // owner wanted broken up.
+  const scope = chatId == null ? null : (chatId === 'new' ? 'draft' : Number(chatId));
+  const chat = scope === null
+    ? await sql`SELECT id, role, body, meta, ticket_id, created_at FROM support_chat_messages WHERE guest_id = ${guestId} ORDER BY created_at DESC, id DESC LIMIT 200`
+    : scope === 'draft'
+      ? await sql`SELECT id, role, body, meta, ticket_id, created_at FROM support_chat_messages WHERE guest_id = ${guestId} AND ticket_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 200`
+      : await sql`SELECT id, role, body, meta, ticket_id, created_at FROM support_chat_messages WHERE guest_id = ${guestId} AND ticket_id = ${scope} ORDER BY created_at DESC, id DESC LIMIT 200`;
   const ids = tickets.map(t => t.id);
   const tmsgs = ids.length ? await sql`SELECT id, ticket_id, sender, body, attachments, created_at, to_jsonb(m)->>'via' AS via FROM support_messages m
                                        WHERE ticket_id = ANY(${ids}) AND internal = false AND COALESCE(to_jsonb(m)->>'via', '') <> 'chat-transcript'
@@ -261,7 +324,11 @@ async function send(sql, guestId, rawText) {
   // With the assistant.
   const hour = (await sql`SELECT count(*)::int AS n FROM support_chat_messages WHERE guest_id = ${guestId} AND role = 'user' AND created_at > now() - interval '1 hour'`)[0].n;
   const dayN = (await sql`SELECT count(*)::int AS n FROM support_chat_messages WHERE guest_id = ${guestId} AND role = 'user' AND created_at > now() - interval '1 day'`)[0].n;
-  if (hour >= PER_HOUR || dayN >= PER_DAY) throw userError('You have sent a lot of messages to the assistant. Tap "Speak to an agent" and our team will help you.', 429);
+  // Do not point at a button that is no longer in the header (aerva.js,
+  // 22 Nov 2026). Someone who has hit the limit is exactly the person who
+  // must not be left with nowhere to go, so name the Resolution Center,
+  // which is always reachable.
+  if (hour >= PER_HOUR || dayN >= PER_DAY) throw userError('You have sent a lot of messages to the assistant. Please raise a request in the Resolution Center (Help → Raise a request) and our team will pick it up.', 429);
   await sql`INSERT INTO support_chat_messages (guest_id, role, body) VALUES (${guestId}, 'user', ${text})`;
 
   let reply, handoff = null;
@@ -326,6 +393,18 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {
     + (extra ? `\n[${t(new Date())}] Guest: ${extra}` : '');
   const ticket = await support.createChatRequest(sql, { guestId, category, orderId, callbackPhone, subject: (firstUser ? firstUser.body : extra).split('\n')[0], transcript });
   if (extra) await sql`INSERT INTO support_chat_messages (guest_id, role, body) VALUES (${guestId}, 'user', ${extra})`;
+  // SEPARATE CHAT PER ISSUE (owner, 22 Nov 2026: "do separate chat for
+  // separate issues").
+  //
+  // Everything the person said before this moment IS this request — what
+  // they described and what the assistant answered. Stamping those rows
+  // with the new ticket turns one endless stream per person into one
+  // conversation per issue, which is what list() and getThread() read.
+  //
+  // Only rows no earlier request has claimed are taken, so a second issue
+  // never swallows the first one's history.
+  await sql`UPDATE support_chat_messages SET ticket_id = ${ticket.id}
+              WHERE guest_id = ${guestId} AND ticket_id IS NULL`;
   await sql`INSERT INTO support_chat_messages (guest_id, role, body, ticket_id, meta) VALUES (${guestId}, 'system',
               ${callbackPhone
                 ? `Call back requested. Your reference is ${ticket.ref}. A member of Aerva Support will call you on ${callbackPhone} — usually within a few hours, and always within ${support.FIRST_RESPONSE_HOURS} hours. Anything you write here goes to them too.`
@@ -617,7 +696,7 @@ Write the three suggested replies to the host now.`;
 }
 
 module.exports = {
-  getThread, summary, send, handoff, loadPolicies, personContext, suggestReplies,
+  list, getThread, summary, send, handoff, loadPolicies, personContext, suggestReplies,
   draftHostSummary, suggestHostReplies,
   _internals: { HANDOFF_RE, RULES, HOST_CONFIDENTIALITY, hostCaseFacts, leakedFromGuest }
 };

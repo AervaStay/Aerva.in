@@ -313,7 +313,18 @@ async function createChatRequest(sql, { guestId, category, subject, transcript, 
   if (!ticket) throw new Error('could not draw a free reference number');
   await sql`INSERT INTO support_messages (ticket_id, sender, body, created_at, via) VALUES (${ticket.id}, 'system',
               ${`Request raised from the Aerva Support chat: ${CATEGORIES[category].label}. Reference ${ticket.ref}.${callbackPhone ? ` Call back asked for on ${callbackPhone}.` : ''}`}, now() - interval '1 millisecond', 'chat')`;
-  await sql`INSERT INTO support_messages (ticket_id, sender, body, via) VALUES (${ticket.id}, 'user', ${text}, 'chat-transcript')`;
+  // The transcript used to be pasted here as ONE support_messages row
+  // tagged sender 'user'. That is why the Timeline showed a wall of grey
+  // text — and worse, why the assistant's own words were recorded as the
+  // guest's: on 14 Nov 2026 "You" was credited with "I can see you have
+  // three listings as a host on Aerva", which the guest never said.
+  //
+  // It is no longer needed. handoff() in _support-chat.js now stamps the
+  // chat messages themselves with this ticket's id, so the conversation IS
+  // the record, every line with its real sender and its real time. The
+  // flat text still goes to the team in the email below, which is the one
+  // place a transcript genuinely helps.
+  // Owner, 22 Nov 2026: "do separate chat for separate issues".
   await logAudit(sql, { action: 'support_request_created', success: true, actorType: 'guest', actorIdentifier: String(guestId),
     targetType: 'support_ticket', targetId: ticket.id, metadata: { ref: ticket.ref, category, role, orderId: oid, via: 'chat' } });
   await sendEmail(SUPPORT_INBOX(), `${callbackPhone ? 'CALL BACK — ' : ''}New chat request ${ticket.ref}: ${CATEGORIES[category].label}`,
@@ -1614,7 +1625,9 @@ async function messageHost(sql, { id, text, adminEmail = 'admin', audit = {} }) 
 
 module.exports = {
   categoryList,
-  CATEGORIES, STATUS_LABELS, STATUSES, FIRST_RESPONSE_HOURS, MAX_NEW_PER_DAY,
+  CATEGORIES, STATUS_LABELS, STATUSES, OPEN_STATUSES, CLOSED_STATUSES, isOpen,
+  AUTO_CLOSE_DAYS, AUTO_CLOSE_WARN_DAYS, IDLE_DAYS, WAITING_ON_GUEST,
+  FIRST_RESPONSE_HOURS, MAX_NEW_PER_DAY,
   CONDUCT, FEEDBACK_HOURS,
   requestOptions, createRequest, listRequests, getRequest, replyToRequest, closeRequest, submitFeedback, autoCloseResolved, bellNotifications,
   createChatRequest, appendUserMessage, applyFeedback, ticketView, bookingRole,

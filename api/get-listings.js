@@ -935,6 +935,36 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
+  // ---- What the site is dressed for (aerva-occasions.js) ----
+  // GET ?occasions=1 — public, and deliberately tiny: only what Admin →
+  // Occasions has CHANGED. The dates themselves live in the file the
+  // browser has already loaded, so an untouched festival sends nothing.
+  // index.html caches this and the theme reads it on the next load, which
+  // is how a corrected Eid date reaches the site without a deploy.
+  if (req.method === 'GET' && req.query.occasions === '1') {
+    try {
+      let rows = [];
+      try { rows = await sql`SELECT id, dates, off, accent, wash, before_days, after_days FROM occasion_overrides`; }
+      catch (e) { rows = []; }          // table not there yet: the file's dates stand
+      const out = {};
+      for (const r of rows) {
+        const o = {};
+        if (r.dates && Object.keys(r.dates).length) o.dates = r.dates;
+        if (r.off) o.off = true;
+        if (r.accent) o.accent = r.accent;
+        if (r.wash) o.wash = r.wash;
+        if (r.before_days != null) o.before = r.before_days;
+        if (r.after_days != null) o.after = r.after_days;
+        out[r.id] = o;
+      }
+      res.setHeader('Cache-Control', 'public, max-age=900');
+      return res.status(200).json(out);
+    } catch (err) {
+      console.error('public occasions failed:', err && err.message);
+      return res.status(200).json({});   // a theme must never break the page
+    }
+  }
+
   // ---- Pages for search engines (_seo.js) ----
   // GET ?seo=stay&slug=… · ?seo=city&city=… · ?seo=sitemap — reached through
   // the clean addresses in vercel.json (/stays/…, /stays-in/…, /sitemap.xml).
