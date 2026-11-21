@@ -57,6 +57,49 @@ async function safeRefund(sql, razorpay, { orderId, paymentId, amountSubunit, ki
                               -- stuck mid-way (e.g. a timeout): retryable after 10 minutes; Razorpay is re-checked first
                               OR (status = 'creating' AND last_checked_at < now() - interval '10 minutes')) RETURNING id`;
   if (!claimed.length) throw Object.assign(new Error('This refund is already being processed.'), { isUserFacing: true, status: 409 });
+
+  // 2b. ONE refund per booking, even across different kinds (owner,
+  // 15 Nov 2026: "only 1 refund against 1 booking", and "Yes do a
+  // tiebreak").
+  //
+  // The claim above settles two callers aiming at the SAME row. Two
+  // different kinds — a cancellation refund and a goodwill refund fired at
+  // the same instant — aim at different rows, so neither claim blocks the
+  // other and both would pay. Reading the table and deciding cannot fix
+  // that: both read before either writes.
+  //
+  // So it is settled AFTER both rows exist, by a rule both callers work
+  // out identically: the lowest refund id on the booking wins. Whoever got
+  // their row in first proceeds; the other marks its own row failed and
+  // refuses, before any money moves. Deterministic, so exactly one goes
+  // through — never both, and never neither.
+  //
+  // "A refund of the booking" means the same here as in refundsOn, which
+  // is the rule this enforces: a returned deposit is a separate pot and
+  // does not count. Rows of one logical refund share the part of the kind
+  // before the colon (refundAcrossPayments makes one per payment), so they
+  // are compared as one.
+  const myBase = String(kind).split(':')[0];
+  if (!NOT_BOOKING_MONEY.includes(myBase)) {
+    const mine = (await sql`SELECT min(id) AS id FROM refunds
+                             WHERE order_id = ${orderId} AND status <> 'failed'
+                               AND split_part(kind, ':', 1) = ${myBase}`)[0];
+    const rival = (await sql`SELECT id, kind FROM refunds
+                              WHERE order_id = ${orderId} AND status <> 'failed'
+                                AND split_part(kind, ':', 1) <> ALL(${NOT_BOOKING_MONEY.concat([myBase])}::text[])
+                              ORDER BY id LIMIT 1`)[0];
+    if (rival && mine && Number(rival.id) < Number(mine.id)) {
+      await sql`UPDATE refunds SET status = 'failed', failure_reason = ${`Not sent: a ${rival.kind} refund was already under way on this booking.`}
+                 WHERE id = ${row.id}`;
+      try {
+        await require('./_audit-log').logAudit(sql, { action: 'refund_refused_other_kind_first', success: false, actorType: 'system',
+          actorIdentifier: 'system', targetType: 'order', targetId: Number(orderId),
+          metadata: { refused: kind, wonBy: rival.kind, refusedRow: row.id, winningRow: rival.id } });
+      } catch (err) { console.error('cross-kind refusal not recorded:', err.message); }
+      throw Object.assign(new Error('Another refund is already being made on this booking, so this one was not sent. Only one refund is ever made against one booking.'),
+        { isUserFacing: true, status: 409 });
+    }
+  }
   try {
     // 3. What has actually happened at Razorpay. A refund that went through
     // is adopted at its real amount, whatever amount was asked for now.

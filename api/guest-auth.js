@@ -93,6 +93,15 @@ const VERIFY_LINK_LIFETIME_MS = 24 * 60 * 60 * 1000; // 24 hours — plenty of t
 const RESET_LINK_LIFETIME_MS = 60 * 60 * 1000; // 1 hour — shorter than email verification since a password reset link is more sensitive if intercepted
 const BCRYPT_ROUNDS = 12;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// RFC 5321 caps a whole address at 254 characters. The pattern above has
+// no length of its own, so a 300-character address used to sign up
+// perfectly happily — creating an account that can never be written to,
+// since the verification email would be rejected by the mail provider and
+// the person would never learn why. Found by validation_test.js, 22 Nov
+// 2026. emailOk is what every check below uses now, so the four copies
+// cannot drift apart again.
+const EMAIL_MAX = 254;
+const emailOk = (e) => typeof e === 'string' && e.trim().length <= EMAIL_MAX && EMAIL_PATTERN.test(e.trim());
 const SITE_BASE = 'https://aerva.in';
 // The Terms of Service / Privacy Policy a new account agrees to. Kept in
 // step by hand with TERMS_VERSION in guest-login.html (and with
@@ -209,7 +218,8 @@ async function findOrLinkSocialGuest(sql, { providerId, email, name, consent, ip
       // before Google is linked. A verified account links as before.
       if (!found.email_verified && !found.email_verified_at) {
         await sql`UPDATE guests SET password_hash = NULL, phone = NULL WHERE id = ${found.id}`;
-        try { await sql`UPDATE guests SET phone_verified = false WHERE id = ${found.id}`; } catch (e) { /* before migration_session_version.sql */ }
+        try { await sql`UPDATE guests SET phone_verified = false WHERE id = ${found.id}`; }
+        catch (e) { require('./_not-migrated').skipIfMissing(e, 'clearing phone_verified on sign-in'); }
         await bumpSessionVersion(sql, found.id);
         await logAudit(sql, { action: 'guest_unverified_account_claimed', success: true, actorType: 'guest', actorIdentifier: email,
           targetType: 'guest', targetId: found.id, metadata: { provider: 'google', ip } });
@@ -285,6 +295,46 @@ async function sendVerificationEmail(guest, verifyTok) {
       throw err;
     }
     throw new Error('Verification email could not be sent. Please try again shortly.');
+  }
+}
+
+// Sent once the link has been clicked and the account is verified.
+//
+// Owner, 21 Nov 2026: "once account is verified, email should be received
+// with confirmation". Until now the only email was the one ASKING them to
+// verify; nothing ever said it had worked. That matters most to the person
+// who clicks the link on a phone, gets bounced through a browser and is
+// left unsure whether it took — and it is the record they keep that an
+// account now exists in their name.
+//
+// Never throws. A confirmation that fails to send must not undo a
+// verification that already succeeded: it is logged, and the sign-in
+// carries on regardless.
+async function sendVerifiedConfirmationEmail(guest) {
+  try {
+    if (!process.env.RESEND_API_KEY) {
+      console.error('RESEND_API_KEY not set — verified confirmation not sent to guest', guest && guest.id);
+      return;
+    }
+    const first = guest && guest.name ? String(guest.name).trim().split(/\s+/)[0] : '';
+    const safeFirst = first.replace(/[&<>"']/g, '');
+    const html = `
+      <div style="font-family:sans-serif; max-width:480px;">
+        <h2 style="font-family:Georgia,serif;">Your email is confirmed</h2>
+        <p>${safeFirst ? safeFirst + ', your' : 'Your'} Aerva account is verified and ready to use.</p>
+        <p>You are signed in on the device where you opened the link — there is nothing else to do.</p>
+        <p><a href="${SITE_BASE}/index.html" style="background:#1c1a17; color:#f4eadc; padding:12px 24px; text-decoration:none; display:inline-block;">Browse stays</a></p>
+        <p style="font-size:12px; opacity:0.6; margin-top:24px;">If this was not you, raise a request in the Resolution Center (Help → Raise a request) and Aerva will look into it.</p>
+      </div>
+    `;
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'Aerva <hello@aerva.in>', to: guest.email, subject: 'Your Aerva account is verified', html })
+    });
+    if (!res.ok) console.error('verified confirmation email failed:', res.status, guest && guest.id);
+  } catch (err) {
+    console.error('verified confirmation email failed:', err && err.message);
   }
 }
 
@@ -417,6 +467,11 @@ module.exports = async (req, res) => {
           action: 'guest_email_verified', success: true, actorType: 'guest', actorIdentifier: guest.email,
           targetType: 'guest', targetId: guest.id
         });
+        // Tell them it worked. Deliberately after signedIn and the audit
+        // line, and deliberately unable to throw: the account is already
+        // verified by this point, and a mail failure must not turn a
+        // successful verification into an error on their screen.
+        await sendVerifiedConfirmationEmail(guest);
         return res.status(200).json(out);
       } catch (err) {
         if (err.suspended) return res.status(403).json({ error: err.message, suspended: true, signinHelp: true });
@@ -672,7 +727,7 @@ module.exports = async (req, res) => {
   // it's not a pass/fail action) purely so this count has something to
   // count against; nothing else reads these rows.
   if (mode === 'check-email') {
-    if (!email || typeof email !== 'string' || !EMAIL_PATTERN.test(email.trim())) {
+    if (!emailOk(email)) {
       return res.status(400).json({ error: 'Please enter a complete email address.' });
     }
     const recentChecks = await countRecentAttempts(sql, {
@@ -750,7 +805,7 @@ module.exports = async (req, res) => {
 
   // ---- Resend a verification link ----
   if (mode === 'resend-verification') {
-    if (!email || typeof email !== 'string' || !EMAIL_PATTERN.test(email.trim())) {
+    if (!emailOk(email)) {
       return res.status(400).json({ error: 'Please enter a complete email address, like you@gmail.com.' });
     }
     const cleanEmail = email.trim().toLowerCase();
@@ -810,7 +865,7 @@ module.exports = async (req, res) => {
 
   // ---- Forgot password ----
   if (mode === 'forgot-password') {
-    if (!email || typeof email !== 'string' || !EMAIL_PATTERN.test(email.trim())) {
+    if (!emailOk(email)) {
       return res.status(400).json({ error: 'Please enter a complete email address, like you@gmail.com.' });
     }
     const cleanEmail = email.trim().toLowerCase();
@@ -943,7 +998,7 @@ module.exports = async (req, res) => {
     }
   }
 
-  if (!email || typeof email !== 'string' || !EMAIL_PATTERN.test(email.trim())) {
+  if (!emailOk(email)) {
     return res.status(400).json({ error: 'Please enter a complete email address, like you@gmail.com.' });
   }
   const cleanEmail = email.trim().toLowerCase();

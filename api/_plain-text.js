@@ -20,8 +20,24 @@
 
 const SKIP_KEY = /password|token|signature|secret/i;
 
+// Characters no one can type on purpose and Postgres will not store: NUL
+// above all, which a text column rejects outright. Tab, newline and
+// carriage return are kept \u2014 people really do type those.
+//
+// Found 16 Nov 2026 while attacking the support form. A subject containing
+// a NUL byte came back as HTTP 500, because the insert failed inside
+// Postgres rather than being refused here. That matters more than it
+// sounds: the Resolution Center is the only way a guest can reach Aerva,
+// so a guest whose pasted text happened to carry a NUL could not raise a
+// request at all, and saw a server error instead of being told anything.
+// Dropped rather than swapped, because unlike a bracket these carry no
+// meaning to lose.
+const UNSTORABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
 function plainText(value) {
-  return String(value).replace(/</g, '\u2039').replace(/>/g, '\u203A').replace(/"/g, '\u201D');
+  return String(value)
+    .replace(UNSTORABLE, '')
+    .replace(/</g, '\u2039').replace(/>/g, '\u203A').replace(/"/g, '\u201D');
 }
 
 function cleanValue(value, key) {

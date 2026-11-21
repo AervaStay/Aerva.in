@@ -95,20 +95,80 @@ const ms = (v) => (v instanceof Date ? v.getTime() : typeof v === 'number' ? v :
 const required = () => /^(1|true|yes|on)$/i.test(String(process.env.GUEST_VERIFICATION_REQUIRED || '').trim());
 
 // Has the database update run? Asked again every 30 seconds until it has.
-let readyKnown = false, readyAskedAt = 0;
-async function ready(sql) {
-  if (readyKnown) return true;
-  if (Date.now() - readyAskedAt < 30000) return false;
-  readyAskedAt = Date.now();
-  try {
-    await sql`SELECT phone_verified_at, phone_verified_number, guest_id_type, guest_id_last4, guest_id_name_match, guest_id_verified_at, guest_id_method FROM guests LIMIT 0`;
-    await sql`SELECT 1 FROM verification_holds LIMIT 0`;
-    await sql`SELECT 1 FROM guest_id_reviews LIMIT 0`;
-    readyKnown = true;
-  } catch (err) { readyKnown = false; }
-  return readyKnown;
+//
+// THREE answers, not two. Until 21 Nov 2026 this could only say "ready" or
+// "not ready", and every gate below reads "not ready" as "do not check
+// anything". So a database that simply did not ANSWER — a Neon cold start,
+// the connection limit, a blip — switched guest verification off: no ID
+// check on a gift sender, no check on a group payment, and no
+// assertNameKeepsId, so a verified guest could book in a name that was not
+// the one on their ID. It did that silently, for at least 30 seconds per
+// serverless instance (the second line below does not even retry inside
+// that window), and the catch logged nothing, so it left no trace at all.
+//
+//   'ready'        — the columns are there. The gates run.
+//   'not-migrated' — Postgres said the table or column is not there. The
+//                    update genuinely has not been run, so the gates stay
+//                    off: that is what this probe was written for.
+//   'unknown'      — the database did not answer. We cannot tell, so we do
+//                    NOT take the convenient answer. Verification stays
+//                    required, and the gates refuse — loudly.
+// inFlight holds the probe that is currently running, if any. Without it,
+// two requests arriving together on a cold instance behave very
+// differently: the first starts the probe, the second sees "asked less
+// than 30 seconds ago", finds the state still 'unknown' and is refused —
+// though nothing at all is wrong. Caught by attack_money_test on 21 Nov
+// 2026 ("two bookings are started at once" → [200, 503]). Everyone now
+// waits for the same answer.
+let readyState = 'unknown', readyAskedAt = 0, inFlight = null;
+
+// 42P01 undefined_table and 42703 undefined_column are Postgres's own codes
+// for "that is not there". Anything else — a timeout, a dropped
+// connection, too many connections — is the database being unreachable,
+// which is a different thing and must not be read as "not migrated".
+function saysNotThere(err) {
+  const code = String((err && (err.code || (err.cause && err.cause.code))) || '');
+  if (code === '42P01' || code === '42703') return true;
+  if (code) return false;              // a code we can read, and it is not a missing relation
+  return /(relation|column)[^]*does not exist/i.test(String((err && err.message) || ''));
 }
-const forgetReady = () => { readyKnown = false; readyAskedAt = 0; };   // for tests
+
+async function probeReady(sql) {
+  if (readyState === 'ready') return readyState;
+  if (inFlight) return inFlight;                     // one is running: wait for its answer
+  if (Date.now() - readyAskedAt < 30000) return readyState;
+  readyAskedAt = Date.now();
+  inFlight = (async () => {
+    try {
+      await sql`SELECT phone_verified_at, phone_verified_number, guest_id_type, guest_id_last4, guest_id_name_match, guest_id_verified_at, guest_id_method FROM guests LIMIT 0`;
+      await sql`SELECT 1 FROM verification_holds LIMIT 0`;
+      await sql`SELECT 1 FROM guest_id_reviews LIMIT 0`;
+      readyState = 'ready';
+    } catch (err) {
+      readyState = saysNotThere(err) ? 'not-migrated' : 'unknown';
+      if (readyState === 'unknown') {
+        console.error('guest verification: the database did not answer the readiness check, so verification is being REQUIRED rather than skipped —', err && err.message);
+      }
+    }
+    return readyState;
+  })();
+  try { return await inFlight; } finally { inFlight = null; }
+}
+
+async function ready(sql) { return (await probeReady(sql)) === 'ready'; }
+
+// For the gates that decide whether a guest may pay. 'not-migrated' means
+// carry on unchecked, because the update genuinely has not been run.
+// 'unknown' means stop: a guest waiting a moment and trying again is a far
+// smaller cost than an unverified booking going through unnoticed.
+const NOT_SURE = 'We could not check your details just now. Please try again in a moment.';
+async function gateReady(sql) {
+  const state = await probeReady(sql);
+  if (state === 'ready') return true;
+  if (state === 'not-migrated') return false;
+  throw userError(NOT_SURE, 503);
+}
+const forgetReady = () => { readyState = 'unknown'; readyAskedAt = 0; };   // for tests
 
 // Razorpay, for the paths that have no client of their own (a phone proved
 // at sign-in). null when the keys are not set.
@@ -238,14 +298,19 @@ async function idLineForHost(sql, rows, { idKey = 'id' } = {}) {
 
 // show: the three steps and where each stands. Never the ID itself.
 async function profileStatus(sql, guestId) {
-  const on = await ready(sql);
+  const state = await probeReady(sql);
+  const on = state === 'ready';
   const g = await loadAccount(sql, guestId);
   if (!g) throw userError('Please log in again.', 401);
   const review = on ? await pendingReview(sql, guestId) : null;
   const rejected = on && !idDone(g) && !review ? await lastRejection(sql, guestId) : null;
   return {
     available: on,
-    required: on && required(),
+    // Only a database that has genuinely not been updated makes
+    // verification not required. If we could not tell ('unknown'), say it
+    // is required — this page must never tell a guest they are off the
+    // hook because the database was slow for a moment.
+    required: state !== 'not-migrated' && required(),
     verified: on && allDone(g),
     smsAvailable: !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID),
     name: { done: nameDone(g), firstName: g.first_name || '', lastName: g.last_name || '' },
@@ -353,7 +418,8 @@ async function confirmPhoneCode(sql, razorpay, { guestId, code, ip = null }) {
   // Only if the number is still the one the code went to.
   const set = await sql`UPDATE guests SET phone_verified_at = now(), phone_verified_number = phone WHERE id = ${guestId} AND btrim(phone) = ${String(g.phone).trim()} RETURNING id`;
   if (!set.length) throw userError('Your phone number changed while the code was being checked. Please ask for a new code.', 409);
-  try { await sql`UPDATE guests SET phone_verified = true WHERE id = ${guestId}`; } catch (e) { /* before migration_session_version.sql */ }
+  try { await sql`UPDATE guests SET phone_verified = true WHERE id = ${guestId}`; }
+  catch (e) { require('./_not-migrated').skipIfMissing(e, 'marking a phone verified'); }
   await logAudit(sql, { action: 'guest_phone_verify_checked', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'guest', targetId: guestId, metadata: { ip } });
   return { verified: true, confirmed: await confirmHoldsFor(sql, razorpay, guestId) };
 }
@@ -1314,7 +1380,9 @@ async function ownHoldFor(sql, guestId, stays) {
 //   • a verified guest books in the name their ID was verified for.
 // Throws a user-facing error with `needs`, or returns.
 async function assertBeforePayment(sql, guestId, { gift = false, group = false } = {}) {
-  if (!guestId || !(await ready(sql))) return;
+  // gateReady, not ready: a database that did not answer stops the payment
+  // with "try again in a moment" rather than waving it through unchecked.
+  if (!guestId || !(await gateReady(sql))) return;
   const g = await loadAccount(sql, guestId);
   if (!g) return;
   // Sending a stay to someone else always asks for the sender's ID, whether
@@ -1334,7 +1402,8 @@ async function assertBeforePayment(sql, guestId, { gift = false, group = false }
 // Before the name given at checkout is saved to the account (it would clear
 // the ID verification): a verified guest books in their verified name.
 async function assertNameKeepsId(sql, guestId, firstName, lastName) {
-  if (!required() || !guestId || !(await ready(sql))) return;
+  if (!required() || !guestId) return;
+  if (!(await gateReady(sql))) return;
   const g = await loadAccount(sql, guestId);
   if (!g || !idDone(g)) return;
   const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();

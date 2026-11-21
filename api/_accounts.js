@@ -186,7 +186,7 @@ async function deleteAccount(sql, guestId) {
     const idRow = (await sql`SELECT id_document_url FROM guests WHERE id = ${guestId}`)[0];
     const idUrl = idRow && idRow.id_document_url ? require('./_secure-fields').decryptField(idRow.id_document_url) : null;
     if (idUrl) urls.push(idUrl);
-  } catch (e) { /* before migration_trust_rules.sql */ }
+  } catch (e) { require('./_not-migrated').skipIfMissing(e, 'trust rules'); }
   // An ID photo sent to Aerva to check and still in storage (_guest-verify.js).
   try { (await sql`SELECT document_url FROM guest_id_reviews WHERE guest_id = ${guestId} AND document_url IS NOT NULL`).forEach(r => urls.push(r.document_url)); } catch (e) { /* before 2026-11-10-09 */ }
   if (urls.length && process.env.BLOB_READ_WRITE_TOKEN) {

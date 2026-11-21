@@ -314,7 +314,7 @@ async function createPayoutRows(sql, orderId) {
     const busy = await sql`SELECT 1 FROM orders o WHERE o.id = ${orderId} AND (to_jsonb(o)->>'cancel_claim') IS NOT NULL
                              AND (to_jsonb(o)->>'cancel_claimed_at')::timestamptz > now() - interval '10 minutes'`;
     if (busy.length) return created;
-  } catch (e) { /* before migration_cancellation_policy.sql */ }
+  } catch (e) { require('./_not-migrated').skipIfMissing(e, 'cancellation policy for a payout'); }
   // Aerva's check-in promise (_checkin-promise.js): a report on arrival
   // being settled, a listing reported or blocked as fake, or a listing no
   // guest has confirmed real yet (held until check-out). Created once the

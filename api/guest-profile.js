@@ -265,7 +265,15 @@ module.exports = async (req, res) => {
 
   const session = requireGuest(req);
   let guestId = session ? session.listingId : null; // `let`: a co-host request continues as the host's side (below)
-  if (!guestId) return res.status(401).json({ error: 'Please log in again.' });
+  // The `code` on each of these is for us, not the person. Three quite
+  // different failures sent back the same sentence, so "it says please log
+  // in again" could not be told apart without guessing. Found 21 Nov 2026
+  // from a guest stuck on "Complete your profile" straight after verifying.
+  // What the person reads is unchanged.
+  //   no_token — no Authorization header, or not a guest session
+  //   revoked  — valid token, but session_version moved since it was issued
+  //   no_guest — valid session, yet no guests row with that id (saveName)
+  if (!guestId) return res.status(401).json({ error: 'Please log in again.', code: 'no_token' });
   // Deleted, or logged out everywhere since this token was issued (see
   // sessionStatus in _accounts.js). A check that cannot run answers 503,
   // not 401, so a database hiccup never signs anyone out of the page.
@@ -273,7 +281,7 @@ module.exports = async (req, res) => {
     const st = await sessionStatus(sql, session);
     if (st === 'deleted') return res.status(401).json({ error: 'This account has been deleted.' });
     if (st === 'suspended') return res.status(401).json({ error: SUSPENDED_MESSAGE, suspended: true, signinHelp: true });
-      if (st === 'revoked') return res.status(401).json({ error: 'Please log in again.' });
+      if (st === 'revoked') return res.status(401).json({ error: 'Please log in again.', code: 'revoked' });
     if (st !== 'ok') return res.status(503).json({ error: 'Could not check your sign-in right now. Please try again.' });
   }
 
@@ -1647,13 +1655,25 @@ module.exports = async (req, res) => {
         const taken = await sql`SELECT id FROM guests WHERE id <> ${guestId} AND deleted_at IS NULL AND phone IS NOT NULL
           AND (regexp_replace(phone, '[^0-9]', '', 'g') = ${d164} OR (${d164.startsWith('91') && d164.length === 12} AND regexp_replace(phone, '[^0-9]', '', 'g') IN (${d164.slice(2)}, ${'0' + d164.slice(2)})))`;
         if (taken.length) {
-          return res.status(409).json({ error: 'This phone number is already linked to another Aerva account. Log in with it instead, or use a different number.' });
+          // "Log in with it instead" used to be the whole answer, which
+          // asked for something the product does not currently offer:
+          // phone login is built but switched off until Twilio is set up
+          // (PHONE_LOGIN_ENABLED in guest-login.html). So the person was
+          // told to do a thing with no button and no way to do it.
+          // Owner, 21 Nov 2026: "provide login option there as well".
+          // signIn tells the pop-up to show a Log in button to the normal
+          // email sign-in, which is the route that actually works.
+          return res.status(409).json({
+            error: 'This phone number is already on another Aerva account. Log in to that account to use it, or enter a different number.',
+            signIn: true, field: 'phone'
+          });
         }
         try {
           const before = (await sql`SELECT phone FROM guests WHERE id = ${guestId}`)[0];
           if (before && String(before.phone || '').trim() === e164) return res.status(200).json({ phone: e164 });
           await sql`UPDATE guests SET phone = ${e164} WHERE id = ${guestId}`;
-          try { await sql`UPDATE guests SET phone_verified = false WHERE id = ${guestId}`; } catch (e) { /* before migration_session_version.sql */ }
+          try { await sql`UPDATE guests SET phone_verified = false WHERE id = ${guestId}`; }
+          catch (e) { require('./_not-migrated').skipIfMissing(e, 'clearing phone_verified after a number change'); }
           // A new number is not a confirmed number: its SMS confirmation is
           // cleared (the database does the same for any change of phone —
           // 2026-11-10-09-guest-verification.sql; this is for the record).
@@ -1686,7 +1706,7 @@ module.exports = async (req, res) => {
         const before = (await sql`SELECT name, to_jsonb(guests)->>'first_name' AS first_name, to_jsonb(guests)->>'last_name' AS last_name,
                                          (to_jsonb(guests)->>'guest_id_verified_at') IS NOT NULL AS id_verified
                                   FROM guests WHERE id = ${guestId}`)[0];
-        if (!before) return res.status(401).json({ error: 'Please log in again.' });
+        if (!before) return res.status(401).json({ error: 'Please log in again.', code: 'no_guest' });
         if (before.first_name === first && before.last_name === last && before.name === full) {
           return res.status(200).json({ firstName: first, lastName: last, name: full });
         }

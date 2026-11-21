@@ -121,7 +121,17 @@ async function roleOf(sql, sessionPayload, hasValidSecret) {
 
 // What each role may call on get-pending-listings.js. Admin: everything.
 // Others: only these request keys (a GET's query keys, a POST's body keys).
-const MODIFIERS = new Set(['q', 'status', 'subject', 'limit', 'offset', 'before', 'ref', 'mine']);
+// Parameters that only narrow a list: which page of it, how it is sorted,
+// how the search term is compared. They grant nothing, so they are not
+// what a role is checked against — the key that names the list is.
+//
+// Anything missing from here is read as a capability the role has not been
+// given, and the whole request is refused. Adding 'page' and 'match' to
+// the support list on 15 Nov did exactly that: every role but admin lost
+// the support list entirely, with "Your role (Reviewer) cannot do this",
+// because the page had started sending two query keys this set had never
+// heard of. Any new list parameter belongs here.
+const MODIFIERS = new Set(['q', 'status', 'subject', 'limit', 'offset', 'before', 'ref', 'mine', 'page', 'match']);
 const AGENT_GET = new Set(['cancellationRequests', 'adminNotes', 'adminSummary', 'adminMe', 'supportCategories', 'supportTickets', 'supportTicket', 'supportTicketLive', 'lookup', 'lookupBooking', 'lookupGuest', 'lookupListing', 'supportActions', 'priceReviews',
   // Approvals also shows these two lists to every role (read only; the page offers the check-in actions to admins alone and the POSTs stay admin-only).
   'checkinPromise', 'groupBookings',

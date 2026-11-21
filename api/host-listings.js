@@ -3356,7 +3356,7 @@ module.exports = async (req, res) => {
     // The free cancellation add-on went back to the guest with everything
     // else (the host cancelled): recorded for Accounts (_pricing.js).
     try { await sql`UPDATE orders SET free_cancel_refunded = true WHERE id = ANY(${cancelledIds}) AND free_cancel_fee > 0`; }
-    catch (err) { /* before migrations/2026-11-10-01-free-cancellation.sql: no add-on */ }
+    catch (err) { require('./_not-migrated').skipIfMissing(err, 'free-cancellation add-on'); }
 
     await restoreCouponValue(order, cancelledIds, paidMap);
     // The service fee becomes the guest's credit — or, within 48 hours (or

@@ -226,7 +226,7 @@ async function savePhoneIfMissing(sql, guestId, raw) {
 async function saveGuestName(sql, guestId, first, last) {
   if (!guestId) return;
   try { await sql`UPDATE guests SET first_name = ${first}, last_name = ${last} WHERE id = ${guestId}`; }
-  catch (err) { /* before migration_guest_details.sql */ }
+  catch (err) { require('./_not-migrated').skipIfMissing(err, 'guest details at checkout'); }
   try { await sql`UPDATE guests SET name = COALESCE(NULLIF(btrim(name), ''), ${first + ' ' + last}) WHERE id = ${guestId}`; }
   catch (err) { console.error('guest name not saved:', err.message); }
 }

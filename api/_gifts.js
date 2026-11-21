@@ -474,7 +474,7 @@ async function acceptGift(sql, { guestId, token, giftId, firstName, lastName, ph
   let phoneSaved = false;
   try {
     if (!acct.first_name && !acct.last_name) await sql`UPDATE guests SET first_name = ${first}, last_name = ${last}, name = COALESCE(NULLIF(btrim(name), ''), ${first + ' ' + last}) WHERE id = ${guestId}`;
-  } catch (err) { /* before migration_guest_details.sql */ }
+  } catch (err) { require('./_not-migrated').skipIfMissing(err, 'gift guest details'); }
   try {
     const d = e164.replace(/\D/g, '');
     const r = await sql`UPDATE guests SET phone = ${e164} WHERE id = ${guestId} AND (phone IS NULL OR btrim(phone) = '')

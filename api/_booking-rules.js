@@ -228,10 +228,33 @@ async function takeHolds(sql, stays, { guestKey, ip }) {
   await markExpired(sql);
   await sql`DELETE FROM booking_holds WHERE released = true AND created_at < now() - interval '2 days'`;
 
-  // 5 attempts per guest per listing per 24 hours.
+  // 5 attempts per guest per listing per 24 hours — counting only the
+  // windows that actually tied the dates up.
+  //
+  // Owner, 15 Nov 2026, asked whether a stuck checkout should burn an
+  // attempt: "No". This used to count EVERY window opened, so a checkout
+  // that broke — Razorpay never opening, a price change, a clash, or the
+  // guest pressing Cancel — spent one of the five. Five of those and the
+  // guest was locked out of the listing for a day and told to raise a
+  // support request, over nothing they had done. A window the guest closes
+  // gives the dates straight back, so it costs nobody anything.
+  //
+  // What still counts: a window left to run out ('expired'), which holds
+  // the dates for the full three minutes and is the thing this limit is
+  // for, and one still open. A window that became a booking ('paid') does
+  // not count either — booking five times should not block a sixth.
   for (const lid of [...new Set(stays.map(s => Number(s.listingId)))]) {
-    const n = (await sql`SELECT count(*)::int AS n FROM booking_holds
-                         WHERE guest_key = ${guestKey} AND listing_id = ${lid} AND created_at > now() - interval '24 hours'`)[0].n;
+    const n = (await (async () => {
+      try {
+        return await sql`SELECT count(*)::int AS n FROM booking_holds
+                          WHERE guest_key = ${guestKey} AND listing_id = ${lid} AND created_at > now() - interval '24 hours'
+                            AND (released_reason IS NULL OR released_reason = 'expired')`;
+      } catch (err) {
+        // Before migration_checkout_carts.sql there is no reason column.
+        return await sql`SELECT count(*)::int AS n FROM booking_holds
+                          WHERE guest_key = ${guestKey} AND listing_id = ${lid} AND created_at > now() - interval '24 hours'`;
+      }
+    })())[0].n;
     if (n >= ATTEMPTS_PER_DAY) {
       throw userError(`You have used all ${ATTEMPTS_PER_DAY} payment attempts for this listing today. Please try again tomorrow, or raise a request in the Resolution Center (Help → Raise a request).`, 429);
     }
