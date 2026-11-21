@@ -86,7 +86,15 @@ const TAB_KEYS = {
 const ALWAYS = { get: ['adminMe'], post: ['adminSignOutEverywhere'] };
 // Query keys that only shape a request (paging, filters) and never decide
 // what it reaches.
-const MODIFIERS = new Set(['status', 'days', 'limit', 'offset', 'page', 'q', 'from', 'to', 'before', 'state', 'kind', 'id', 'ref']);
+//
+// A list parameter missing from here is read as a capability the role has
+// not been given, and the whole request is refused. 'match' was missing
+// when the support search gained its filter modes on 15 Nov, and every
+// role except admin lost the support list with "Your role (Reviewer)
+// cannot do this". There is a second copy of this set in
+// _support-actions.js, used on databases without the roles table — both
+// need the same additions.
+const MODIFIERS = new Set(['status', 'days', 'limit', 'offset', 'page', 'match', 'q', 'from', 'to', 'before', 'state', 'kind', 'id', 'ref']);
 
 const BUILTIN = {
   admin: { key: 'admin', label: 'Admin', tabs: TABS.map(t => t[0]), builtin: true },

@@ -255,7 +255,7 @@ module.exports = async (req, res) => {
       };
       const markProved = async (id) => {
         try { await sql`UPDATE guests SET phone_verified = true WHERE id = ${id}`; }
-        catch (err) { /* before migration_session_version.sql */ }
+        catch (err) { require('./_not-migrated').skipIfMissing(err, 'phone sign-in session bookkeeping'); }
         // The same proof a booking needs (_guest-verify.js): the number on
         // the account, confirmed by SMS code, with when.
         await require('./_guest-verify').markPhoneProved(sql, null, id);
@@ -346,7 +346,7 @@ module.exports = async (req, res) => {
         guest = inserted[0];
         try {
           await sql`UPDATE guests SET consent_version = ${TERMS_VERSION}, consent_at = now(), consent_ip = ${clientIp} WHERE id = ${guest.id}`;
-        } catch (err) { /* before migration_session_version.sql */ }
+        } catch (err) { require('./_not-migrated').skipIfMissing(err, 'phone sign-in session bookkeeping'); }
       }
 
       // The number is proved, so the account is linked to it from here on.

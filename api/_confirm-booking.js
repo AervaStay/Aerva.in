@@ -848,7 +848,7 @@ async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentI
       const ids = Object.keys(ctx.pricesAtCheckout).map(Number).filter(Boolean);
       let now = [];
       try { now = await sql`SELECT id, price_changed_at FROM listings WHERE id = ANY(${ids})`; }
-      catch (err) { /* before migration_checkout_rules.sql */ }
+      catch (err) { require('./_not-migrated').skipIfMissing(err, 'checkout rules'); }
       const changed = now.filter(r => (r.price_changed_at ? new Date(r.price_changed_at).toISOString() : null) !== (ctx.pricesAtCheckout[String(r.id)] || null));
       if (changed.length) mismatch = 'The host changed the price while the payment was being made, so the amount paid no longer matches the booking amount.';
     }
@@ -1017,7 +1017,7 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
   try {
     await sql`UPDATE orders o SET cancellation_policy = l.cancellation_policy FROM listings l
               WHERE o.id = ANY(${written.map(w => w.id)}) AND l.id = o.listing_id`;
-  } catch (err) { /* before migration_cancellation_policy.sql: treated as Flexible */ }
+  } catch (err) { require('./_not-migrated').skipIfMissing(err, 'cancellation policy (treated as Flexible)'); }
   if (creditClaimed) {
     try {
       for (const { row, id } of written) if (row.feeCreditUsed > 0) await sql`UPDATE orders SET fee_credit_used = ${row.feeCreditUsed} WHERE id = ${id}`;

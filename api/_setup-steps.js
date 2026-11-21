@@ -19,6 +19,20 @@ async function hostSteps(sql, accountId) {
   const l = (await sql`SELECT count(*) FILTER (WHERE status = 'approved')::int AS live, count(*) FILTER (WHERE status = 'pending')::int AS pending,
                               count(*) FILTER (WHERE status = 'draft')::int AS drafts FROM listings WHERE host_id = ${g.host_id}`)[0] || {};
   let about = g.profile_about; if (typeof about === 'string') { try { about = JSON.parse(about); } catch (e) { about = {}; } }
+  // ---- Ask only for the half that is actually missing ----
+  // Owner, 16 Nov 2026, looking at "Add a photo and a few lines about you"
+  // over a profile panel that already said "Photo · Added": "Photo is
+  // already there."
+  //
+  // The step needs both, and it was right that it was not finished — but
+  // it asked for both every time, so a host who had done half the work was
+  // told to do all of it, and the one thing still missing was buried in a
+  // sentence about something they had already given.
+  const hasPhoto = !!g.profile_photo_url;
+  const hasAbout = !!(about && String(about.about_me || '').trim());
+  const profileAsk = hasPhoto && !hasAbout ? { label: 'Add a few lines about you', why: 'Your photo is up. A sentence or two about you is what guests read next.' }
+    : !hasPhoto && hasAbout ? { label: 'Add a photo', why: 'Your words are there. Guests book hosts they can put a face to.' }
+    : { label: 'Add a photo and a few lines about you', why: 'Guests book hosts they can put a face to.' };
   return [
     { key: 'listing', label: 'List your property', why: 'Photos, price and house rules — Aerva reviews it before it goes live.', done: Number(l.live) > 0, waiting: Number(l.pending) > 0,
       waitingText: 'Submitted — Aerva is reviewing it', href: 'index.html?view=list-property' },
@@ -26,7 +40,7 @@ async function hostSteps(sql, accountId) {
     { key: 'bank', label: 'Add your bank account for payouts', why: 'Where your earnings are paid, the day after each check-in.', done: h.bank_status === 'verified', waiting: h.bank_status === 'pending_review', waitingText: 'Added — being verified', href: 'host-payouts.html' },
     { key: 'pan', label: 'Add your PAN', why: 'Optional: without it TDS is 5% of each payout instead of 0.1%.', optional: true, done: h.pan_status === 'verified', waiting: h.pan_status === 'pending_review', waitingText: 'Sent — being checked', href: V },
     { key: 'phone', label: 'Verify your phone number', why: 'So guests and Aerva can reach you about a booking.', done: !!h.phone_verified, href: 'host-dashboard.html?openProfile=1' },
-    { key: 'profile', label: 'Add a photo and a few lines about you', why: 'Guests book hosts they can put a face to.', optional: true, done: !!(g.profile_photo_url && about && String(about.about_me || '').trim()), href: 'host-dashboard.html?openProfile=1' }
+    { key: 'profile', label: profileAsk.label, why: profileAsk.why, optional: true, done: hasPhoto && hasAbout, href: 'host-dashboard.html?openProfile=1' }
   ];
 }
 

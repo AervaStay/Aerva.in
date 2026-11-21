@@ -256,7 +256,16 @@ async function otherPropertiesOf(sql, o) {
     const mine = await key(sql, o.listing_id);
     const rows = await sql`SELECT id FROM listings WHERE host_id = ${o.host_id} AND status = 'approved' AND COALESCE(listing_type, 'stay') <> 'experience' AND id <> ${o.listing_id} LIMIT 60`;
     for (const r of rows) if ((await key(sql, r.id)) === mine) return true;
-  } catch (e) { /* none */ }
+  } catch (e) {
+    // This decides whether a guest is offered a transfer at all. Swallowed
+    // silently, a failure here looks exactly like "this host has no other
+    // property" — so the whole transfer feature disappears from the page
+    // with nothing anywhere to say why. Owner, 21 Nov 2026, asking to
+    // "enable transfer functionality which we worked earlier": this is the
+    // first thing to rule out.
+    console.error('transfer: could not check the host\'s other properties, so no transfer is being offered for order',
+                  o && o.id, '—', e && e.message);
+  }
   return false;
 }
 

@@ -82,6 +82,32 @@ const STATUS_LABELS = {
   closed: 'Closed'
 };
 const STATUSES = Object.keys(STATUS_LABELS);
+
+// What "open" and "closed" MEAN, in one place.
+//
+// Until 21 Nov 2026 there was no single definition: the admin list spelled
+// out ['open', 'in_progress', 'waiting_on_you'] inline, the reopen rule
+// used ('waiting_on_you', 'resolved'), and other paths each had their own
+// idea. Several lists meant to agree, kept in step by hand. Everything
+// reads from here now.
+//
+// Owner, 21 Nov 2026: "in progress is also open category".
+const OPEN_STATUSES = ['open', 'in_progress', 'waiting_on_you'];
+const CLOSED_STATUSES = ['resolved', 'closed'];
+const isOpen = (s) => OPEN_STATUSES.includes(String(s || ''));
+
+// Waiting on the GUEST. The auto-close clock runs in this state and no
+// other: a request sitting with Aerva never closes itself, however long it
+// waits, because Aerva's own backlog must never close a guest's request.
+// Those surface as Idle instead.
+const WAITING_ON_GUEST = 'waiting_on_you';
+const AUTO_CLOSE_DAYS = 7;        // owner, 21 Nov 2026
+const AUTO_CLOSE_WARN_DAYS = 5;   // the "two days left" email, so the close is never an ambush
+// Open, but nobody has written for this long. Shown under Idle as well as
+// Open — a request slipping through the cracks should get louder, not move
+// somewhere nobody looks.
+const IDLE_DAYS = 7;
+
 // How someone behaved while the request was handled (the support team's record).
 const CONDUCT = { cooperative: 'Cooperative', neutral: 'Neutral', difficult: 'Difficult', abusive: 'Abusive or threatening', not_involved: 'Not involved' };
 const FEEDBACK_HOURS = 48;          // a resolved request closes by itself after this, with no feedback
@@ -369,14 +395,33 @@ async function replyToRequest(sql, { guestId, ref, text, attachments }) {
 }
 
 // The person adds to their request (web, or the Support chat with via = 'chat').
-// It opens again for the team if it was waiting on them or resolved.
+//
+// A CLOSED request takes no more messages. Owner, 21 Nov 2026: "once it is
+// closed, guest has to open new request only and messages should be
+// disabled on closed request", then "resolved is closed only. Same rules
+// applies" — so a resolved request is refused here as well.
+//
+// Refused on the SERVER, not only by hiding the composer: a disabled
+// textarea is a suggestion, and this rule decides whether a request can
+// come back to life.
+//
+// A guest replying while the request is waiting on THEM is a different
+// thing — that is them answering, not reopening — so it still moves back
+// to the team below.
 async function appendUserMessage(sql, t, { body, files = [], actor, via = null, notify = true, auditAction = 'support_request_reply', auditExtra = {} }) {
+  if (CLOSED_STATUSES.includes(String(t.status || ''))) {
+    throw userError(`This request (${t.ref}) is closed, so it cannot take new messages. Please start a new request — mention ${t.ref} in it and we will have the history.`, 409);
+  }
   const row = via
     ? (await sql`INSERT INTO support_messages (ticket_id, sender, body, attachments, via) VALUES (${t.id}, 'user', ${body || '(files attached)'}, ${JSON.stringify(files)}::jsonb, ${via}) RETURNING id`)[0]
     : (await sql`INSERT INTO support_messages (ticket_id, sender, body, attachments) VALUES (${t.id}, 'user', ${body || '(files attached)'}, ${JSON.stringify(files)}::jsonb) RETURNING id`)[0];
   await sql`UPDATE support_tickets SET last_user_message_at = now(), updated_at = now(), user_last_seen_at = now(),
-              status = CASE WHEN status IN ('waiting_on_you', 'resolved') THEN 'open' ELSE status END,
-              resolved_at = CASE WHEN status = 'resolved' THEN NULL ELSE resolved_at END
+              -- Only "waiting on you" comes back to the team, and that is
+              -- the guest answering a question, not reviving a finished
+              -- request. 'resolved' used to be here too (the "is it
+              -- sorted? / not yet" path); it is closed now, and the guard
+              -- above means this never sees one.
+              status = CASE WHEN status = ${WAITING_ON_GUEST} THEN 'open' ELSE status END
             WHERE id = ${t.id}`;
   await logAudit(sql, { action: auditAction, success: true, actorType: 'guest', actorIdentifier: String(actor || ''),
     targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, files: files.length, via: via || (t.channel === 'signed_out' ? 'private_link' : 'web'), ...auditExtra } });
@@ -403,24 +448,41 @@ async function submitFeedback(sql, { guestId, ref, resolved, rating, comment }) 
 async function applyFeedback(sql, t, { resolved, rating, comment, actor, via = null }) {
   if (t.status === 'closed') throw userError('This request is already closed.', 409);
   const note = clean(comment, 1000);
+  // "Not yet — this is still not right."
+  //
+  // This used to set the request back to 'open'. It no longer does. Owner,
+  // 21 Nov 2026: "once it is closed, guest has to open new request only",
+  // and then "resolved is closed only. Same rules applies" — so a resolved
+  // request cannot be talked back to life, not even here.
+  //
+  // What it still does, and must: record that the guest said it was not
+  // fixed, put their words where the team will see them, and tell the team
+  // loudly. Losing that signal would be far worse than the reopen it
+  // replaces — "we marked it resolved and they said it wasn't" is the most
+  // useful sentence in a support system.
+  //
+  // The guest is then pointed at a new request carrying this one's
+  // reference, so nobody has to repeat themselves.
   if (resolved === false) {
-    if (note.length < 5) throw userError('Tell us what is still not right, so we can pick it up again.');
+    if (note.length < 5) throw userError('Tell us what is still not right, so we can look at it properly.');
     if (via) await sql`INSERT INTO support_messages (ticket_id, sender, body, via) VALUES (${t.id}, 'user', ${note}, ${via})`;
     else await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'user', ${note})`;
     try {
-      await sql`UPDATE support_tickets SET status = 'open', resolved_at = NULL, updated_at = now(), last_user_message_at = now(), user_last_seen_at = now(),
+      await sql`UPDATE support_tickets SET updated_at = now(), user_last_seen_at = now(),
                   feedback_resolved = false, feedback_rating = NULL, feedback_comment = ${note}, feedback_at = now()
                 WHERE id = ${t.id}`;
     } catch (err) {
-      if (!notReady(err)) throw err;      // before migration_support_cases.sql: reopened without the feedback columns
-      await sql`UPDATE support_tickets SET status = 'open', resolved_at = NULL, updated_at = now(), last_user_message_at = now(), user_last_seen_at = now() WHERE id = ${t.id}`;
+      if (!notReady(err)) throw err;      // before migration_support_cases.sql: no feedback columns to write
+      await sql`UPDATE support_tickets SET updated_at = now(), user_last_seen_at = now() WHERE id = ${t.id}`;
     }
-    await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'system', 'You said this is not resolved. It is open again.')`;
+    await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'system',
+                ${`You told us this was not resolved. This request stays closed — please start a new one and mention ${t.ref}, and we will have the history.`})`;
     await logAudit(sql, { action: 'support_feedback', success: true, actorType: 'guest', actorIdentifier: String(actor || ''),
       targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, resolved: false, via: via || 'web' } });
-    await sendEmail(SUPPORT_INBOX(), `Reopened ${t.ref}: not resolved`, `<p>The person says <strong>${esc(t.ref)}</strong> (${esc(t.subject)}) is not resolved:</p>
-      <blockquote style="margin:12px 0; padding:10px 14px; background:#f6f1ea; border-left:3px solid #a9884f; white-space:pre-wrap;">${esc(note)}</blockquote><p>It is open again in Admin → Support.</p>`);
-    return { reopened: true };
+    await sendEmail(SUPPORT_INBOX(), `NOT RESOLVED — ${t.ref}`, `<p>The person says <strong>${esc(t.ref)}</strong> (${esc(t.subject)}) was <strong>not</strong> resolved:</p>
+      <blockquote style="margin:12px 0; padding:10px 14px; background:#f6f1ea; border-left:3px solid #a3402f; white-space:pre-wrap;">${esc(note)}</blockquote>
+      <p>The request stays closed and they have been asked to raise a new one referring to ${esc(t.ref)}. If this should not have been marked resolved, reach them from Admin → Support.</p>`);
+    return { reopened: false, startNewRequest: true, ref: t.ref };
   }
   const stars = Math.round(Number(rating));
   if (!(stars >= 1 && stars <= 5)) throw userError('Choose a rating from 1 to 5 stars first.');
@@ -514,7 +576,15 @@ const MATCH_MODES = {
 };
 
 async function adminList(sql, { status = 'active', q = '', page = 1, match = 'contains' } = {}) {
-  const want = status === 'all' ? null : status === 'active' ? ['open', 'in_progress', 'waiting_on_you'] : STATUSES.includes(status) ? [status] : ['open', 'in_progress', 'waiting_on_you'];
+  // 'active' and 'open' are the same set (OPEN_STATUSES); 'closed' is the
+  // other one; a single status name filters to just that one. Anything
+  // unrecognised falls back to open rather than showing everything, so a
+  // stray query string never buries the team in resolved requests.
+  const want = status === 'all' ? null
+    : status === 'active' || status === 'open' ? OPEN_STATUSES
+    : status === 'closed' ? CLOSED_STATUSES
+    : STATUSES.includes(status) ? [status]
+    : OPEN_STATUSES;
   const term = String(q || '').trim().slice(0, 80);
   const mode = Object.prototype.hasOwnProperty.call(MATCH_MODES, String(match)) ? String(match) : 'contains';
   const pageNo = Math.max(1, Math.min(10000, Math.floor(Number(page) || 1)));
@@ -815,7 +885,7 @@ async function adminReply(sql, { id, text, status = null, internal = false, admi
        ${SAY.refBlock({ code: t.order_id ? await bookingCode(sql, t.order_id) : null, ref: t.ref })}
        <p><strong>${esc(t.subject)}</strong> · ${esc(t.ref)}</p>
        ${replied ? `<blockquote style="margin:12px 0; padding:10px 14px; background:#f6f1ea; border-left:3px solid #a9884f; white-space:pre-wrap;">${esc(body)}</blockquote>` : ''}
-       ${next === 'resolved' ? `<p><strong>Is it sorted?</strong> Tell us on the request — confirm it is resolved and rate how we did, or say what is still not right and it opens again. If we do not hear from you, it closes by itself in ${FEEDBACK_HOURS} hours.</p>` : ''}
+       ${next === 'resolved' ? `<p><strong>How did we do?</strong> Rate this request on the link below — it takes a moment and we read every one. If something is still not right, start a new request and mention ${esc(t.ref)}; we will have the whole history in front of us.</p>` : ''}
        ${button(requestLink(t.ref), next === 'closed' ? 'View your request' : next === 'resolved' ? 'Tell us how we did' : 'View and reply')}
        ${SAY.nextStep(next === 'resolved'
           ? `Your turn: confirm it is sorted, or say what is still wrong. If we do not hear from you it closes by itself in ${FEEDBACK_HOURS} hours.`
@@ -835,7 +905,8 @@ async function eraseForAccount(sql, guestId) {
     await sql`UPDATE support_messages m SET body = '[deleted]', attachments = '[]'::jsonb
               FROM support_tickets t WHERE m.ticket_id = t.id AND t.guest_id = ${guestId} AND m.sender = 'user'`;
     await sql`UPDATE support_tickets SET subject = '[deleted]', callback_phone = NULL WHERE guest_id = ${guestId}`;
-    try { await sql`UPDATE support_tickets SET feedback_comment = NULL WHERE guest_id = ${guestId}`; } catch (e) { /* before migration_support_cases.sql */ }
+    try { await sql`UPDATE support_tickets SET feedback_comment = NULL WHERE guest_id = ${guestId}`; }
+    catch (e) { require('./_not-migrated').skipIfMissing(e, 'clearing support feedback'); }
     try { await sql`DELETE FROM support_chat_messages WHERE guest_id = ${guestId}`; } catch (e) { /* before the support chat migration */ }
   } catch (err) { if (!notReady(err)) throw err; }
 }
