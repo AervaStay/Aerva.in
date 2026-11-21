@@ -3703,6 +3703,19 @@
   }
   // The person's bookings (as a guest; for a host, the bookings at their
   // listings), so a request can be looked into without leaving it.
+  // The action column says "View ›", not "Open ›".
+  //
+  // It sits immediately right of STATUS, whose values are "Cancelled" and
+  // "Stay ended" — so reading down the table gave "Cancelled / Open",
+  // which looks like a state, not a button. The owner read it that way on
+  // his own product (22 Nov 2026: "why all are open?"), and a CR will do
+  // the same on a hard case at 2am. There is no booking status called
+  // "view", so the word cannot be mistaken for one.
+  //
+  // The "Change open" and "Cancellation asked" chips inside the status
+  // cell keep their wording: there the word is doing its real job.
+  // The column also has a header now; it was <th></th>, which announced
+  // nothing to a screen reader.
   function supBookingsHtml(d){
     const B = d.bookings || {}, asGuest = B.asGuest || [], asHost = B.asHost || [];
     if(!d.ticket.guest_id) return '';
@@ -3713,9 +3726,9 @@
         <td style="white-space:nowrap;">${escAdmin(b.arrival)} → ${escAdmin(b.departure)}<br><span class="tds-sub">${Number(b.nights)} night${Number(b.nights) === 1 ? '' : 's'} · ${Number(b.guests)} guest${Number(b.guests) === 1 ? '' : 's'}</span></td>
         <td>${escAdmin(WHEN[b.when] || b.status)}${b.when === 'cancelled' && b.cancelledBy ? '<br><span class="tds-sub">by ' + escAdmin(b.cancelledBy) + (b.refundPercent != null ? ' · ' + Number(b.refundPercent) + '% refunded' : '') + '</span>' : ''}${b.openChange ? '<br><span class="sup-flag sup-late">Change open</span>' : ''}${b.openCancel ? '<br><span class="sup-flag sup-late">Cancellation asked</span>' : ''}</td>
         <td style="white-space:nowrap;">${b.total != null ? '₹' + Number(b.total).toLocaleString('en-IN') : ''}${b.deposit ? '<br><span class="tds-sub">deposit ₹' + Number(b.deposit).toLocaleString('en-IN') + (b.depositStatus ? ' · ' + escAdmin(b.depositStatus) : '') + '</span>' : ''}</td>
-        <td><button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('booking', ${Number(b.id)})">Open ›</button></td></tr>`;
+        <td><button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('booking', ${Number(b.id)})">View ›</button></td></tr>`;
     const table = (title, list, host) => `<div style="margin-top:6px;"><strong>${title}</strong>${list.length
-      ? `<div style="overflow-x:auto;"><table class="tds-table" style="width:100%; margin-top:6px; font-size:13.5px;"><thead><tr><th>Code</th><th>Place</th><th>Dates</th><th>Status</th><th>Total</th><th></th></tr></thead><tbody>${list.map(b => row(b, host)).join('')}</tbody></table></div>`
+      ? `<div style="overflow-x:auto;"><table class="tds-table" style="width:100%; margin-top:6px; font-size:13.5px;"><thead><tr><th>Code</th><th>Place</th><th>Dates</th><th>Status</th><th>Total</th><th>Booking</th></tr></thead><tbody>${list.map(b => row(b, host)).join('')}</tbody></table></div>`
       : '<br><span class="tds-sub">None.</span>'}</div>`;
     return `<div style="grid-column:1 / -1;">${table('Their bookings as a guest' + (asGuest.length === 10 ? ' (latest 10)' : ''), asGuest, false)}${asHost.length ? table('Bookings at their listings' + (asHost.length === 10 ? ' (latest 10)' : ''), asHost, true) : ''}
       <div class="lk-links" style="margin-top:6px;"><button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('guest', ${Number(d.ticket.guest_id)})">Open their account in Lookup ›</button></div></div>`;
@@ -3810,35 +3823,46 @@
     if(!h || !h.hasBooking) return '';
     const id = Number(d.ticket.id);
     const chip = h.needed === null ? 'sup-late' : h.needed === false ? '' : (h.reply || h.noAnswer) ? 'sup-us' : 'sup-late';
+    // WHICH SIDE THIS STEP IS ABOUT.
+    //
+    // The step exists so nothing is proposed before the other side has
+    // been heard — and on a request the HOST raised, that side is the
+    // guest. The panel used to say "the host" either way, which on a
+    // host-raised case asked about the person already complaining and
+    // blocked Propose until somebody answered it (owner, 22 Nov 2026:
+    // "If the request is about host, then?"). The server works out which
+    // side it is; the fallback keeps an older API answer readable.
+    const side = h.otherSideLabel || 'the host';
+    const sideCap = side.charAt(0).toUpperCase() + side.slice(1);
     let body = '';
     if(h.needed === null){
       body = `<p style="margin:6px 0;">Nothing can be proposed on this request until this is answered.</p>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start;">
           <input id="hsWhy" placeholder="Why the host is not needed" style="flex:1 1 260px; padding:8px; border:1px solid #ddd; border-radius:6px;">
-          <button type="button" class="approve-btn" onclick="supHostStep(${id}, false)">The host is not needed</button>
+          <button type="button" class="approve-btn" onclick="supHostStep(${id}, false)">${escAdmin(sideCap)} is not needed</button>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; margin-top:8px;">
-          <textarea id="hsAsk" rows="3" placeholder="What do you want to ask the host?" style="flex:1 1 320px; padding:8px; border:1px solid #ddd; border-radius:6px; font:inherit;"></textarea>
+          <textarea id="hsAsk" rows="3" placeholder="What do you want to ask ${escAdmin(side)}?" style="flex:1 1 320px; padding:8px; border:1px solid #ddd; border-radius:6px; font:inherit;"></textarea>
           <div style="display:flex; flex-direction:column; gap:6px;">
             <button type="button" class="lk-btn" onclick="supDraftHost(${id})" id="hsDraftBtn">Draft it with AI</button>
-            <button type="button" class="approve-btn" onclick="supHostStep(${id}, true)">Ask the host</button>
+            <button type="button" class="approve-btn" onclick="supHostStep(${id}, true)">Ask ${escAdmin(side)}</button>
           </div>
         </div>
-        <p class="tds-sub" style="margin:6px 0 0;">The draft is written for you to read and change. Nothing reaches the host until you press <em>Ask the host</em>.</p>`;
+        <p class="tds-sub" style="margin:6px 0 0;">The draft is written for you to read and change. Nothing reaches ${escAdmin(side)} until you press <em>Ask ${escAdmin(side)}</em>.</p>`;
     } else if(h.needed === false){
       body = `<p style="margin:6px 0;">${escAdmin(h.whyNot || '')} <span class="tds-sub">— ${escAdmin(h.askedBy || '')}</span></p>`;
     } else {
       body = `<p style="margin:6px 0;"><em>Asked:</em> ${escAdmin(h.ask || '')} <span class="tds-sub">${escAdmin(h.askedBy || '')} · ${escAdmin(supDate(h.askedAt))}</span></p>`;
-      if(h.reply) body += `<p style="margin:6px 0; padding:8px 10px; background:#f7f3ee; border-radius:8px;"><em>The host said:</em> ${escAdmin(h.reply)} <span class="tds-sub">${escAdmin(supDate(h.repliedAt))}</span></p>`;
-      else if(h.noAnswer) body += `<p style="margin:6px 0;">The host did not answer. Recorded, and the request carries on.</p>`;
+      if(h.reply) body += `<p style="margin:6px 0; padding:8px 10px; background:#f7f3ee; border-radius:8px;"><em>${escAdmin(sideCap)} said:</em> ${escAdmin(h.reply)} <span class="tds-sub">${escAdmin(supDate(h.repliedAt))}</span></p>`;
+      else if(h.noAnswer) body += `<p style="margin:6px 0;">${escAdmin(sideCap)} did not answer. Recorded, and the request carries on.</p>`;
       else body += `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; margin-top:6px;">
-          <input id="hsReply" placeholder="What the host said" style="flex:1 1 260px; padding:8px; border:1px solid #ddd; border-radius:6px;">
+          <input id="hsReply" placeholder="What ${escAdmin(side)} said" style="flex:1 1 260px; padding:8px; border:1px solid #ddd; border-radius:6px;">
           <button type="button" class="approve-btn" onclick="supHostReply(${id})">Record their answer</button>
           ${h.overdue ? `<button type="button" class="reject-btn" onclick="supHostReply(${id}, true)">They did not answer</button>` : `<span class="tds-sub" style="align-self:center;">They have ${Number(h.waitHours)} hours to answer</span>`}
         </div>`;
     }
     return `<div class="sup-msg internal" style="margin:10px 0;">
-      <strong>Do we need the host on this?</strong> <span class="sup-flag ${chip}">${escAdmin(h.state)}</span>
+      <strong>Do we need ${escAdmin(side)} on this?</strong> <span class="sup-flag ${chip}">${escAdmin(h.state)}</span>
       ${body}<p class="lk-msg" id="hsMsg"></p></div>`;
   }
   window.supHostStep = async function(id, needed){
@@ -3866,7 +3890,7 @@
       const dd = await res.json().catch(() => ({}));
       if(!res.ok) throw new Error(dd.error || 'Could not write a draft.');
       if(box){ box.value = dd.summary || ''; box.focus(); }
-      if(m){ m.className = 'lk-msg is-ok'; m.textContent = 'Draft ready — read it, change anything, then press “Ask the host”.'; }
+      if(m){ m.className = 'lk-msg is-ok'; m.textContent = 'Draft ready — read it, change anything, then press the ask button.'; }
     }catch(err){ if(m){ m.className = 'lk-msg is-err'; m.textContent = err.message; } }
     finally{ if(btn){ btn.disabled = false; btn.textContent = 'Draft it with AI'; } }
   };
