@@ -9099,8 +9099,19 @@
     sub.textContent = d.mode === 'human' ? `Agent · ${d.ticket.ref} · ${d.ticket.statusLabel}${d.callbackPhone ? ' · call back on ' + d.callbackPhone : ''}`
       : d.mode === 'feedback' ? `Agent · ${d.ticket.ref} · Resolved` : 'Assistant · instant answers';
     const human = document.getElementById('supportHumanBtn');
-    human.hidden = !(d.mode === 'ai' && d.canAskAgent);
-    human.textContent = 'Speak to an agent';
+    // Owner, 22 Nov 2026: "Remove Speak to agent from here. Everyone will
+    // start raising requests."
+    //
+    // A standing button in the header is an invitation, and people take it
+    // before they have said what is wrong — which buries the team in
+    // requests the assistant would have answered in a line. The way to a
+    // person is not closed: the assistant still offers it inside the
+    // conversation on its own judgement (the hand-over rules in
+    // _support-chat.js: they ask for a person, it needs a decision or an
+    // exception, they are upset, or it is unsolved after two tries). So
+    // escalation is something handed over, not a door standing open beside
+    // the first message.
+    human.hidden = true;
     const when = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
     const welcome = `<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
     const html = d.messages.map((m, i) => {
@@ -9778,6 +9789,13 @@
       });
       const data = await res.json();
       const templates = data.templates || [];
+      // Templates belong to a confirmed booking only (owner, 22 Nov 2026).
+      // On an inquiry the server sends none and says why — show the host
+      // that reason, or an empty strip just looks broken.
+      if(data.locked === 'not_confirmed'){
+        row.innerHTML = `<span style="font-size:13px; opacity:0.6; padding:4px 2px;">${escapeMessageHtml(data.why || 'Templates can be sent once the booking is confirmed.')}</span>`;
+        return;
+      }
       if(!templates.length){ row.innerHTML = ''; return; }
       // The button LABEL is the short title when there is one — the full
       // body text (often a full sentence with keywords) makes a cramped,
@@ -12326,7 +12344,28 @@
         // Closed without saving. Say so, rather than leaving a pay button
         // that will refuse again for a reason nobody can see.
         if(errorEl){
-          errorEl.textContent = 'Your first and last name are needed before a booking can be made — your host checks them at check-in. Add them above, or tap the button again to fill them in.';
+          // Owner, 22 Nov 2026: "Show them a button to add this info."
+          //
+          // Telling somebody to "add them above, or tap the button again"
+          // makes them go and find it themselves — and "the button" meant
+          // the one they had just pressed, which is a confusing way to say
+          // "try again". The pop-up they closed is one tap away, so offer
+          // that tap instead of directions.
+          errorEl.innerHTML = '';
+          const line = document.createElement('div');
+          line.textContent = 'Your first and last name are needed before a booking can be made — your host checks them at check-in.';
+          const go = document.createElement('button');
+          go.type = 'button';
+          go.className = 'btn solid';
+          go.style.cssText = 'margin-top:10px;';
+          go.textContent = 'Add your name';
+          go.addEventListener('click', () => {
+            errorEl.textContent = '';
+            errorEl.style.display = 'none';
+            aervaProfilePromptFirst(resume, errorEl);
+          });
+          errorEl.appendChild(line);
+          errorEl.appendChild(go);
           errorEl.style.display = 'block';
           try{ errorEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }catch(e){}
         }
@@ -12495,7 +12534,7 @@
       }
       order = await orderRes.json();
       if(order.group){
-        confirmEl.textContent = `You pay ${moneyBoth(order.total)} now for ${order.group.payNow} of ${order.group.places} places. Once paid, your group is open for 2 hours. The place is not held until the last payment.`;
+        confirmEl.textContent = `You pay ${moneyBoth(order.total)} now for ${order.group.payNow} of ${order.group.places} shares. Once paid, your group is open for 2 hours. The place is not held until the last payment.`;
         confirmEl.style.display = 'block';
       }
       if(order.couponDiscount > 0){
@@ -13717,7 +13756,7 @@
             return `<div class="bk-row bk-adds-up"><span>${left === 0 ? 'Nothing outstanding' : 'Kept under the booking’s terms'}</span><span>${inr(left)}</span></div>`
               + more('What is the difference?', `<ul class="money-words">${kinds.map(k => `<li><strong>${k === 'refund' ? 'Refund' : k === 'credit' ? 'Aerva credit' : 'Aerva coupon'}</strong> — ${MONEY_WORDS[k]}</li>`).join('')}</ul>`);
           })()}
-          ${b.group && b.group.payers && b.group.payers.length ? `<div class="bk-row bk-payers"><span>Who paid</span><span>${b.group.payers.map(p => `${esc(p.firstName || 'A friend')}${p.organiser ? ' (organiser)' : ''}${p.you ? ' — you' : ''} · ${p.places} place${p.places === 1 ? '' : 's'}`).join('<br>')}${Number(b.group.coveredByOrganiser) > 0 ? `<br>${esc((b.group.payers.find(p => p.organiser) || {}).firstName || 'The organiser')} covered ${b.group.coveredByOrganiser} more` : ''}</span></div>` : ''}
+          ${b.group && b.group.payers && b.group.payers.length ? `<div class="bk-row bk-payers"><span>Who paid</span><span>${b.group.payers.map(p => `${esc(p.firstName || 'A friend')}${p.organiser ? ' (organiser)' : ''}${p.you ? ' — you' : ''} · ${p.places} share${p.places === 1 ? '' : 's'}`).join('<br>')}${Number(b.group.coveredByOrganiser) > 0 ? `<br>${esc((b.group.payers.find(p => p.organiser) || {}).firstName || 'The organiser')} covered ${b.group.coveredByOrganiser} more` : ''}</span></div>` : ''}
           ${currentCurrency !== 'INR' && fmtGuest(paid) !== inrExact(paid) ? `<p class="bk-fx-note" style="font-size:12px; opacity:0.65; margin:10px 0 0;">Charged in Indian Rupees: ${inrExact(paid)}${refund ? `; ${refund.pending ? 'being refunded' : 'refunded'}: ${inrExact(refund.amount)}` : ''}. Amounts above are shown in ${esc(currentCurrency)} at today's rate.</p>` : ''}
         </div>
         <div class="bk-card">
@@ -16534,7 +16573,16 @@ function aervaShowBookingSuccess(summary, codes, opts){
   const billRow = (label, amount, cls) => `<div class="bs-bill-row${cls ? ' ' + cls : ''}"><span>${esc(label)}</span><strong>${esc(money(amount, summary.currency))}</strong></div>`;
   // The amount Razorpay actually took is the one that settles it; the
   // summed total is only used when Razorpay could not be reached.
-  const paidAmount = summary && summary.paid != null ? summary.paid : (c ? c.total : null);
+  //
+  // charges.total is the GROSS bill — stay + GST + fee + deposit, before
+  // a coupon or Aerva credit comes off it. orders.total is stored that
+  // way on purpose, with the coupon and the credit kept in their own
+  // columns, so the fallback has to take both off or it overstates what
+  // was paid. Found 16 Nov 2026 testing the credit path: an ₹8,800
+  // booking paid with ₹3,000 of Aerva credit read "Total paid ₹8,800"
+  // whenever Razorpay could not be reached for the real figure.
+  const grossLessOffsets = c ? Math.max(0, (Number(c.total) || 0) - (Number(c.coupon) || 0) - (Number(c.credit) || 0)) : null;
+  const paidAmount = summary && summary.paid != null ? summary.paid : grossLessOffsets;
   let bill = '';
   if(c){
     const parts = [];
@@ -18114,7 +18162,12 @@ function agClock(sec){
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0');
 }
-// Equal shares in whole rupees, remainder on the last places (as the server).
+// Equal shares in whole rupees, remainder on the last shares (as the server).
+// The UI calls them SHARES, not "places" (owner, 21 Nov 2026: "what is the
+// meaning of place here? Guest selected 1 listing only"). The same screen
+// used "place" for the property too — "the place is not held until the last
+// payment" — so one word meant two things at once. The property keeps the
+// word; a person's share of the bill does not.
 function agSplit(total, n){
   const t = Math.round(Number(total) || 0); n = Math.max(1, Math.round(Number(n) || 1));
   const base = Math.floor(t / n), rem = t - base * n;
@@ -18142,14 +18195,14 @@ function aervaBookOptionsHtml(){
       <p class="ag-help">Contact details in the message are removed, as in Messages.</p>
     </div>
     <label class="ag-opt"><input type="checkbox" id="listingSplitToggle">
-      <span><strong>Split the payment with friends</strong><em>Everyone pays for their own place. You pay for yours now; your friends have 2 hours. The place is not held until the last payment, and a confirmed group booking is non-refundable.</em></span></label>
+      <span><strong>Split the payment with friends</strong><em>Everyone pays for their own share. You pay for yours now; your friends have 2 hours. The place is not held until the last payment, and a confirmed group booking is non-refundable.</em></span></label>
     <p class="ag-help" id="splitNeedsTwo" hidden>Splitting needs at least 2 guests — add a guest under “Who is coming” to use it.</p>
     <div class="ag-sub" id="listingSplitFields" hidden>
-      <div class="field"><label for="splitPayNow">Places you pay for now</label><select id="splitPayNow"></select></div>
-      <p class="ag-help" id="splitSummary">Choose your dates and guests to see each place’s share.</p>
+      <div class="field"><label for="splitPayNow">Shares you pay for now</label><select id="splitPayNow"></select></div>
+      <p class="ag-help" id="splitSummary">Choose your dates and guests to see each share.</p>
       <p class="ag-help ag-warn" id="splitNotHeld"><strong>Not held until the last payment.</strong> Anyone else can still book these dates while your friends pay; if that happens, everyone who paid is refunded in full. The last payment holds the place for its 3 minutes and confirms the booking.</p>
       <label class="ag-opt ag-tick" id="splitCommitOpt"><input type="checkbox" id="splitCommit">
-        <span><strong>I’ll pay for any places my friends don’t pay within 2 hours.</strong><em>If places are unpaid at 2 hours, you have 30 minutes to pay the rest. If you don’t, nothing is booked, everyone is refunded in full, and the unpaid amount is recorded on your account.</em></span></label>
+        <span><strong>I’ll pay for any shares my friends don’t pay within 2 hours.</strong><em>If shares are unpaid at 2 hours, you have 30 minutes to pay the rest. If you don’t, nothing is booked, everyone is refunded in full, and the unpaid amount is recorded on your account.</em></span></label>
       <label class="ag-opt ag-tick" id="splitNonRefOpt"><input type="checkbox" id="splitNonRef" class="ag-nonref">
         <span><strong>${'I understand'}: once the booking is confirmed it is non-refundable.</strong><em>If plans change, nothing is refunded, whatever the listing’s refund policy (any deposit is still refunded). Only a natural disaster or government order approved by Aerva, a cancellation by the host, or Aerva’s check-in promise changes that.</em></span></label>
       <p class="ag-help">Coupons, Aerva credit and free cancellation cannot be used on a split payment.</p>
@@ -18171,12 +18224,12 @@ function aervaRefreshSplit(q){
     if(n < 2 && toggle.checked){ toggle.checked = false; aervaSyncBookOptions(); }
   }
   const keep = Number(sel.value) || 1;
-  sel.innerHTML = Array.from({ length: Math.max(1, n - 1) }, (_, i) => `<option value="${i + 1}">${i + 1} place${i ? 's' : ''}${i === 1 ? ' (e.g. a couple)' : ''}</option>`).join('');
+  sel.innerHTML = Array.from({ length: Math.max(1, n - 1) }, (_, i) => `<option value="${i + 1}">${i + 1} share${i ? 's' : ''}${i === 1 ? ' (e.g. a couple)' : ''}</option>`).join('');
   sel.value = String(Math.min(keep, Math.max(1, n - 1)));
   const shares = agSplit(agLastSplit.total, n);
   const k = Number(sel.value) || 1;
   if(sum) sum.innerHTML = n < 2 ? 'Splitting needs at least 2 guests.'
-    : `${n} places · each <strong>${AG_INR(shares[0])}</strong>${shares[n - 1] !== shares[0] ? ` (last place ${AG_INR(shares[n - 1])})` : ''} — the whole total, including GST, service fee${/deposit/i.test(document.getElementById('listingPriceSummary') ? document.getElementById('listingPriceSummary').textContent : '') ? ' and deposit' : ''}. You pay <strong>${AG_INR(shares.slice(0, k).reduce((a, b) => a + b, 0))}</strong> now.`;
+    : `${n} shares · each <strong>${AG_INR(shares[0])}</strong>${shares[n - 1] !== shares[0] ? ` (last share ${AG_INR(shares[n - 1])})` : ''} — the whole total, including GST, service fee${/deposit/i.test(document.getElementById('listingPriceSummary') ? document.getElementById('listingPriceSummary').textContent : '') ? ' and deposit' : ''}. You pay <strong>${AG_INR(shares.slice(0, k).reduce((a, b) => a + b, 0))}</strong> now.`;
 }
 function aervaSyncBookOptions(e){
   const gift = document.getElementById('listingGiftToggle'), split = document.getElementById('listingSplitToggle');
@@ -18198,7 +18251,7 @@ function aervaSyncBookOptions(e){
   const coupon = document.getElementById('listingCouponField');
   if(coupon) coupon.style.display = split.checked ? 'none' : '';
   const btn = document.getElementById('listingBookNowBtn');
-  if(btn && !btn.disabled) btn.textContent = split.checked ? 'Pay for my places' : gift.checked ? 'Continue to payment (gift)' : 'Continue to payment';
+  if(btn && !btn.disabled) btn.textContent = split.checked ? 'Pay for my shares' : gift.checked ? 'Continue to payment (gift)' : 'Continue to payment';
   aervaRefreshSplit();
 }
 // The listing page priced again (the free cancellation add-on changes the total).
@@ -18260,14 +18313,14 @@ function aervaReadBookOptions(errorEl, guests){
   }
   if(split && split.checked){
     if(!(guests >= 2)) return fail('Splitting the payment needs at least 2 guests.');
-    if(!(document.getElementById('splitCommit') || {}).checked) return fail('Please tick “I’ll pay for any places my friends don’t pay within 2 hours.” to split the payment.');
+    if(!(document.getElementById('splitCommit') || {}).checked) return fail('Please tick “I’ll pay for any shares my friends don’t pay within 2 hours.” to split the payment.');
     if(!(document.getElementById('splitNonRef') || {}).checked) return fail('Please tick that you understand: once the booking is confirmed it is non-refundable.');
     out.group = { payNow: Number((document.getElementById('splitPayNow') || {}).value) || 1, commit: true, nonRefundable: true };
   }
   return out;
 }
 
-// ---- After paying for places: back to the group page ----
+// ---- After paying for shares: back to the group page ----
 function aervaAfterGroupPayment(verifyData){
   const token = verifyData.group.token;
   const note = verifyData.verified ? 'paid' : (verifyData.refunded ? 'refunded' : 'pending');
@@ -18314,9 +18367,9 @@ async function aervaShowGroupPage(token){
     const p = r.data;
     box.innerHTML = `${agStayHead(p.stay)}
       <div class="ag-card"><p class="ag-lead"><strong>${AG_ESC(p.organiserFirstName || 'Your friend')}</strong> is booking this stay for ${p.places} people and splitting the payment.</p>
-      <p>Each place is <strong>${AG_INR(p.perPlace)}</strong>${p.lastPlace !== p.perPlace ? ` (last place ${AG_INR(p.lastPlace)})` : ''}.${Number(p.deposit) > 0 ? ` The refundable security deposit of ${AG_INR(p.deposit)} is paid by ${AG_ESC(p.organiserFirstName || 'the organiser')} alone, and goes back to them after the stay.` : ''}</p>
+      <p>Each share is <strong>${AG_INR(p.perPlace)}</strong>${p.lastPlace !== p.perPlace ? ` (last share ${AG_INR(p.lastPlace)})` : ''}.${Number(p.deposit) > 0 ? ` The refundable security deposit of ${AG_INR(p.deposit)} is paid by ${AG_ESC(p.organiserFirstName || 'the organiser')} alone, and goes back to them after the stay.` : ''}</p>
       ${p.secondsLeft != null ? `<p class="ag-count-big" data-ag-countdown="${p.secondsLeft}">${agClock(p.secondsLeft)} left</p>` : `<p>${p.status === 'open' ? '' : 'This group is no longer taking payments.'}</p>`}
-      <p>To see who has paid and pay for your place, log in or create an Aerva account.</p>
+      <p>To see who has paid and pay for your share, log in or create an Aerva account.</p>
       ${agLoginLinks(back, '', 'group')}</div>`;
     agTickCountdowns(box);
     return;
@@ -18370,14 +18423,14 @@ function agGroupHtml(g, note){
     failed: '<span class="ag-pill ag-off">Not opened</span>',
     starting: '<span class="ag-pill ag-wait">Starting…</span>'
   }[g.status] || '';
-  const noteHtml = note ? `<div class="ag-note ${note.note === 'paid' || note.note === 'added' ? 'is-ok' : 'is-bad'}">${note.note === 'added' ? AG_ESC(note.message) : note.note === 'paid' ? 'Payment received — thank you. Your place is counted.' : AG_ESC(note.message || 'Your payment is being checked.')}</div>` : '';
-  const payers = g.payers.map(p => `<li><span class="ag-dot is-paid"></span>${AG_ESC(p.firstName)}${p.organiser ? ' <em>(organiser)</em>' : ''} — ${p.places} place${p.places === 1 ? '' : 's'}</li>`).join('');
+  const noteHtml = note ? `<div class="ag-note ${note.note === 'paid' || note.note === 'added' ? 'is-ok' : 'is-bad'}">${note.note === 'added' ? AG_ESC(note.message) : note.note === 'paid' ? 'Payment received — thank you. Your share is counted.' : AG_ESC(note.message || 'Your payment is being checked.')}</div>` : '';
+  const payers = g.payers.map(p => `<li><span class="ag-dot is-paid"></span>${AG_ESC(p.firstName)}${p.organiser ? ' <em>(organiser)</em>' : ''} — ${p.places} share${p.places === 1 ? '' : 's'}</li>`).join('');
   const failed = (g.failed || []).map(f => `<li><span class="ag-dot is-failed"></span>${AG_ESC(f.firstName)}: ${AG_ESC(f.note)}</li>`).join('')
     + (g.rejected || []).map(f => `<li><span class="ag-dot is-failed"></span>${AG_ESC(f.firstName)}: ${AG_ESC(f.note)}</li>`).join('');
   const share = g.status === 'open' ? `<div class="ag-card"><h3 class="ag-h3">Share with your group</h3>
       <div class="ag-share"><input id="agShareLink" readonly value="${AG_ESC(link)}">
       <button type="button" class="btn" id="agCopyLink">Copy link</button>
-      <a class="btn" id="agWhatsApp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Join our stay at ${g.stay.name} (${AG_DAY(g.stay.arrival)}): pay for your place (${AG_INR(g.perPlace)}) here — ${link}`)}">Share on WhatsApp</a></div></div>` : '';
+      <a class="btn" id="agWhatsApp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Join our stay at ${g.stay.name} (${AG_DAY(g.stay.arrival)}): pay for your share (${AG_INR(g.perPlace)}) here — ${link}`)}">Share on WhatsApp</a></div></div>` : '';
   let pay = '';
   if(g.status === 'open'){
     const opts = Array.from({ length: Math.max(0, g.placesLeft) }, (_, i) => `<option value="${i + 1}">${i + 1} place${i ? 's' : ''}</option>`).join('');
@@ -18455,7 +18508,7 @@ function agGroupHtml(g, note){
   return `${noteHtml}${agStayHead(g.stay, `<p class="ag-status">${statusLine}</p>`)}
     <div class="ag-card"><div class="ag-progress"><span style="width:${pct}%"></span></div>
       <p class="ag-lead"><strong>${g.paidPlaces} of ${g.places}</strong> places paid${g.status === 'open' ? ` · <strong>${g.placesLeft}</strong> left${g.beingPaid ? ` · ${g.beingPaid} being paid now` : ''}` : ''}</p>
-      <p>${g.status === 'open' && g.placesLeft > 0 ? 'Each place still to pay' : 'Each place'}: <strong>${AG_INR(g.perPlace)}</strong>${g.lastPlace !== g.perPlace ? ` (last place ${AG_INR(g.lastPlace)})` : ''} · whole stay ${AG_INR(g.total)}, including GST and the service fee.</p>
+      <p>${g.status === 'open' && g.placesLeft > 0 ? 'Each share still to pay' : 'Each share'}: <strong>${AG_INR(g.perPlace)}</strong>${g.lastPlace !== g.perPlace ? ` (last place ${AG_INR(g.lastPlace)})` : ''} · whole stay ${AG_INR(g.total)}, including GST and the service fee.</p>
       ${Number(g.deposit) > 0 ? `<p class="ag-help">The refundable security deposit of ${AG_INR(g.deposit)} is not split: ${AG_ESC(g.organiserFirstName || 'the organiser')} pays it with their own place, and it goes back to them after the stay.</p>` : ''}
       ${g.extraWindow ? `<p class="ag-help">Guests were added at the 2-hour mark: this is the 30-minute extra window. Anything still unpaid then is for ${AG_ESC(g.organiserFirstName || 'the organiser')} to pay.</p>` : ''}
       ${notHeld}

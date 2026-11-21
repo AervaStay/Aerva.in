@@ -101,8 +101,60 @@
       body: body ? JSON.stringify(body) : undefined
     });
     var d = await r.json().catch(function(){ return {}; });
-    if(!r.ok){ var e = new Error(d.error || 'Could not do this right now. Please try again.'); e.data = d; e.status = r.status; throw e; }
+    if(!r.ok){
+      var e = new Error(d.error || 'Could not do this right now. Please try again.');
+      e.data = d; e.status = r.status;
+      // Centrally, for all twenty-odd callers below: a finished session is
+      // not worth keeping. Left in place it fails every later call the same
+      // way, and the person is stuck in a pop-up that cannot succeed and
+      // will not close. The screens that can offer a way back call
+      // offerLogin as well.
+      if(sessionEnded(e)){ try{ localStorage.removeItem('aerva_guest_session'); }catch(e2){} }
+      throw e;
+    }
     return d;
+  }
+
+  // A 401 inside this pop-up used to be a dead end: the guest saw "Please
+  // log in again." in red and had no way to do it — Save was still there,
+  // doing nothing, and the window would not close. Three unrelated
+  // failures produce that 401, and guest-profile.js now tags each
+  // (no_token / revoked / no_guest). All three mean the same thing to the
+  // person in front of it: this session is finished.
+  //
+  // So: say which it was in words they can act on, throw the dead token
+  // away so the page is not left half signed in, and give them the button.
+  // Owner, 22 Nov 2026: "fix all three instances as well".
+  var SESSION_GONE = {
+    revoked:  'You were signed out — that happens when an account is logged out on another device. Log in again to finish this.',
+    no_guest: 'We could not find your account for this session. Log in again to finish this.',
+    no_token: 'Your session has ended. Log in again to finish this.'
+  };
+  function sessionEnded(err){
+    return err && err.status === 401 && !(err.data && err.data.deleted) && !(err.data && err.data.suspended);
+  }
+  function offerLogin(msg, err){
+    var code = (err && err.data && err.data.code) || 'no_token';
+    msg.className = 'agv-msg is-error';
+    msg.textContent = SESSION_GONE[code] || SESSION_GONE.no_token;
+    // The token is no good. Leaving it in place means every later call
+    // fails the same way and the person never finds their way out.
+    try{ localStorage.removeItem('aerva_guest_session'); }catch(e){}
+    if(msg.querySelector('[data-agv-relogin]')) return;
+    var go = document.createElement('button');
+    go.type = 'button';
+    go.setAttribute('data-agv-relogin', '1');
+    go.className = 'agv-btn';
+    go.style.cssText = 'margin-top:10px; display:inline-block;';
+    go.textContent = 'Log in again';
+    go.addEventListener('click', function(){
+      // guest-login.html's own mechanism: same-origin checked, 30-minute
+      // life, and it refuses to point back at the login page itself.
+      try{ sessionStorage.setItem('aerva_login_next', JSON.stringify({ to: location.pathname + location.search, at: Date.now() })); }catch(e){}
+      location.href = 'guest-login.html';
+    });
+    msg.appendChild(document.createElement('br'));
+    msg.appendChild(go);
   }
 
   // ------------------------------------------------------------ dialogs
@@ -216,7 +268,35 @@
         finish(true);
       }catch(err){
         btn.disabled = false; btn.textContent = 'Save and continue';
+        // Session gone: there is nothing to retry, so do not leave Save
+        // sitting there inviting them to press it again.
+        if(sessionEnded(err)){
+          btn.disabled = true;
+          offerLogin(msg, err);
+          return;
+        }
         bad(err.message || 'Could not save. Please try again.', askPhone && !askName ? fe['phone'] : null);
+        // When the number already belongs to another account, the server
+        // sends signIn: true. Telling somebody to "log in to that account"
+        // without giving them a way to do it is how a pop-up becomes a
+        // dead end — the number is right, it is just not on this account.
+        // Owner, 21 Nov 2026: "provide login option there as well".
+        if(err.data && err.data.signIn && !msg.querySelector('[data-agv-signin]')){
+          var go = document.createElement('button');
+          go.type = 'button';
+          go.setAttribute('data-agv-signin', '1');
+          go.className = 'agv-btn is-quiet';
+          go.style.cssText = 'margin-top:10px; display:inline-block;';
+          go.textContent = 'Log in to that account';
+          go.addEventListener('click', function(){
+            // Come back here afterwards rather than dropping them on the
+            // home page having forgotten what they were doing.
+            try{ sessionStorage.setItem('aerva_login_next', JSON.stringify({ to: location.pathname + location.search, at: Date.now() })); }catch(e3){}
+            location.href = 'guest-login.html';
+          });
+          msg.appendChild(document.createElement('br'));
+          msg.appendChild(go);
+        }
       }
     });
     return true;
@@ -309,7 +389,17 @@
     el.innerHTML = '<p class="agv-small">Loading…</p>';
     var st;
     try{ st = await call('GET', null, '?mode=verification'); }
-    catch(e){ el.innerHTML = '<p class="agv-small">Could not load this right now. Please refresh.</p>'; return; }
+    catch(e){
+      // "Please refresh" is the wrong advice when the session is the
+      // problem — refreshing fails identically, for ever. Say so and give
+      // them the way back, same as the pop-up does.
+      if(sessionEnded(e)){
+        el.innerHTML = '<p class="agv-msg is-error" role="alert"></p>';
+        offerLogin(el.querySelector('.agv-msg'), e);
+        return;
+      }
+      el.innerHTML = '<p class="agv-small">Could not load this right now. Please refresh.</p>'; return;
+    }
     if(!st.available){ el.innerHTML = ''; if(typeof opts.onUnavailable === 'function') opts.onUnavailable(); return; }
     var ui = { codeSent: false, changePhone: false, idError: '', idCanSend: false, sentTo: '', dlError: '' };
     function after(d){

@@ -447,11 +447,29 @@
       const stmt = '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 12px;"><span class="sub">Monthly statement for your CA:</span>'
         + '<select id="stmtMonth" style="padding:6px; border:1px solid #d9cfc2; border-radius:6px;">' + months.map(m => `<option value="${m}">${new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</option>`).join('') + '</select>'
         + '<button type="button" id="stmtGo" style="padding:7px 14px; border:1px solid #1c1a17; background:#1c1a17; color:#fff; border-radius:6px; cursor:pointer;">Download (CSV)</button></div>';
-      box.innerHTML = '<div class="card"><h2>Payouts sent</h2>' + stmt + (list.length
-        ? list.map(p => `<a class="payout" href="index.html?payout=${Number(p.id)}">
-            <span><strong>${inr(p.amount)}</strong>${p.mine ? (p.as === 'cohost' ? ' · to you, as co-host' : ' · to you') : ' · to ' + esc(p.payeeName || (p.as === 'cohost' ? 'co-host' : 'host'))}<br><span class="sub">${p.kind === 'deposit' ? 'Security deposit compensation · ' : ''}${esc(p.listing || '')} · ${esc(day(p.arrival))} – ${esc(day(p.departure))}</span></span>
-            <span class="when">Sent ${esc(day(p.sentAt))}${p.arrivingBy ? '<br>Arriving by ' + esc(day(p.arrivingBy)) : ''}</span></a>`).join('')
-        : '<p class="empty">No payouts yet. Each one appears here once it is sent.</p>') + '</div>';
+      // This list is NOT only the ones that have gone out: ?myPayouts=1
+      // returns waiting payouts too, each carrying state: 'sent' |
+      // 'waiting'. Until 22 Nov 2026 this page ignored that and stamped
+      // every row "Sent" — and since a waiting payout has no sent_at,
+      // day(null) came back empty, so the row read a bare "Sent" with no
+      // date. The same payout therefore said "Sent" here and "Not arrived
+      // yet" on My Earnings, which reads state properly. Telling a host
+      // their money has gone when it has not is the worst version of that
+      // mistake, so the wording below now matches My Earnings exactly.
+      const row = (p) => {
+        const line = `<span><strong>${inr(p.amount)}</strong>${p.mine ? (p.as === 'cohost' ? ' · to you, as co-host' : ' · to you') : ' · to ' + esc(p.payeeName || (p.as === 'cohost' ? 'co-host' : 'host'))}<br><span class="sub">${p.kind === 'deposit' ? 'Security deposit compensation · ' : ''}${esc(p.listing || '')} · ${esc(day(p.arrival))} – ${esc(day(p.departure))}</span></span>`;
+        if(p.state === 'waiting'){
+          // Not a link: there is no payout to open yet.
+          return `<div class="payout" style="cursor:default;">${line}
+            <span class="when" style="max-width:22em;"><strong style="color:#8a6c39;">Not arrived yet</strong><br><span style="opacity:0.75; font-size:13px; line-height:1.5;">${esc(p.why || '')}</span></span></div>`;
+        }
+        return `<a class="payout" href="index.html?payout=${Number(p.id)}">${line}
+            <span class="when">Sent ${esc(day(p.sentAt))}${p.arrivingBy ? '<br>Arriving by ' + esc(day(p.arrivingBy)) : ''}</span></a>`;
+      };
+      // "Payouts", not "Payouts sent": the list holds both.
+      box.innerHTML = '<div class="card"><h2>Payouts</h2>' + stmt + (list.length
+        ? list.map(row).join('')
+        : '<p class="empty">No payouts yet. Each one appears here as soon as it is due.</p>') + '</div>';
       const go = document.getElementById('stmtGo');
       if(go) go.addEventListener('click', async () => {
         const m = document.getElementById('stmtMonth').value;

@@ -646,6 +646,26 @@
     .lk-hist div{grid-template-columns:1fr;}
     .lk-search input{font-size:16px;}
   }
+
+  /* Admin → Occasions */
+  .occ-table{ width:100%; border-collapse:collapse; font-size:14px; }
+  .occ-table th{ text-align:left; padding:8px 10px; font-size:12px; letter-spacing:0.06em;
+    text-transform:uppercase; opacity:0.55; border-bottom:1px solid #e0d5c0; white-space:nowrap; }
+  .occ-table td{ padding:8px 10px; border-bottom:1px solid #f0e8dc; vertical-align:middle; }
+  .occ-table tr.occ-off{ opacity:0.45; }
+  .occ-name{ min-width:190px; }
+  .occ-tag{ display:inline-block; margin-left:8px; font-size:11px; letter-spacing:0.05em;
+    text-transform:uppercase; opacity:0.55; }
+  .occ-tag.occ-edited{ color:#8a6c39; opacity:0.9; }
+  .occ-fixed{ opacity:0.6; white-space:nowrap; }
+  .occ-onoff{ font-size:13px; white-space:nowrap; }
+  .occ-msg{ margin:4px 0 0; font-size:12px; }
+  .occ-msg.is-ok{ color:#2f6b3a; }
+  .occ-msg.is-error{ color:#a3402f; }
+  .occ-today{ padding:10px 14px; background:#faf5ee; border:1px solid #e0d5c0;
+    border-radius:8px; margin-bottom:12px; font-size:14px; }
+  .occ-swatch{ display:inline-block; width:14px; height:14px; border-radius:50%;
+    vertical-align:-2px; margin-left:6px; border:1px solid rgba(28,26,23,0.2); }
 </style>
 <!-- Free OpenStreetMap/Leaflet embed, no API key or billing needed — same
      approach already used on manage-listing.html — so an admin can see
@@ -780,6 +800,7 @@
         <div class="tab-row" id="tabSafetyRow" style="display:none;"><button class="tab-btn" id="tabSafetyBtn" onclick="switchTab('safety')">Data safety</button><button type="button" class="tab-info" data-info="safety" aria-label="What Data safety is for">i</button></div>
         <div class="tab-row"><button class="tab-btn" id="tabAuditBtn" onclick="switchTab('audit')">Audit Log<span class="tab-count" data-count="audit" hidden></span></button><button type="button" class="tab-info" data-info="audit" aria-label="What Audit Log is for">i</button></div>
         <div class="tab-row"><button class="tab-btn" id="tabPoliciesBtn" onclick="switchTab('policies')">Policies<span class="tab-count" data-count="policies" hidden></span></button><button type="button" class="tab-info" data-info="policies" aria-label="What Policies is for">i</button></div>
+        <div class="tab-row"><button class="tab-btn" id="tabOccasionsBtn" onclick="switchTab('occasions')">Occasions</button><button type="button" class="tab-info" data-info="occasions" aria-label="What Occasions is for">i</button></div>
       </div>
     </div>
     <div class="tab-tip" id="tabTip" role="tooltip" hidden></div>
@@ -791,12 +812,12 @@
   <div id="approvalsView" style="display:none;">
     <h2>Approvals<span class="inf" tabindex="0" role="note" aria-label="About Approvals">i<span class="inf-tip">Proposed by customer representatives, decided by a reviewer or admin. Approving carries the action out at once — refunds go through Razorpay with the usual checks. <strong>Nobody can approve their own proposal.</strong></span></span></h2>
     <div class="tds-bar"><label>Show <select id="apStatus" onchange="loadApprovals()"><option value="pending">Waiting for approval</option><option value="done">Decided</option><option value="all">All</option></select></label></div>
-    <h3 style="margin:18px 0 6px;">Check-in promise<span class="inf" tabindex="0" role="note" aria-label="About the check-in promise">i<span class="inf-tip"><strong>Urgent. Admin only.</strong> A guest reported on arrival that the place does not exist, or is not as listed or not available.<br><br>Confirm it (the host failed) or clear it (not upheld). A fake-listing report hides that listing at once; confirmed, the listing stays blocked and only Aerva unblocks it, and its future bookings appear below to move or refund.<br><br>Once confirmed: find places — same city, free, fitting the party, nearest first then closest in price — and send up to 3. The guest pays only the difference in price and GST, or gets the difference back as Aerva credit. Or refund in full: price, GST, deposit and service fee.<br><br>The host is not paid for that booking, and anything already paid out comes off their later payouts.</span></span></h3>
-    <div id="apCheckinBody"><p class="lk-empty">Loading…</p></div>
+    <div id="apCheckinSection"><h3 style="margin:18px 0 6px;">Check-in promise<span class="inf" tabindex="0" role="note" aria-label="About the check-in promise">i<span class="inf-tip"><strong>Urgent. Admin only.</strong> A guest reported on arrival that the place does not exist, or is not as listed or not available.<br><br>Confirm it (the host failed) or clear it (not upheld). A fake-listing report hides that listing at once; confirmed, the listing stays blocked and only Aerva unblocks it, and its future bookings appear below to move or refund.<br><br>Once confirmed: find places — same city, free, fitting the party, nearest first then closest in price — and send up to 3. The guest pays only the difference in price and GST, or gets the difference back as Aerva credit. Or refund in full: price, GST, deposit and service fee.<br><br>The host is not paid for that booking, and anything already paid out comes off their later payouts.</span></span></h3>
+    <div id="apCheckinBody"><p class="lk-empty">Loading…</p></div></div>
     <h3 style="margin:18px 0 6px;">Natural disaster cancellations<span class="inf" tabindex="0" role="note" aria-label="About natural disaster cancellations">i<span class="inf-tip">A guest asked to cancel for a natural disaster or a government order or travel restriction, with proof. It comes here at once — the host cannot decline it. <strong>Check the proof.</strong><br><br><strong>Approve:</strong> the booking is cancelled, and what the guest paid — price, GST, service fee and any free-cancellation add-on — becomes ordinary Aerva credit, with the deposit refunded to the payment. They can use that credit for new dates or have it refunded to the original payment at any time. A coupon part comes back as a coupon. The host gets no payout.<br><br><strong>Reject,</strong> with a reason the guest is told: nothing changes and the booking stands.<br><br>Emergency requests sent before 10 Nov 2026 also appear here once the host has not answered. Anything still open at check-in closes by itself and the booking stands.</span></span></h3>
     <div id="apCancelBody"><p class="lk-empty">Loading…</p></div>
-    <h3 style="margin:18px 0 6px;">Group bookings<span class="inf" tabindex="0" role="note" aria-label="About group bookings">i<span class="inf-tip">Split payments. The organiser commits to pay for any places not paid within 2 hours.<br><br>The place is not held until the last payment: if somebody else books it first, everyone is refunded in full automatically. At 2 hours the organiser has 30 minutes to pay the rest; if they do not, nothing is booked, everyone is refunded, and the unpaid commitment is recorded on the organiser's account — shown below and in Lookup.<br><br><strong>Confirmed group bookings are non-refundable.</strong></span></span></h3>
-    <div id="apGroupBody"><p class="lk-empty">Loading…</p></div>
+    <div id="apGroupSection"><h3 style="margin:18px 0 6px;">Group bookings<span class="inf" tabindex="0" role="note" aria-label="About group bookings">i<span class="inf-tip">Split payments. The organiser commits to pay for any places not paid within 2 hours.<br><br>The place is not held until the last payment: if somebody else books it first, everyone is refunded in full automatically. At 2 hours the organiser has 30 minutes to pay the rest; if they do not, nothing is booked, everyone is refunded, and the unpaid commitment is recorded on the organiser's account — shown below and in Lookup.<br><br><strong>Confirmed group bookings are non-refundable.</strong></span></span></h3>
+    <div id="apGroupBody"><p class="lk-empty">Loading…</p></div></div>
     <h3 style="margin:18px 0 6px;">Price changes<span class="inf" tabindex="0" role="note" aria-label="About price changes">i<span class="inf-tip" id="apPriceRules">A host's unusual change on a live listing waits here; guests keep seeing the current price until it is approved.</span></span></h3>
     <div id="apPriceBody"><p class="lk-empty">Loading…</p></div>
     <h3 style="margin:22px 0 6px;">Proposed actions</h3>
@@ -1136,6 +1157,11 @@
     <button type="button" class="approve-btn" id="auditMore" style="display:none; margin-top:14px;" onclick="loadAudit(false)">Load more</button>
   </div>
   <div id="policiesAdminView" style="display:none;"><div id="policiesAdminBody"></div></div>
+  <!-- Admin → Occasions. The dates the site dresses for (aerva-occasions.js).
+       The file holds them; this screen corrects one without a deploy, which
+       matters most for both Eids, whose dates depend on the moon actually
+       being sighted and are published only provisionally. -->
+  <div id="occasionsView" style="display:none;"><div id="occasionsBody"></div></div>
   <div id="trafficView" style="display:none;">
     <div class="deposit-section">
       <h3>Stays and check-ins</h3>
@@ -3177,6 +3203,9 @@
     document.getElementById('policiesAdminView').style.display = tab === 'policies' ? 'block' : 'none';
     if(tab === 'audit' && !auditRows.length) loadAudit(true);
     if(tab === 'policies') renderAdminPolicies();
+    document.getElementById('occasionsView').style.display = tab === 'occasions' ? 'block' : 'none';
+    document.getElementById('tabOccasionsBtn').classList.toggle('active', tab === 'occasions');
+    if(tab === 'occasions') loadOccasions();
     if(tab === 'live') loadLiveListings();
     if(tab === 'verifications') loadVerifications();
     if(tab === 'deposits') loadDisputes();
@@ -5757,10 +5786,27 @@ async function cpUnblock(listingId){
   catch(e){ alert(e.message); }
 }
 async function loadApprovals(){
-  loadCheckinPromise();
+  // ---- Only what was actually sent for approval ----
+  // Owner, 15 Nov 2026, as a Reviewer looking at an untouched check-in
+  // report sitting in their approvals queue: "Approver stage, it will come
+  // only if it has sent after CR send it for review" and "This one is
+  // still pending with CR, so it should stay there."
+  //
+  // Check-in reports and group bookings are decided by admins alone — no
+  // checkin* or group* key is in AGENT_POST or REVIEWER_POST, and the
+  // heading above has always said "Admin only". So a reviewer was being
+  // shown work they could not do and had not been given, mixed in with
+  // the proposals that genuinely were sent to them. The proposals list
+  // below is already filtered to what a representative submitted, which
+  // is the approval stage proper.
+  const canDecideDirect = window.ADMIN_ROLE === 'admin' || !window.ADMIN_ROLE;
+  ['apCheckinSection', 'apGroupSection'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.style.display = canDecideDirect ? '' : 'none';
+  });
+  if(canDecideDirect){ loadCheckinPromise(); loadGroupBookings(); }
   loadPriceReviews();
   loadCancelRequests();
-  loadGroupBookings();
   const body = document.getElementById('apBody');
   body.innerHTML = '<p class="lk-empty">Loading…</p>';
   try{
@@ -5903,6 +5949,103 @@ async function apWithdraw(id){
 }
 
 // ---- Team ----
+// ---- Admin → Occasions -------------------------------------------------
+// The festival and national days the site dresses for. aerva-occasions.js
+// carries the dates; this screen saves an override on top, so a wrong date
+// can be corrected without a deploy.
+//
+// That matters most for both Eids: their dates depend on the moon being
+// sighted, so every published date is provisional and can move by a day.
+// Everything here writes only what DIFFERS from the file — clear a date
+// and the occasion goes back to following the code.
+let OCCASIONS_DATA = null;
+
+async function loadOccasions(){
+  const body = document.getElementById('occasionsBody');
+  body.innerHTML = '<p class="muted">Loading…</p>';
+  try{
+    OCCASIONS_DATA = await lkGet('occasions=1');
+  }catch(err){
+    body.innerHTML = '<p class="error">' + esc(err.message || 'Could not load the occasions.') + '</p>';
+    return;
+  }
+  renderOccasions();
+}
+
+function renderOccasions(){
+  const body = document.getElementById('occasionsBody');
+  const d = OCCASIONS_DATA || { years: [], occasions: [] };
+  const today = d.today;
+  const yrs = d.years || [];
+
+  const row = (o) => {
+    const cells = yrs.map(y => {
+      const v = (o.dates && o.dates[y]) || '';
+      // A fixed occasion (Christmas, Republic Day) is the same every year
+      // and is shown read-only — there is nothing useful to type.
+      return o.fixed
+        ? '<td class="occ-fixed">' + esc(v || '—') + '</td>'
+        : '<td><input type="date" data-occ="' + esc(o.id) + '" data-year="' + y + '" value="' + esc(v) + '"></td>';
+    }).join('');
+    return '<tr' + (o.off ? ' class="occ-off"' : '') + '>'
+      + '<td class="occ-name"><strong>' + esc(o.name) + '</strong>'
+        + (o.fixed ? '<span class="occ-tag">same every year</span>' : '')
+        + (o.overridden ? '<span class="occ-tag occ-edited">edited</span>' : '')
+        + '</td>'
+      + cells
+      + '<td><input type="number" min="0" max="30" data-occ-before="' + esc(o.id) + '" value="' + Number(o.before || 0) + '" style="width:58px;"></td>'
+      + '<td><input type="number" min="0" max="30" data-occ-after="' + esc(o.id) + '" value="' + Number(o.after || 0) + '" style="width:58px;"></td>'
+      + '<td><input type="color" data-occ-accent="' + esc(o.id) + '" value="' + esc(o.accent || '#a9884f') + '" title="Accent"></td>'
+      + '<td><input type="color" data-occ-wash="' + esc(o.id) + '" value="' + esc(o.wash || '#ffffff') + '" title="Background wash"></td>'
+      + '<td><label class="occ-onoff"><input type="checkbox" data-occ-off="' + esc(o.id) + '"' + (o.off ? ' checked' : '') + '> off</label></td>'
+      + '<td><button type="button" class="btn-small" data-occ-save="' + esc(o.id) + '">Save</button>'
+        + '<p class="occ-msg" data-occ-msg="' + esc(o.id) + '"></p></td>'
+      + '</tr>';
+  };
+
+  body.innerHTML =
+      '<div class="occ-today">' + (today
+        ? 'Showing now: <strong>' + esc(today.name) + '</strong> <span class="occ-swatch" style="background:' + esc(today.accent) + '"></span>'
+        : 'Nothing showing today — the site is in its own colours.') + '</div>'
+    + '<p class="muted">Dates for the moving festivals are already in the code for the next three years. Change one here and it applies without a deploy. '
+    + 'Both Eids depend on the moon being sighted, so their dates are provisional and may need correcting — the days either side give some slack.</p>'
+    + '<div style="overflow-x:auto;"><table class="occ-table"><thead><tr><th>Occasion</th>'
+    + yrs.map(y => '<th>' + y + '</th>').join('')
+    + '<th title="Days before the date that the theme starts">Before</th>'
+    + '<th title="Days after the date that the theme stops">After</th>'
+    + '<th>Accent</th><th>Wash</th><th></th><th></th></tr></thead><tbody>'
+    + (d.occasions || []).map(row).join('')
+    + '</tbody></table></div>';
+
+  body.querySelectorAll('[data-occ-save]').forEach(btn => {
+    btn.addEventListener('click', () => saveOccasion(btn.getAttribute('data-occ-save'), btn));
+  });
+}
+
+async function saveOccasion(id, btn){
+  const body = document.getElementById('occasionsBody');
+  const msg = body.querySelector('[data-occ-msg="' + CSS.escape(id) + '"]');
+  const dates = {};
+  body.querySelectorAll('[data-occ="' + CSS.escape(id) + '"]').forEach(inp => {
+    // An empty box means "no override" — the code's own date stands.
+    dates[inp.getAttribute('data-year')] = inp.value || null;
+  });
+  const val = (sel) => { const el = body.querySelector('[' + sel + '="' + CSS.escape(id) + '"]'); return el ? el.value : null; };
+  const num = (sel) => { const v = val(sel); return v === '' || v === null ? null : Number(v); };
+  const off = !!(body.querySelector('[data-occ-off="' + CSS.escape(id) + '"]') || {}).checked;
+
+  btn.disabled = true; const was = btn.textContent; btn.textContent = 'Saving…';
+  if(msg){ msg.className = 'occ-msg'; msg.textContent = ''; }
+  try{
+    await lkPost({ saveOccasion: { id, dates, off, accent: val('data-occ-accent'), wash: val('data-occ-wash'),
+                                   before: num('data-occ-before'), after: num('data-occ-after') } });
+    if(msg){ msg.className = 'occ-msg is-ok'; msg.textContent = 'Saved'; }
+    await loadOccasions();
+  }catch(err){
+    if(msg){ msg.className = 'occ-msg is-error'; msg.textContent = err.message || 'Could not save.'; }
+  }finally{ btn.disabled = false; btn.textContent = was; }
+}
+
 async function loadTeam(){
   const body = document.getElementById('teamBody');
   try{
