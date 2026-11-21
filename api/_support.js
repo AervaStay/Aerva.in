@@ -1290,21 +1290,36 @@ async function hostStep(sql, ticketId) {
                               to_jsonb(s)->>'host_ask' AS ask, to_jsonb(s)->>'host_asked_at' AS asked_at,
                               to_jsonb(s)->>'host_asked_by' AS asked_by, to_jsonb(s)->>'host_reply' AS reply,
                               to_jsonb(s)->>'host_replied_at' AS replied_at, to_jsonb(s)->>'host_no_answer' AS no_answer,
-                              s.order_id
+                              s.order_id, s.role
                          FROM support_tickets s WHERE s.id = ${Number(ticketId) || 0}`)[0];
   if (!t) return null;
   const needed = t.needed == null ? null : t.needed === 'true';
   const overdue = needed === true && !t.reply && t.asked_at && (Date.now() - new Date(t.asked_at).getTime()) > HOST_STEP_HOURS * 3600e3;
+  // WHOSE SIDE ARE WE MISSING?
+  //
+  // This step exists so nothing is proposed before the other side has been
+  // heard. Until 22 Nov 2026 it assumed that side was always the host —
+  // which is nonsense on a request the HOST raised: the panel asked "do we
+  // need the host on this?" about the person already complaining, and
+  // blocked the whole Propose panel until somebody answered it. "Ask the
+  // host" would have posted the question to the complainant themselves.
+  // Owner, 22 Nov 2026: "If the request is about host, then?"
+  //
+  // The side to hear from is simply the one who did NOT raise it.
+  const raisedBy = String(t.role || 'guest') === 'host' ? 'host' : 'guest';
+  const other = raisedBy === 'host' ? 'guest' : 'host';
   return {
     answered: needed !== null, needed, hasBooking: !!t.order_id,
+    raisedBy, otherSide: other,
+    otherSideLabel: other === 'host' ? 'the host' : 'the guest',
     whyNot: t.no_reason || null, ask: t.ask || null, askedAt: t.asked_at || null, askedBy: t.asked_by || null,
     reply: t.reply || null, repliedAt: t.replied_at || null, noAnswer: t.no_answer === 'true',
     overdue: !!overdue, waitHours: HOST_STEP_HOURS,
     state: needed === null ? 'Not decided yet'
-      : needed === false ? 'The host was not needed'
-      : t.reply ? 'The host answered'
-      : t.no_answer === 'true' ? 'The host did not answer'
-      : overdue ? `Asked, no answer after ${HOST_STEP_HOURS} hours` : 'Asked, waiting for the host'
+      : needed === false ? `The ${other} was not needed`
+      : t.reply ? `The ${other} answered`
+      : t.no_answer === 'true' ? `The ${other} did not answer`
+      : overdue ? `Asked, no answer after ${HOST_STEP_HOURS} hours` : `Asked, waiting for the ${other}`
   };
 }
 
@@ -1312,22 +1327,26 @@ async function hostStep(sql, ticketId) {
 // booking's thread, for the host's eyes only.
 async function setHostStep(sql, { id, needed, why, ask, adminEmail = 'admin', audit = {} }) {
   if (!(await hostStepReady(sql))) throw userError('Run the database update for the host step first (Admin → Database updates).', 503);
-  const t = (await sql`SELECT id, order_id, ref FROM support_tickets WHERE id = ${Number(id) || 0}`)[0];
+  const t = (await sql`SELECT id, order_id, ref, role FROM support_tickets WHERE id = ${Number(id) || 0}`)[0];
   if (!t) throw userError('Support request not found.', 404);
+  // Ask the side that did NOT raise the request. On a host-raised request
+  // that is the guest, and the message goes to the guest's side of the
+  // booking thread rather than the host's (owner, 22 Nov 2026).
+  const other = String(t.role || 'guest') === 'host' ? 'guest' : 'host';
   if (needed === false) {
     const reason = String(why || '').trim().slice(0, 600);
-    if (reason.length < 5) throw userError('Say why the host is not needed — the reviewer sees it.');
+    if (reason.length < 5) throw userError(`Say why the ${other} is not needed — the reviewer sees it.`);
     await sql`UPDATE support_tickets SET host_needed = false, host_no_reason = ${reason}, host_asked_by = ${adminEmail} WHERE id = ${t.id}`;
     await logAudit(sql, { action: 'support_host_step_skipped', success: true, actorType: 'admin', ...audit, targetType: 'support_ticket', targetId: t.id, metadata: { why: reason } });
     return await hostStep(sql, t.id);
   }
   const question = String(ask || '').trim().slice(0, 1500);
-  if (question.length < 10) throw userError('Write what you are asking the host.');
-  if (!t.order_id) throw userError('There is no booking on this request, so there is no host to ask.');
+  if (question.length < 10) throw userError(`Write what you are asking the ${other}.`);
+  if (!t.order_id) throw userError(`There is no booking on this request, so there is no ${other} to ask.`);
   await sql`UPDATE support_tickets SET host_needed = true, host_ask = ${question}, host_asked_at = now(), host_asked_by = ${adminEmail}, host_no_answer = false WHERE id = ${t.id}`;
   try {
     await require('./_cancellations').postThreadMessage(sql, t.order_id, 'system',
-      `Aerva is looking into something on this booking and would like your side of it: ${question}`, { audience: 'host' });
+      `Aerva is looking into something on this booking and would like your side of it: ${question}`, { audience: other });
   } catch (err) { console.error('host step: thread message failed:', err.message); }
   await logAudit(sql, { action: 'support_host_asked', success: true, actorType: 'admin', ...audit, targetType: 'support_ticket', targetId: t.id, metadata: { orderId: t.order_id } });
   return await hostStep(sql, t.id);
@@ -1339,14 +1358,14 @@ async function recordHostReply(sql, { id, reply, noAnswer, adminEmail = 'admin',
   if (!(await hostStepReady(sql))) throw userError('Run the database update for the host step first.', 503);
   const t = (await sql`SELECT to_jsonb(s)->>'host_needed' AS needed, s.id FROM support_tickets s WHERE s.id = ${Number(id) || 0}`)[0];
   if (!t) throw userError('Support request not found.', 404);
-  if (t.needed !== 'true') throw userError('The host has not been asked on this request.');
+  if (t.needed !== 'true') throw userError('That side has not been asked on this request.');
   if (noAnswer === true) {
     await sql`UPDATE support_tickets SET host_no_answer = true WHERE id = ${t.id}`;
     await logAudit(sql, { action: 'support_host_no_answer', success: true, actorType: 'admin', ...audit, targetType: 'support_ticket', targetId: t.id });
     return await hostStep(sql, t.id);
   }
   const said = String(reply || '').trim().slice(0, 3000);
-  if (said.length < 5) throw userError('Write what the host said.');
+  if (said.length < 5) throw userError('Write what they said.');
   await sql`UPDATE support_tickets SET host_reply = ${said}, host_replied_at = now(), host_no_answer = false WHERE id = ${t.id}`;
   await logAudit(sql, { action: 'support_host_replied', success: true, actorType: 'admin', ...audit, targetType: 'support_ticket', targetId: t.id });
   return await hostStep(sql, t.id);
