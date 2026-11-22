@@ -14841,6 +14841,9 @@
       if(el) el.classList.remove('active');
     });
     window.scrollTo({ top: 0 });
+    // Appearance first: it belongs to the device, so it shows logged in or not.
+    if(window.AervaTheme) window.AervaTheme.mount(document.getElementById('settingsThemeBox'));
+    else { const ts = document.getElementById('settingsThemeSection'); if(ts) ts.style.display = 'none'; }
     const box = document.getElementById('settingsPrivacyBox');
     if(!guestAuthToken()){
       box.innerHTML = '<p class="profile-hint">Log in to see your account settings.</p><a class="btn" href="guest-login.html">Log in</a>';
