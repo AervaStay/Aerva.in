@@ -1068,9 +1068,15 @@ async function decorateSharedBookings(sql, bookings) {
 async function settleCancelledElsewhere(sql, reports) {
   const stuck = reports.filter(r => ACTIVE.includes(r.status) && r.order_status && r.order_status !== 'paid');
   for (const r of stuck) {
-    const paid = Math.round(Number(r.total) || 0);
+    // What was actually charged, not the headline price: a part paid
+    // with credit or a coupon goes back by its own route and is not a
+    // refund anybody owes here.
+    const paid = Math.max(0, Math.round(Number(r.total) || 0)
+                             - Math.round(Number(r.credit_inr) || 0)
+                             - Math.round(Number(r.coupon_inr) || 0));
     const returned = Math.round(Number(r.returned_inr) || 0);
     r.cancelled_elsewhere = true;
+    r.charged_inr = paid;
     r.still_owed_inr = Math.max(0, paid - returned);
     // A rupee of slack: refunds are rounded per part, and a guest is not
     // left waiting on a report over rounding.
@@ -1109,6 +1115,20 @@ async function adminView(sql) {
            -- the deposit included — not only the ones the booking rules
            -- treat as "a refund of the booking".
            (SELECT COALESCE(sum(f.amount), 0) / 100 FROM refunds f WHERE f.order_id = o.id AND f.status <> 'failed') AS returned_inr,
+           -- MONEY AGAINST MONEY (owner, 22 Nov 2026: "where is Rs 6
+           -- here?"). A part of a booking paid with Aerva credit or a
+           -- coupon never went through Razorpay, so it never comes back
+           -- through Razorpay either — it returns as credit or as a
+           -- coupon. Comparing a refund against the full booking price
+           -- therefore reported money missing that was never charged: a
+           -- ₹7 booking paid as ₹1 card + ₹6 credit, refunded in full,
+           -- read as "₹6 short".
+           -- Read through to_jsonb, the way Lookup does: these columns
+           -- arrived with later migrations, and a board that lists urgent
+           -- reports must not fall over on a deployment that has not run
+           -- them yet.
+           COALESCE((to_jsonb(o)->>'fee_credit_used')::numeric, 0) AS credit_inr,
+           COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0) AS coupon_inr,
            l.property_name, l.city, h.name AS host_name, g.name AS guest_name,
            (SELECT email FROM guests x WHERE x.host_id = r.host_id ORDER BY x.id LIMIT 1) AS host_email,
            (SELECT phone FROM guests x WHERE x.host_id = r.host_id ORDER BY x.id LIMIT 1) AS host_phone,

@@ -6480,7 +6480,16 @@
       if(!nearItems.length) nearRow.style.display = 'none';
       else {
         document.getElementById('nearCityHeading').textContent = 'Places near ' + placeName;
-        document.getElementById('nearCitySub').textContent = `Outside ${placeName}, within 200 km — most liked first.`;
+        // Name the place the distance is measured from, and the towns
+        // these are actually in (owner, 22 Nov 2026: "It says outside
+        // THANE, Also mention where these are"). "86 km away" on its own
+        // does not say away from what, and the heading did not say which
+        // towns the row covers.
+        const nearTowns = [...new Set(nearItems.map(it => String((it.d && it.d.city) || '').trim()).filter(Boolean))];
+        const townLine = nearTowns.length
+          ? ' In ' + (nearTowns.length <= 3 ? nearTowns.join(', ') : nearTowns.slice(0, 3).join(', ') + ' and more') + '.'
+          : '';
+        document.getElementById('nearCitySub').textContent = `Outside ${placeName}, within 200 km — most liked first.${townLine}`;
         const nc = document.getElementById('nearCityContainer');
         nc.innerHTML = '';
         nearItems.forEach((it, i) => {
@@ -6490,7 +6499,7 @@
           if(isFinite(km)){
             const tag = document.createElement('span');
             tag.className = 'suite-badge suite-distance-badge';
-            tag.textContent = Math.round(km) + ' km away';
+            tag.textContent = Math.round(km) + ' km from ' + placeName;
             const stack = card.querySelector('.suite-badges');
             if(stack) stack.appendChild(tag);
           }
@@ -9157,10 +9166,10 @@
     }, 50);
   }
   // Opens Messages straight on Aerva Support (Resolution Center, help links).
-  window.aervaOpenSupportChat = function(){
+  window.aervaOpenSupportChat = function(chatId){
     if(!guestAuthToken()){ window.location.href = 'guest-login.html?next=' + encodeURIComponent('index.html?openSupport=1'); return; }
     openInboxOverlay();
-    openSupportChat();
+    openSupportChat(chatId);
   };
   async function refreshSupportChat(quiet){
     try{
@@ -9305,7 +9314,7 @@
     const input = document.getElementById('supportInput');
     const text = input.value.trim();
     const hint = document.getElementById('supportHint');
-    if(!text || supportBusy) return;
+    if((!text && !supportPicked.length) || supportBusy) return;
     hint.hidden = true;
     supportBusy = supportState && supportState.mode === 'ai';
     // Shown at once; the server's copy replaces it.
@@ -9314,10 +9323,23 @@
     renderSupportChat();
     const btn = document.getElementById('supportSendBtn'); btn.disabled = true;
     try{
+      // Upload now, not when they were picked: a message nobody sends
+      // leaves nothing behind.
+      let fileUrls = [];
+      if(supportPicked.length){
+        hint.textContent = 'Sending ' + supportPicked.length + ' file' + (supportPicked.length === 1 ? '' : 's') + '…'; hint.hidden = false;
+        const mod = await import('https://esm.sh/@vercel/blob/client');
+        for(const f of supportPicked){
+          const up = await mod.upload(f.name, f, { access: 'public', handleUploadUrl: SUITES_API_BASE + '/api/blob-upload',
+            clientPayload: JSON.stringify({ purpose: 'support-evidence', token: guestAuthToken() || '' }) });
+          fileUrls.push(up.url);
+        }
+        hint.hidden = true;
+      }
       const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
         // Which chat this was typed in, so the reply lands on its own
         // request and not on whichever one happens to be newest.
-        body: JSON.stringify({ mode: 'supportChatSend', text, chatId: supportChatId || undefined }) });
+        body: JSON.stringify({ mode: 'supportChatSend', text, chatId: supportChatId || undefined, files: fileUrls.length ? fileUrls : undefined }) });
       const d = await r.json().catch(() => ({}));
       if(!r.ok){
         // A request that closed while this was being typed: say so where
@@ -9334,6 +9356,7 @@
       }
       supportState = d;
       if(d.chatId) supportChatId = String(d.chatId);
+      supportPicked = []; renderSupportPicked();
     }catch(err){
       if(supportState) supportState.messages = supportState.messages.filter(m => !String(m.key).startsWith('tmp'));
       input.value = text;
@@ -9351,6 +9374,41 @@
   // Both ways to start a fresh issue land on the same empty conversation:
   // the button at the foot of the list, and the one a closed request
   // offers in place of its composer.
+  // ---- Attaching a photo to a support message ----
+  // Picked files are held until the message is sent, uploaded then, and
+  // their urls travel with it. Nothing is uploaded for a message the
+  // person abandons.
+  let supportPicked = [];
+  function renderSupportPicked(){
+    const box = document.getElementById('supportPicked');
+    if(!box) return;
+    box.hidden = !supportPicked.length;
+    box.innerHTML = supportPicked.map((f, i) =>
+      `<span class="sup-file-chip">${escapeMessageHtml(f.name)}<button type="button" data-drop="${i}" aria-label="Remove ${escapeMessageHtml(f.name)}">×</button></span>`).join('');
+    box.querySelectorAll('[data-drop]').forEach(b => b.addEventListener('click', () => {
+      supportPicked.splice(Number(b.dataset.drop), 1); renderSupportPicked();
+    }));
+  }
+  (function wireSupportAttach(){
+    const btn = document.getElementById('supportAttachBtn'), input = document.getElementById('supportFileInput');
+    if(!btn || !input) return;
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+      for(const f of Array.from(input.files || [])){
+        if(supportPicked.length >= 5){ break; }
+        // 10 MB, the same ceiling the Resolution Center uses.
+        if(f.size > 10 * 1024 * 1024){
+          const hint = document.getElementById('supportHint');
+          if(hint){ hint.textContent = `${f.name} is too large — 10 MB is the limit.`; hint.hidden = false; }
+          continue;
+        }
+        supportPicked.push(f);
+      }
+      input.value = '';
+      renderSupportPicked();
+    });
+  })();
+
   ['inboxRaiseBtn', 'supportShutBtn'].forEach(id => {
     const b = document.getElementById(id);
     if(b) b.addEventListener('click', () => openSupportChat('new'));
@@ -9376,17 +9434,79 @@
         <p class="sup-sheet-err" hidden></p>
       </div>`;
     const err = fb.querySelector('.sup-sheet-err');
-    const go = async (how, phoneNum) => {
+    const go = async (how, phoneNum, about) => {
       fb.querySelectorAll('button').forEach(b => b.disabled = true); err.hidden = true;
       try{
+        const body = { mode: 'supportChatHandoff', how, phone: phoneNum || '' };
+        if(about) body.about = about;
         const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
-          body: JSON.stringify({ mode: 'supportChatHandoff', how, phone: phoneNum || '' }) });
+          body: JSON.stringify(body) });
         const out = await r.json().catch(() => ({}));
+        // EVERY REQUEST CARRIES ITS BOOKING (owner, 22 Nov 2026). The
+        // server refuses the hand-over until it knows which stay this is
+        // about, and sends the list to choose from with the refusal — so
+        // the answer is a tap, not a confirmation code typed from memory.
+        if(r.status === 409 && out && out.needsBooking){ pickBooking(out.options || {}, how, phoneNum); return; }
         if(!r.ok) throw new Error(out.error || 'Could not reach an agent. Please try again.');
         supportState = out; fb.hidden = true; fb.innerHTML = '';
-        renderSupportChat(); loadSupportSummary().then(renderInboxConversationList);
+        supportChatId = out.chatId ? String(out.chatId) : supportChatId;
+        renderSupportChat();
+        Promise.all([loadSupportSummary(), loadSupportChats()]).then(renderInboxConversationList);
       }catch(e){ err.textContent = e.message; err.hidden = false; fb.querySelectorAll('button').forEach(b => b.disabled = false); }
     };
+
+    // The picker. A host answers twice — which listing, then which stay at
+    // it — because a host with five listings scrolling one flat list of
+    // every booking is no better than being asked for a code. A guest
+    // answers once.
+    function pickBooking(opts, how, phoneNum){
+      const money = (n) => n == null ? '' : '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+      const day = (v) => { try{ return new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }catch(e){ return ''; } };
+      const span = (o) => [day(o.arrival), day(o.departure)].filter(Boolean).join(' – ');
+      const mine = opts.bookings || [], theirs = opts.hostBookings || [], listings = opts.listings || [];
+      const isHost = !!opts.isHost && (theirs.length || listings.length);
+      // A host asking about money that is being held: Aerva knows which
+      // stay is holding it, so that one is offered first and flagged.
+      const heldFirst = theirs.slice().sort((a, b) => (b.payoutHeld ? 1 : 0) - (a.payoutHeld ? 1 : 0));
+      let listingId = isHost && heldFirst.length && heldFirst[0].payoutHeld ? heldFirst[0].listingId
+                    : (listings[0] ? listings[0].id : null);
+
+      const row = (val, title, sub, tag, on) => `<button type="button" class="sup-pick${on ? ' is-on' : ''}" data-pick='${escapeMessageHtml(JSON.stringify(val))}'>
+          <span class="sup-pick-dot" aria-hidden="true"></span>
+          <span class="sup-pick-main"><span class="sup-pick-t">${escapeMessageHtml(title)}</span>${sub ? `<span class="sup-pick-d">${escapeMessageHtml(sub)}</span>` : ''}</span>
+          ${tag ? `<span class="sup-pick-tag">${escapeMessageHtml(tag)}</span>` : ''}</button>`;
+
+      const draw = () => {
+        const stays = isHost ? heldFirst.filter(o => !listingId || Number(o.listingId) === Number(listingId)) : mine;
+        const held = isHost && heldFirst.find(o => o.payoutHeld);
+        fb.innerHTML = `<div class="sup-sheet" role="dialog" aria-label="Which booking is this about?">
+            <div class="sup-sheet-head"><strong>Which booking is this about?</strong><button type="button" class="sup-x" data-sheet-close aria-label="Close">×</button></div>
+            <p class="sup-sheet-note">Picking it means whoever takes this already knows — you will not be asked for a confirmation code.</p>
+            ${held && held.payoutHeld ? `<p class="sup-sheet-held">One payout is held: <strong>${escapeMessageHtml(held.name || 'your stay')}, ${escapeMessageHtml(span(held))}${held.code ? ', ' + escapeMessageHtml(held.code) : ''}</strong>. ${escapeMessageHtml(String(held.payoutHeld))}.</p>` : ''}
+            ${isHost && listings.length > 1 ? `<div class="sup-pick-chips">${listings.map(l =>
+                `<button type="button" class="sup-chip${Number(l.id) === Number(listingId) ? ' is-on' : ''}" data-listing="${Number(l.id)}">${escapeMessageHtml(l.name || 'Listing')}</button>`).join('')}</div>` : ''}
+            <div class="sup-pick-list">
+              ${stays.length ? stays.map(o => row({ orderId: o.id },
+                  (isHost && o.otherName ? o.otherName + ' · ' : '') + (o.name || 'Stay'),
+                  [span(o), o.code, o.status, money(o.total)].filter(Boolean).join(' · '),
+                  o.payoutHeld ? 'Payout held' : '', false)).join('')
+                : '<p class="sup-sheet-note">No bookings on this listing.</p>'}
+              ${isHost && listingId ? row({ listingId }, 'It is about the listing, not one stay', 'Pricing, the calendar, photos, your payout account', '', false) : ''}
+              ${row({ none: true }, 'It is not about a booking', 'My account, the app, or something else', '', false)}
+            </div>
+            <p class="sup-sheet-err" hidden></p>
+          </div>`;
+        fb.querySelector('[data-sheet-close]').addEventListener('click', () => { fb.hidden = true; fb.innerHTML = ''; renderSupportFeedback(); });
+        fb.querySelectorAll('[data-listing]').forEach(b => b.addEventListener('click', () => { listingId = Number(b.dataset.listing); draw(); }));
+        fb.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => {
+          let about = null;
+          try{ about = JSON.parse(b.dataset.pick); }catch(e){ about = { none: true }; }
+          go(how, phoneNum, about);
+        }));
+      };
+      fb.hidden = false;
+      draw();
+    }
     fb.querySelector('[data-sheet-close]').addEventListener('click', () => { fb.hidden = true; fb.innerHTML = ''; renderSupportFeedback(); });
     fb.querySelector('[data-how="chat"]').addEventListener('click', () => go('chat'));
     fb.querySelector('[data-how="callback"]').addEventListener('click', () => { fb.querySelector('.sup-cb').hidden = false; fb.querySelector('#supCbPhone').focus(); });
@@ -9431,7 +9551,10 @@
     fb.querySelector('[data-fb-send]').addEventListener('click', () => { if(!rating){ err.textContent = 'Choose 1 to 5 stars.'; err.hidden = false; return; } send({ resolved: true, rating, comment: fb.querySelector('.sup-fb-yes textarea').value.trim() }); });
     fb.querySelector('[data-fb-reopen]').addEventListener('click', () => send({ resolved: false, comment: fb.querySelector('.sup-fb-no textarea').value.trim() }));
   }
-  if(/[?&]openSupport=1/.test(window.location.search)) setTimeout(() => { if(guestAuthToken()) window.aervaOpenSupportChat(); }, 400);
+  // ?openSupport=1 lands on a fresh request, not on whatever was open
+  // last: a host arriving from a held payout is here to raise a new one
+  // (owner, 22 Nov 2026).
+  if(/[?&]openSupport=1/.test(window.location.search)) setTimeout(() => { if(guestAuthToken()) window.aervaOpenSupportChat('new'); }, 400);
 
   // ---- Message body rendering ----
   // Messages are stored as PLAIN TEXT and must be escaped before they
@@ -18359,6 +18482,22 @@ function agClock(sec){
 // used "place" for the property too — "the place is not held until the last
 // payment" — so one word meant two things at once. The property keeps the
 // word; a person's share of the bill does not.
+// THE SHARES HAVE TO ADD UP ON SCREEN (owner, 22 Nov 2026: "total is Rs 14,
+// however it says 3 person will pay Rs 3 and other person will pay 4 which
+// sums upto Rs13").
+//
+// The amounts charged were always right — agSplit puts the remainder on the
+// LAST shares, plural, so ₹14 over 4 becomes 3, 3, 4, 4. The sentence was
+// wrong: "each ₹3 (last share ₹4)" describes one odd share, and a reader
+// adding it up gets ₹13 and reasonably concludes a rupee has gone missing.
+// So the split is described by how many pay what, and the line ends with
+// the total it must come to, which makes it check itself.
+function agShareWords(shares){
+  const lo = shares[0], hi = shares[shares.length - 1];
+  if(lo === hi) return `${AG_INR(lo)} each`;
+  const hiCount = shares.filter(x => x === hi).length;
+  return `${shares.length - hiCount} × ${AG_INR(lo)} and ${hiCount} × ${AG_INR(hi)}`;
+}
 function agSplit(total, n){
   const t = Math.round(Number(total) || 0); n = Math.max(1, Math.round(Number(n) || 1));
   const base = Math.floor(t / n), rem = t - base * n;
@@ -18420,7 +18559,7 @@ function aervaRefreshSplit(q){
   const shares = agSplit(agLastSplit.total, n);
   const k = Number(sel.value) || 1;
   if(sum) sum.innerHTML = n < 2 ? 'Splitting needs at least 2 guests.'
-    : `${n} shares · each <strong>${AG_INR(shares[0])}</strong>${shares[n - 1] !== shares[0] ? ` (last share ${AG_INR(shares[n - 1])})` : ''} — the whole total, including GST, service fee${/deposit/i.test(document.getElementById('listingPriceSummary') ? document.getElementById('listingPriceSummary').textContent : '') ? ' and deposit' : ''}. You pay <strong>${AG_INR(shares.slice(0, k).reduce((a, b) => a + b, 0))}</strong> now.`;
+    : `${n} shares · <strong>${agShareWords(shares)}</strong> — ${AG_INR(shares.reduce((a, b) => a + b, 0))} in all, including GST, service fee${/deposit/i.test(document.getElementById('listingPriceSummary') ? document.getElementById('listingPriceSummary').textContent : '') ? ' and deposit' : ''}. You pay <strong>${AG_INR(shares.slice(0, k).reduce((a, b) => a + b, 0))}</strong> now.`;
 }
 function aervaSyncBookOptions(e){
   const gift = document.getElementById('listingGiftToggle'), split = document.getElementById('listingSplitToggle');
@@ -18558,7 +18697,9 @@ async function aervaShowGroupPage(token){
     const p = r.data;
     box.innerHTML = `${agStayHead(p.stay)}
       <div class="ag-card"><p class="ag-lead"><strong>${AG_ESC(p.organiserFirstName || 'Your friend')}</strong> is booking this stay for ${p.places} people and splitting the payment.</p>
-      <p>Each share is <strong>${AG_INR(p.perPlace)}</strong>${p.lastPlace !== p.perPlace ? ` (last share ${AG_INR(p.lastPlace)})` : ''}.${Number(p.deposit) > 0 ? ` The refundable security deposit of ${AG_INR(p.deposit)} is paid by ${AG_ESC(p.organiserFirstName || 'the organiser')} alone, and goes back to them after the stay.` : ''}</p>
+      <p>${Array.isArray(p.shares) && p.shares.length
+            ? `Shares: <strong>${agShareWords(p.shares)}</strong> — ${AG_INR(p.shares.reduce((a, b) => a + b, 0))} in all.`
+            : `Each share is <strong>${AG_INR(p.perPlace)}</strong>${p.lastPlace !== p.perPlace ? ` (last share ${AG_INR(p.lastPlace)})` : ''}.`}${Number(p.deposit) > 0 ? ` The refundable security deposit of ${AG_INR(p.deposit)} is paid by ${AG_ESC(p.organiserFirstName || 'the organiser')} alone, and goes back to them after the stay.` : ''}</p>
       ${p.secondsLeft != null ? `<p class="ag-count-big" data-ag-countdown="${p.secondsLeft}">${agClock(p.secondsLeft)} left</p>` : `<p>${p.status === 'open' ? '' : 'This group is no longer taking payments.'}</p>`}
       <p>To see who has paid and pay for your share, log in or create an Aerva account.</p>
       ${agLoginLinks(back, '', 'group')}</div>`;

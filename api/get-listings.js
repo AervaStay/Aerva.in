@@ -90,6 +90,7 @@ const { parseMaxGuests } = require('./_pricing');
 const { enforceComplianceDeadlines, runAllComplianceScans } = require('./_compliance');
 const { DEFAULT_TIMEZONE } = require('./_timezones');
 const { answeredQuestions, placesWithAerva, readPrivacy } = require('./_profiles');
+const { hostDisplayName } = require('./_host-name');
 const { logAudit } = require('./_audit-log');
 const { recordTierChange, pendingTierRecomputes, clearTierRecomputes,
         lastSnapshotRun, markSnapshotRun, standingBefore } = require('./_tier-history');
@@ -688,8 +689,19 @@ const JOBS = [
     run: (c) => require('./_message-guard').scrubEndedConversations(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'photo_scan', label: 'Check photos for contact details (and remove any that show them)', everyMinutes: 5, lockMinutes: 3,
     run: (c) => runPhotoScan(c.sql, { deadlineMs: Math.min(5000, c.remainingMs) }) },
-  { name: 'calendar_sync', label: 'Sync external calendars (Airbnb, Booking.com, Agoda…)', everyMinutes: 60, heavy: true, lockMinutes: 10,
-    run: (c) => syncStaleFeeds(c.sql, decryptField, { maxAgeMinutes: 55, deadlineMs: Math.min(6000, c.remainingMs), limit: 100 }) },
+  // EVERY 5 MINUTES (owner, 22 Nov 2026) — as often as the pinger calls at
+  // all. A feed is re-read once it is 5 minutes old, so a block made on
+  // Airbnb reaches Aerva within about 5 minutes of Airbnb publishing it.
+  // The lag left after that is theirs: Airbnb, Booking.com and Agoda
+  // rebuild their .ics on their own timetable, and polling faster cannot
+  // make their file any fresher.
+  //
+  // The run is deliberately small: 40 feeds in 5 seconds, stalest first,
+  // inside the scheduler's 8-second budget for ALL due jobs. More feeds
+  // than that are worked through over the next few ticks rather than
+  // starving every other job on this one.
+  { name: 'calendar_sync', label: 'Sync external calendars (Airbnb, Booking.com, Agoda…)', everyMinutes: 5, heavy: true, lockMinutes: 4,
+    run: (c) => syncStaleFeeds(c.sql, decryptField, { maxAgeMinutes: 5, deadlineMs: Math.min(5000, c.remainingMs), limit: 40 }) },
   { name: 'daily_reviews_compliance_tiers', label: 'Review prompts, compliance deadlines, host/guest standing', dailyAtHour: 3, heavy: true, lockMinutes: 15,
     run: async (c) => { const r = await runReviewSweep(c.sql, { forceTierSnapshot: c.forceTierSnapshot }); if (r.status >= 400) throw new Error(r.body.error || 'failed'); return r.body; } },
   { name: 'currency_rates', label: 'Refresh currency display rates', dailyAtHour: 3, heavy: true,
@@ -1253,6 +1265,7 @@ module.exports = async (req, res) => {
         const rows = await sql`
           SELECT l.host_id, l.host_name AS listing_host_name,
                  h.name AS host_record_name, h.created_at AS host_created_at,
+                 to_jsonb(h)->>'alias' AS host_alias, to_jsonb(h)->>'use_alias' AS host_use_alias,
                  g.id AS account_id, g.name AS account_name, g.profile_photo_url, g.created_at AS account_created_at,
                  g.profile_work, g.profile_hobbies, g.profile_about
           FROM listings l
@@ -1340,7 +1353,11 @@ module.exports = async (req, res) => {
         const privacy = await readPrivacy(sql, a.account_id);
         return res.status(200).json({
           profile: {
-            name: String(a.account_name || a.host_record_name || a.listing_host_name || '').trim() || 'Aerva host',
+            // The same rule as the listing cards: alias unless the host
+            // has chosen to show their full name (_host-name.js).
+            name: hostDisplayName({ name: String(a.account_name || a.host_record_name || a.listing_host_name || '').trim(),
+                                    alias: a.host_alias, use_alias: a.host_use_alias === null || a.host_use_alias === undefined ? true : a.host_use_alias !== 'false' },
+                                  'Aerva host'),
             photoUrl: privacy.show_photo ? (a.profile_photo_url || null) : null,
             memberSince: privacy.show_member_since && joined ? String(new Date(joined).getFullYear()) : null,
             work: privacy.show_about ? (a.profile_work || null) : null,
@@ -2016,7 +2033,17 @@ module.exports = async (req, res) => {
     const listings = await sql`
       SELECT
         id, property_name, city, area, property_type, bedrooms, max_guests,
-        nightly_rate, description, amenities, services, host_name,
+        nightly_rate, description, amenities, services,
+        -- WHAT A GUEST CALLS THE HOST (_host-name.js; owner, 22 Nov 2026).
+        -- The host's legal name is Aerva's business, not a stranger's, so
+        -- unless the host has turned the toggle off this resolves to their
+        -- alias, or to their first name if they have not set one. Read
+        -- through to_jsonb so it works before the database update adds the
+        -- columns — and so that, missing, it shows LESS rather than more.
+        COALESCE((SELECT CASE WHEN COALESCE((to_jsonb(h)->>'use_alias')::boolean, true)
+                              THEN COALESCE(NULLIF(btrim(to_jsonb(h)->>'alias'), ''), NULLIF(split_part(btrim(h.name), ' ', 1), ''), h.name)
+                              ELSE h.name END
+                    FROM hosts h WHERE h.id = listings.host_id), host_name) AS host_name,
         discount_type, discount_value, discount_min_nights, discount_description,
         exterior_photo_urls, interior_photo_urls, cover_photo_url,
         latitude, longitude, formatted_address,

@@ -504,7 +504,16 @@
       + ((d.reports || []).length ? '<p style="color:#a3402f;"><strong>Urgent:</strong> ' + d.reports.map(r => esc(r.listing) + ' (booking ' + esc(r.code) + '): ' + esc(r.reason)).join('; ') + '. Reply in Messages with your side and photos; Aerva decides.</p>' : '')
       + ((d.blocked || []).length ? '<p>Blocked by Aerva (a guest found the property does not exist): ' + d.blocked.map(l => '<strong>' + esc(l.name) + '</strong>').join(', ') + '. Only Aerva can unblock a listing.</p>' : '')
       + (Number(d.owed) > 0 ? '<p>You owe Aerva <strong>' + inr(d.owed) + '</strong> — paid to you for bookings whose guests were then moved or refunded. It is deducted from your next payouts automatically.</p>' : '')
+      // WHICH BOOKING IS HOLDING THE MONEY, WHY, AND WHAT HAPPENS NEXT
+      // (owner, 22 Nov 2026: "How host will know which booking has caused
+      // its payout to be blocked?"). The booking was already named here;
+      // what was missing was what happens next and a way to ask about it
+      // without hunting for a confirmation code. The button opens the
+      // support chat, where that stay is offered first and flagged, so
+      // nobody types a code from memory.
       + ((d.held || []).length ? '<p style="margin-bottom:4px;">On hold:</p><ul style="margin:0; padding-left:18px; font-size:14px;">' + d.held.map(x => '<li>' + esc(x.listing) + ' · ' + esc(x.arrival) + ' → ' + esc(x.departure) + ' (' + esc(x.code) + '): ' + esc(x.why) + '</li>').join('') + '</ul>'
+        + '<p class="sub" style="margin-top:8px;">Nothing is deducted while a payout waits. When the reason clears, it is sent on the next payout run; if something is owed, you see the amount and the reason before anything is taken.</p>'
+        + '<p style="margin-top:10px;"><a class="btn" href="index.html?openSupport=1" style="display:inline-block;">Raise a request about this booking</a></p>'
         + '<p class="sub" style="margin-top:8px;">The first payout for each listing is sent after its first guest checks out, instead of the day after check-in. Later bookings are paid as usual.</p>' : '');
     const lead = document.querySelector('.wrap .lead');
     if(lead && lead.parentNode) lead.parentNode.insertBefore(box, lead.nextSibling);
