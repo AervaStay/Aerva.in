@@ -39,6 +39,20 @@ const KINDS = {
   cancel_refund: 'Cancel the booking with a refund',
   partial_refund: 'Refund without cancelling',
   deposit_refund: 'Refund the security deposit',
+  // Owner, 22 Nov 2026: "add more action on propose an action, So CR can
+  // help". A representative who can only refund, report or refuse has to
+  // send half their cases somewhere else; these are the ones that came up
+  // in his own requests this week.
+  release_payout: 'Release the rest of a held payout',
+  unblock_listing: 'Unblock a listing Aerva blocked',
+  unblock_guest_listing: 'Let a blocked guest book this listing again',
+  ask_host: 'Ask the host for their side',
+  escalate_admin: 'Send this to a super admin',
+  // Owner, 22 Nov 2026: "If there was something, then we will take the
+  // decision to hold that next payout or all payout" — "along with
+  // current payout as well".
+  hold_host_payouts: 'Hold this host\u2019s payouts after a finding',
+  free_host_payouts: 'Lift the hold on this host\u2019s payouts',
   report_guest: 'Report the guest',
   report_host: 'Report the host',
   block_guest_listing: 'Block the guest from this listing',
@@ -56,7 +70,17 @@ const KINDS = {
 // reducing the Aerva fees question comes. For general request, it should be
 // enough." A customer representative or a reviewer still proposes it and a
 // second person decides.
-const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund'];
+// Releasing a held payout sends money to a host, so it is a money action
+// and takes the full gate — reviewer, then super admin — like any other.
+// Unblocking a listing is NOT: it removes the reason a payout is held, and
+// the payout then goes out through the ordinary run with its ordinary
+// checks. The difference matters: one hands money over now, the other
+// lets the normal machinery do it.
+const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout',
+  // Keeping a host's money back, and letting it go again, are both
+  // decisions about their money: a reviewer sees them, and a super admin
+  // signs them off, exactly like a refund.
+  'hold_host_payouts', 'free_host_payouts'];
 // Still to be decided by somebody: the reviewer's queue and the super
 // admin's gate both count as waiting (owner, 14 Nov 2026).
 const OPEN_STATES = ['pending', 'awaiting_admin'];
@@ -462,6 +486,98 @@ async function checkAndPreview(sql, kind, p) {
     if (!(amount >= 0 && amount <= deposit)) throw userError(`The guest can get back 0 to ${inr(deposit)}.`);
     return { order, params: { orderId: order.id, amount }, preview: { toGuest: amount, toHost: deposit - amount, deposit } };
   }
+  // ---- Unblock a listing Aerva blocked under the check-in promise ----
+  // The listing has to actually be blocked that way: this must never
+  // become a general "make this listing live", which would walk straight
+  // past moderation.
+  if (kind === 'unblock_listing') {
+    const listingId = Number(p.listingId) || (order ? order.listing_id : null);
+    if (!listingId) throw userError('Choose the listing.');
+    const l = (await sql`SELECT id, property_name, status, to_jsonb(listings)->>'checkin_blocked_at' AS blocked FROM listings WHERE id = ${listingId}`)[0];
+    if (!l) throw userError('That listing does not exist.', 404);
+    if (!l.blocked) throw userError(`${l.property_name} is not blocked under the check-in promise, so there is nothing to lift here.`);
+    return { order, params: { listingId: l.id, orderId: order ? order.id : null },
+             preview: { listing: l.property_name } };
+  }
+
+  // ---- Let a blocked guest book this listing again ----
+  if (kind === 'unblock_guest_listing') {
+    let guestId = Number(p.guestId) || null, listingId = Number(p.listingId) || null;
+    if (!guestId && p.guestEmail) guestId = await guestByEmail(sql, p.guestEmail);
+    if (order) { if (!listingId) listingId = order.listing_id; if (!guestId) guestId = order.guest_id; }
+    if (!guestId || !listingId) throw userError('Choose the guest and the listing.');
+    const on = await sql`SELECT 1 FROM listing_guest_blocks WHERE listing_id = ${listingId} AND guest_id = ${guestId}`;
+    if (!on.length) throw userError('That guest is not blocked from this listing.');
+    const g = (await sql`SELECT name, email FROM guests WHERE id = ${guestId}`)[0];
+    const l = (await sql`SELECT property_name FROM listings WHERE id = ${listingId}`)[0];
+    return { order, params: { guestId, listingId, orderId: order ? order.id : null },
+             preview: { person: g ? `${g.name || ''} (${g.email || 'no email'})` : null, listing: l ? l.property_name : null } };
+  }
+
+  // ---- Release the rest of a payout held while a request was open ----
+  // Only the remainder of a payout that was already partly sent: this is
+  // the existing "the rest was held while a guest's request was open" path
+  // (_payouts.settleAfterPayout), not a way to pay a booking whose payout
+  // is being held for a reason that still stands. Those reasons are
+  // cleared by fixing the reason — deciding the report, unblocking the
+  // listing — and the payout then goes out through the ordinary run.
+  if (kind === 'release_payout') {
+    if (!order) throw userError('Choose the booking whose payout is held.');
+    const hold = await require('./_checkin-promise').holdFor(sql, order.id).catch(() => null);
+    if (hold) throw userError(`This payout is held because ${String(hold).replace(/\.$/, '')}. Clear that first — the payout then goes out on the next run by itself.`);
+    const rows = await sql`SELECT COALESCE(to_jsonb(orders)->>'payout_rest_held_at', '') AS held FROM orders WHERE id = ${order.id}`;
+    if (!rows.length || !rows[0].held) throw userError('Nothing is being held back on this booking\u2019s payout.');
+    return { order, params: { orderId: order.id }, preview: { listing: order.suite_name || null } };
+  }
+
+  // ---- Hold, or free, a host's payouts after a finding ----
+  // The booking-level holds in _checkin-promise.js exist WHILE something
+  // is being decided. This is the decision itself, and it is the owner's
+  // rule: nothing found wrong, the money goes; something found, Aerva
+  // chooses to hold the current payout and the next one, or every payout
+  // until it is lifted (22 Nov 2026).
+  if (kind === 'hold_host_payouts' || kind === 'free_host_payouts') {
+    let hostId = Number(p.hostId) || null;
+    if (!hostId && order) {
+      const l = (await sql`SELECT host_id FROM listings WHERE id = ${order.listing_id}`)[0];
+      hostId = l ? l.host_id : null;
+    }
+    if (!hostId) throw userError('Choose the host.');
+    const host = (await sql`SELECT id, name FROM hosts WHERE id = ${hostId}`)[0];
+    if (!host) throw userError('That host does not exist.', 404);
+    const held = await require('./_payouts').hostPayoutHold(sql, hostId);
+    if (kind === 'free_host_payouts') {
+      if (!held) throw userError('This host\u2019s payouts are not on hold.');
+      return { order, params: { hostId, orderId: order ? order.id : null },
+               preview: { host: host.name || ('Host #' + hostId), scope: held.scope } };
+    }
+    if (held) throw userError('This host\u2019s payouts are already on hold. Lift it first if the scope should change.');
+    const scope = p.scope === 'all' ? 'all' : 'next';
+    const why = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (why.length < 15) throw userError('Write what was found. The host is told this, and it is the record of why their money is being kept back.');
+    return { order, params: { hostId, scope, message: why, orderId: order ? order.id : null },
+             preview: { host: host.name || ('Host #' + hostId), scope, message: why } };
+  }
+
+  // ---- Ask the host for their side ----
+  // No money, no booking change: it posts the question on the booking
+  // conversation and marks the host step as asked.
+  if (kind === 'ask_host') {
+    if (!order) throw userError('A host can only be asked about a booking.');
+    const ask = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    if (ask.length < 15) throw userError('Write what the host is being asked — they see this word for word.');
+    return { order, params: { orderId: order.id, message: ask }, preview: { message: ask } };
+  }
+
+  // ---- Send it to a super admin ----
+  // For a decision nobody below that level should take. It changes
+  // nothing by itself; it moves the request and says why.
+  if (kind === 'escalate_admin') {
+    const why = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    if (why.length < 15) throw userError('Write why a super admin has to decide this.');
+    return { order, params: { orderId: order ? order.id : null, message: why }, preview: { message: why } };
+  }
+
   if (kind === 'report_guest' || kind === 'report_host' || kind === 'block_guest_listing') {
     let guestId = Number(p.guestId) || null, listingId = Number(p.listingId) || null;
     if (!guestId && p.guestEmail) guestId = await guestByEmail(sql, p.guestEmail);
@@ -575,6 +691,15 @@ function describe(kind, p, pv = {}) {
   if (kind === 'partial_refund') return `${inr(p.amount)} back to the guest, paid by ${p.hostPays ? 'the host' : 'Aerva'}; the booking stays.`;
   if (kind === 'deposit_refund') return `${inr(pv.toGuest)} of the ${inr(pv.deposit)} deposit back to the guest${pv.toHost ? `, ${inr(pv.toHost)} to the host` : ''}.`;
   if (kind === 'block_guest_listing') return `${pv.person || 'The guest'} would no longer see or book ${pv.listing || 'the listing'}.`;
+  if (kind === 'unblock_listing') return `${pv.listing || 'The listing'} goes live again, and payouts held at it go out on the next run.`;
+  if (kind === 'unblock_guest_listing') return `${pv.person || 'The guest'} can book ${pv.listing || 'the listing'} again.`;
+  if (kind === 'release_payout') return `The part of the payout held back on ${pv.listing || 'this booking'} is sent to the host now.`;
+  if (kind === 'ask_host') return `The host is asked, on the booking conversation: \u201c${(pv.message || '').slice(0, 300)}\u201d`;
+  if (kind === 'hold_host_payouts') return pv.scope === 'all'
+    ? `Every payout to ${pv.host || 'this host'}, on every listing, is held until somebody lifts it \u2014 including the one due now. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`
+    : `The payout due now to ${pv.host || 'this host'} and the one after it are held, then payouts resume on their own. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`;
+  if (kind === 'free_host_payouts') return `${pv.host || 'This host'} starts being paid again from the next run.`;
+  if (kind === 'escalate_admin') return `The request goes to a super admin to decide, because: \u201c${(pv.message || '').slice(0, 300)}\u201d`;
   // Written as what WOULD happen. It used to read "Turned down — …" on a
   // proposal nobody had approved yet, so a card marked WAITING described
   // itself in the past tense (owner, 14 Nov 2026).
@@ -850,6 +975,47 @@ async function review(sql, razorpay, { id, approve, action, note, changes, admin
       result = await addReport(sql, { kind: a.kind === 'report_guest' ? 'guest' : 'host', guestId: p.guestId, listingId: p.listingId, orderId: p.orderId, ticketId: a.ticket_id, actionId: a.id, reason: a.reason, by: label });
     } else if (a.kind === 'block_guest_listing') {
       result = await blockGuest(sql, { listingId: p.listingId, guestId: p.guestId, reason: a.reason, by: label });
+    } else if (a.kind === 'unblock_listing') {
+      result = await require('./_checkin-promise').unblockListing(sql, { listingId: p.listingId, adminLabel: label, note: a.reason });
+    } else if (a.kind === 'unblock_guest_listing') {
+      result = await unblockGuest(sql, { listingId: p.listingId, guestId: p.guestId, audit: { actorIdentifier: admin.email } });
+    } else if (a.kind === 'release_payout') {
+      result = await require('./_payouts').settleAfterPayout(sql, p.orderId, { reason: a.reason.slice(0, 300), release: true });
+    } else if (a.kind === 'ask_host') {
+      // The host step and the booking conversation, so the question lands
+      // where the host actually reads it and the request shows it was
+      // asked (the host step drives the stage tracker).
+      const S = require('./_support');
+      await require('./_cancellations').postThreadMessage(sql, p.orderId, 'system', p.message, { audience: 'host' });
+      if (a.ticket_id) {
+        try { await S.setHostStep(sql, { id: a.ticket_id, needed: true, ask: p.message, adminEmail: label, audit: { actorIdentifier: admin.email } }); }
+        catch (err) { console.error('ask_host step not set:', err && err.message); }
+      }
+      result = { askedHost: true, orderId: p.orderId };
+    } else if (a.kind === 'hold_host_payouts') {
+      await sql`UPDATE hosts SET payouts_held_at = now(), payouts_held_scope = ${p.scope},
+                                 payouts_held_reason = ${p.message}, payouts_held_by = ${label},
+                                 payouts_held_remaining = ${p.scope === 'next' ? 2 : null}
+                  WHERE id = ${p.hostId}`;
+      await logAudit(sql, { action: 'host_payouts_held', success: true, actorType: 'admin', ...audit,
+        targetType: 'host', targetId: Number(p.hostId), metadata: { scope: p.scope, reason: p.message, actionId: a.id } });
+      result = { heldHost: Number(p.hostId), scope: p.scope };
+    } else if (a.kind === 'free_host_payouts') {
+      await sql`UPDATE hosts SET payouts_held_at = NULL, payouts_held_scope = NULL, payouts_held_reason = NULL,
+                                 payouts_held_by = NULL, payouts_held_remaining = NULL
+                  WHERE id = ${p.hostId}`;
+      await logAudit(sql, { action: 'host_payouts_freed', success: true, actorType: 'admin', ...audit,
+        targetType: 'host', targetId: Number(p.hostId), metadata: { actionId: a.id } });
+      result = { freedHost: Number(p.hostId) };
+    } else if (a.kind === 'escalate_admin') {
+      // Nothing changes but who is looking at it: the request is marked
+      // for a super admin and the reason goes on the record.
+      if (!a.ticket_id) throw userError('A request can only be escalated from the request itself.');
+      await sql`INSERT INTO support_messages (ticket_id, sender, internal, admin_email, body)
+                VALUES (${a.ticket_id}, 'support', true, ${admin.email}, ${`Sent to a super admin (proposal #${a.id}, proposed by ${a.proposed_by_email}): ${p.message}`})`;
+      await sql`UPDATE support_tickets SET status = CASE WHEN status IN ('resolved','closed') THEN status ELSE 'in_progress' END,
+                                           updated_at = now() WHERE id = ${a.ticket_id}`;
+      result = { escalated: true, ticketId: a.ticket_id };
     } else if (a.kind === 'decline') {
       if (!a.ticket_id) throw userError('A request can only be turned down from the request itself.');
       const S = require('./_support');
@@ -1053,4 +1219,4 @@ async function isBlocked(sql, guestId, listingId) {
   return (await soft(sql`SELECT 1 FROM listing_guest_blocks WHERE guest_id = ${guestId} AND listing_id = ${listingId}`)).length > 0;
 }
 
-module.exports = { GROUNDS, ROLES, KINDS, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };
+module.exports = { GROUNDS, ROLES, KINDS, MONEY_KINDS, needsReview, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };

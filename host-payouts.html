@@ -500,7 +500,18 @@
     box.className = 'card';
     box.id = 'checkinPromiseBox';
     box.style.cssText = 'border-left:3px solid #a9884f;';
+    // A HOST IS NEVER LEFT GUESSING WHY THEY ARE NOT BEING PAID
+    // (owner, 22 Nov 2026). A hold set after a finding is the most
+    // serious thing on this page, so it is said first, in full, with what
+    // was found and what happens next.
+    const hh = d.hostHold || null;
     box.innerHTML = '<h2>Balance and payouts on hold</h2>'
+      + (hh ? '<p style="color:#a3402f;"><strong>Your payouts are on hold.</strong> '
+          + (hh.scope === 'all'
+              ? 'Every payout, on all your listings, is held until Aerva lifts it. '
+              : 'The payout due now and the one after it are held; payouts then start again on their own. ')
+          + (hh.reason ? 'What was found: ' + esc(hh.reason) + ' ' : '')
+          + 'Nothing is deducted while it is held. Reply in Messages if you think this is wrong.</p>' : '')
       + ((d.reports || []).length ? '<p style="color:#a3402f;"><strong>Urgent:</strong> ' + d.reports.map(r => esc(r.listing) + ' (booking ' + esc(r.code) + '): ' + esc(r.reason)).join('; ') + '. Reply in Messages with your side and photos; Aerva decides.</p>' : '')
       + ((d.blocked || []).length ? '<p>Blocked by Aerva (a guest found the property does not exist): ' + d.blocked.map(l => '<strong>' + esc(l.name) + '</strong>').join(', ') + '. Only Aerva can unblock a listing.</p>' : '')
       + (Number(d.owed) > 0 ? '<p>You owe Aerva <strong>' + inr(d.owed) + '</strong> — paid to you for bookings whose guests were then moved or refunded. It is deducted from your next payouts automatically.</p>' : '')

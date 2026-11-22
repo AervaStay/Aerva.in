@@ -3742,7 +3742,7 @@ module.exports = async (req, res) => {
   if (req.method === 'GET' && (req.query || {}).checkinPromise === '1') {
     try {
       const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
-      if (!g || !g.host_id) return res.status(200).json({ owed: 0, owedItems: [], held: [], reports: [], blocked: [] });
+      if (!g || !g.host_id) return res.status(200).json({ owed: 0, owedItems: [], held: [], reports: [], blocked: [], hostHold: null });
       return res.status(200).json(await require('./_checkin-promise').hostView(sql, g.host_id));
     } catch (err) {
       console.error('checkinPromise (host) failed:', err);
