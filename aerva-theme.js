@@ -51,6 +51,10 @@
     // ...but only once: anything inside something already flipped back stays as it is.
     'html[data-theme="black"] :is(' + KEEP + ',picture,[style*="url("]:not([style*="data:image/svg"]),.leaflet-tile-pane) ' +
       ':is(' + PICS + ',' + KEEP + '){filter:none !important;}' +
+    // Text: black in the light theme, so white in the black theme (owner,
+    // 23 Nov 2026: "when black theme - white text, when general theme,
+    // use black text"). Which elements get it is decided by markText().
+    '[data-tx]{color:#000 !important;}' +
     // The picker that mount() draws.
     '.theme-picker{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:6px;}' +
     '.theme-choice{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;min-height:44px;}' +
@@ -102,9 +106,83 @@
       els[i].removeAttribute(DIM);
     }
   }
+  // TEXT COLOUR, both themes. Every grey, brown or gold text is set to
+  // black (which the black theme turns into white). Left as they are, because
+  // their colour carries a meaning or they sit on something dark:
+  //  - red, green and blue text (errors, "Verified", status chips, links);
+  //  - greyed-out dates and anything disabled, booked, blocked or past;
+  //  - text on a dark button, badge, chip or toast (it is white already);
+  //  - the photo band and the footer, which have white text by design.
+  // Done in three passes (clear, read, write) so the browser works out the
+  // page's styles once per pass, not once per element.
+  var TX = 'data-tx', TB = 'data-tb';
+  var KEEP_TEXT = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.theme-keep';
+  var GREY_MEANS = '[disabled],[aria-disabled="true"],[class*="disabled"],[class*="past"],[class*="booked"],' +
+    '[class*="blocked"],[class*="unavailable"],[class*="taken"]';
+  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, TITLE: 1, HEAD: 1, NOSCRIPT: 1, TEMPLATE: 1, BR: 1, IMG: 1, VIDEO: 1, CANVAS: 1, IFRAME: 1 };
+  function rgba(str) {
+    var m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(str || '');
+    return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null;
+  }
+  function lum(c) {
+    var f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+  // Red, green or blue enough to mean something.
+  function meaningful(c) {
+    var r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 0.12) return false;                        // grey
+    var l = (mx + mn) / 2, sat = d / (1 - Math.abs(2 * l - 1));
+    if (sat < 0.3) return false;
+    var h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return h < 18 || h > 330 || (h >= 75 && h <= 175) || (h >= 185 && h <= 285);
+  }
+  function markText(top) {
+    if (!top || top.nodeType !== 1) return;
+    var els = [top], all = top.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) els.push(all[i]);
+    // 1. clear
+    for (i = 0; i < els.length; i++) { els[i].removeAttribute(TX); els[i].removeAttribute(TB); }
+    // 2. read
+    var area = innerWidth * innerHeight, info = [];
+    for (i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (SKIP_TAGS[el.tagName]) { info.push(null); continue; }
+      var cs = getComputedStyle(el), bg = rgba(cs.backgroundColor), dark = false;
+      if (bg && bg[3] >= 0.5 && lum(bg) < 0.2 && cs.position !== 'fixed') {
+        var box = el.getBoundingClientRect();
+        dark = box.width * box.height < area * 0.25;
+      }
+      info.push({ color: rgba(cs.color), dark: dark });
+    }
+    // 3. write
+    for (i = 0; i < els.length; i++) if (info[i] && info[i].dark) els[i].setAttribute(TB, '');
+    for (i = 0; i < els.length; i++) {
+      var it = info[i], e = els[i];
+      if (!it || !it.color || it.dark) continue;
+      if (e.closest('[' + TB + ']') || e.closest(KEEP_TEXT) || e.closest(GREY_MEANS)) continue;
+      if (meaningful(it.color)) continue;
+      e.setAttribute(TX, '');
+    }
+  }
+
   var pending = [], queued = false, observer = null;
+  var textQueue = [];
   function flush() {
     queued = false;
+    // Text first, for whatever changed: the outermost changed elements only.
+    var tq = textQueue; textQueue = [];
+    var tops = [];
+    for (var t = 0; t < tq.length; t++) {
+      var el = tq[t];
+      if (!el.isConnected) continue;
+      var inside = false;
+      for (var u = 0; u < tq.length; u++) if (u !== t && tq[u] !== el && tq[u].isConnected && tq[u].contains(el)) { inside = true; break; }
+      if (!inside && tops.indexOf(el) < 0) tops.push(el);
+    }
+    for (t = 0; t < tops.length; t++) { try { markText(tops[t]); } catch (e) {} }
     if (root.getAttribute('data-theme') !== 'black') { pending = []; return; }
     var list = pending; pending = [];
     try {
@@ -113,27 +191,33 @@
     } catch (e) {}
     for (var j = 0; j < list.length; j++) { try { fixDim(list[j]); } catch (e) {} }
   }
-  function queue(el) {
-    if (el && el.nodeType === 1) pending.push(el);
+  function queue(el, text) {
+    if (el && el.nodeType === 1) { pending.push(el); if (text) textQueue.push(el); }
     if (!queued) { queued = true; (window.requestAnimationFrame || setTimeout)(flush); }
   }
-  function watch(on) {
-    if (on && !observer && window.MutationObserver) {
+  function watch(black) {
+    // The observer always runs (text colour is for both themes); the
+    // backdrop fix is only for black.
+    if (!black) undoDims();
+    if (!observer && window.MutationObserver) {
       observer = new MutationObserver(function (muts) {
         for (var i = 0; i < muts.length; i++) {
-          queue(muts[i].target);
+          var tg = muts[i].target;
+          // A text-only change (textContent) shows up as a childList change
+          // on the parent: the parent is looked at again.
+          queue(tg.nodeType === 1 ? tg : tg.parentElement, true);
           var add = muts[i].addedNodes;
-          for (var k = 0; add && k < add.length; k++) queue(add[k]);
+          for (var k = 0; add && k < add.length; k++) queue(add[k], true);
         }
       });
       var start = function () {
         if (!observer) return;
-        observer.observe(document.body || root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open'] });
-        queue(null);
+        observer.observe(document.body || root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open', 'disabled'] });
+        queue(document.body, true);
       };
       if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
-    } else if (!on && observer) {
-      observer.disconnect(); observer = null; undoDims();
+    } else if (black) {
+      queue(null);
     }
   }
 
