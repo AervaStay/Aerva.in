@@ -33,6 +33,7 @@ const userError = (message, status = 400) => Object.assign(new Error(message), {
 const TEST_NAME = /^\s*\[\s*test\s*\]/i;
 const BLOB = /\.blob\.vercel-storage\.com\//i;
 
+const soft = async (q) => { try { return await q; } catch (e) { return []; } };
 const ids = (rows, k = 'id') => [...new Set(rows.map(r => r[k]).filter(v => v !== null && v !== undefined).map(Number))];
 const nums = (a) => [...new Set((Array.isArray(a) ? a : []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
 
@@ -134,12 +135,17 @@ function closure(d, keep) {
   const why = { guests: new Map(), listings: new Map(), orders: new Map(), hosts: new Map() };
   const put = (set, kind, id, reason) => { id = Number(id); if (!id) return; if (!set.has(id) && !why[kind].has(id)) why[kind].set(id, reason); set.add(id); };
   const isReal = (p) => p && d.pay.real.has(p);
-  // Real money is always kept.
+  // Real money is kept — unless the owner switched on "Also remove bookings
+  // paid with real money" (owner, 23 Nov 2026: test payments of a few
+  // rupees; their payments, refunds, payouts and requests go with them).
+  const freeReal = keep.realMoney === true;
+  if (!freeReal) {
   d.orders.forEach(o => { if (isReal(o.razorpay_payment_id)) put(O, 'orders', o.id, 'paid with real money'); });
   d.changes.forEach(c => { if (!isReal(c.razorpay_payment_id)) return; put(O, 'orders', c.order_id, 'a change to it was paid with real money'); put(G, 'guests', c.guest_id, `paid for a change to booking #${c.order_id} with real money`); });
   d.coupons.forEach(c => { if (isReal(c.razorpay_payment_id)) C.add(Number(c.id)); });
   d.penalties.forEach(p => { if (!isReal(p.razorpay_payment_id)) return; put(O, 'orders', p.order_id, 'a host deduction on it was paid with real money'); if (p.host_id) H.add(Number(p.host_id)); put(G, 'guests', p.payer_guest_id, 'paid a host deduction with real money'); if (p.coupon_id) C.add(Number(p.coupon_id)); });
   d.credits.forEach(c => { if (!isReal(c.razorpay_payment_id)) return; put(G, 'guests', c.guest_id, 'holds Aerva credit from real money'); put(O, 'orders', c.source_order_id, 'Aerva credit from real money came from it'); });
+  }
   const hostOf = new Map(d.hosts.map(h => [Number(h.id), h]));
   const hostByGuest = new Map(d.hosts.filter(h => h.guest_id).map(h => [Number(h.guest_id), Number(h.id)]));
   const listingById = new Map(d.listings.map(l => [Number(l.id), l]));
@@ -213,6 +219,8 @@ async function settle(sql, keep) {
   const sorted = (set) => [...set].sort((a, b) => a - b);
   const reasons = (kind) => Object.fromEntries([...c.why[kind]].filter(([id]) => c.keep[kind].has(id)));
   return { guests: sorted(c.keep.guests), listings: sorted(c.keep.listings), orders: sorted(c.keep.orders),
+    realMoney: (keep || {}).realMoney === true,
+    realRemoved: (keep || {}).realMoney === true ? d.orders.filter(o => o.razorpay_payment_id && d.pay.real.has(o.razorpay_payment_id) && !c.keep.orders.has(Number(o.id))).length : 0,
     why: { guests: reasons('guests'), listings: reasons('listings'), orders: reasons('orders') },
     remove: { accounts: c.del.guests.length, hosts: c.del.hosts.length, listings: c.del.listings.length, bookings: c.del.orders.length } };
 }
@@ -236,10 +244,21 @@ async function clear(sql, keep) {
     sql`SELECT id FROM listing_inquiries WHERE guest_id = ANY(${G}) OR host_id = ANY(${H}) OR listing_id = ANY(${L})`,
     sql`SELECT id FROM support_actions WHERE guest_id = ANY(${G}) OR listing_id = ANY(${L}) OR order_id = ANY(${O})
           OR ticket_id IN (SELECT id FROM support_tickets WHERE guest_id = ANY(${G}) OR listing_id = ANY(${L}) OR order_id = ANY(${O}))`,
-    sql`SELECT id FROM fee_credits WHERE guest_id = ANY(${G}) OR source_order_id = ANY(${O})`,
+    sql`SELECT id FROM fee_credits WHERE guest_id = ANY(${G}) OR source_order_id = ANY(${O}) OR group_order_id = ANY(${O})
+          OR group_claim_id IN (SELECT c.id FROM group_claims c JOIN group_bookings g ON g.id = c.group_id
+                                WHERE g.order_id = ANY(${O}) OR g.organiser_guest_id = ANY(${G}) OR g.listing_id = ANY(${L}))`,
     sql`SELECT id FROM listing_rooms WHERE listing_id = ANY(${L})`,
     sql`SELECT razorpay_order_id FROM orders WHERE id = ANY(${O}) AND razorpay_order_id IS NOT NULL`
   ]);
+  // Added after this tool (9–14 Nov): group bookings, gifts, check-in
+  // reports, listing corrections and verification holds. Some point at the
+  // booking with a foreign key, so leaving them made the whole clear fail
+  // and roll back.
+  const [groups, vholds] = await Promise.all([
+    soft(sql`SELECT id FROM group_bookings WHERE order_id = ANY(${O}) OR organiser_guest_id = ANY(${G}) OR listing_id = ANY(${L})`),
+    soft(sql`SELECT id FROM verification_holds WHERE guest_id = ANY(${G}) OR order_ids && ${O}::int[] OR listing_ids && ${L}::int[]`)
+  ]);
+  const GB = ids(groups), VH = ids(vholds);
   const CV = ids(conv), T = ids(tickets), TP = ids(tpls), C = ids(coupons), CH = ids(cohosts), INQ = ids(inqs), SA = ids(sacts), FC = ids(credits), R = ids(rooms);
   const RZ = [...new Set(rzpOrders.map(r => String(r.razorpay_order_id)))];
   const Lt = L.map(String), Ht = H.map(String);
@@ -274,6 +293,14 @@ async function clear(sql, keep) {
     ['fee_credit_uses', sql`DELETE FROM fee_credit_uses WHERE credit_id = ANY(${FC}) OR order_id = ANY(${O})`],
     ['fee_credits', sql`DELETE FROM fee_credits WHERE id = ANY(${FC})`],
     ['payment_confirmations', sql`DELETE FROM payment_confirmations WHERE razorpay_order_id = ANY(${RZ})`],
+    ['booking_gifts', sql`DELETE FROM booking_gifts WHERE order_id = ANY(${O}) OR buyer_guest_id = ANY(${G}) OR accepted_guest_id = ANY(${G})`],
+    ['checkin_reports', sql`DELETE FROM checkin_reports WHERE order_id = ANY(${O}) OR rebook_order_id = ANY(${O}) OR listing_id = ANY(${L}) OR guest_id = ANY(${G}) OR host_id = ANY(${H})`],
+    ['listing_corrections', sql`DELETE FROM listing_corrections WHERE order_id = ANY(${O}) OR listing_id = ANY(${L}) OR guest_id = ANY(${G}) OR host_id = ANY(${H})`],
+    ['group_seats', sql`DELETE FROM group_seats WHERE group_id = ANY(${GB})`],
+    ['group_claims', sql`DELETE FROM group_claims WHERE group_id = ANY(${GB})`],
+    ['group_bookings', sql`DELETE FROM group_bookings WHERE id = ANY(${GB})`],
+    ['verification_holds', sql`DELETE FROM verification_holds WHERE id = ANY(${VH})`],
+    ['booking_holds (payments)', sql`DELETE FROM booking_holds WHERE razorpay_order_id = ANY(${RZ})`],
     ['scheduled_refunds', sql`DELETE FROM scheduled_refunds WHERE razorpay_order_id = ANY(${RZ})`],
     // Orders and coupons point at each other: unlink, then delete both.
     ['orders (coupon links)', sql`UPDATE orders SET coupon_id = NULL WHERE id = ANY(${O}) AND coupon_id IS NOT NULL`],
@@ -341,7 +368,7 @@ const TABLES = ['messages', 'template_sends', 'conversations', 'user_reports', '
   'fee_credit_entries', 'fee_credit_uses', 'fee_credits', 'payment_confirmations', 'scheduled_refunds', 'orders', 'coupons', 'cohosts', 'cohost_payout_profiles',
   'listing_blocked_dates', 'listing_promotions', 'calendar_feeds', 'listing_amenities', 'listing_custom_fields', 'listing_guest_blocks', 'listing_likes',
   'guest_favorites', 'compliance_flags', 'price_history', 'price_reviews', 'photo_locations', 'photo_removals', 'host_agreement_acceptances', 'booking_holds',
-  'checkout_carts', 'message_templates', 'listing_rooms', 'listings', 'fee_rate_notices', 'tier_current', 'tier_history', 'hosts', 'offer_email_sends', 'guests'];
+  'checkout_carts', 'booking_gifts', 'checkin_reports', 'listing_corrections', 'group_seats', 'group_claims', 'group_bookings', 'verification_holds', 'message_templates', 'listing_rooms', 'listings', 'fee_rate_notices', 'tier_current', 'tier_history', 'hosts', 'offer_email_sends', 'guests'];
 async function counts(sql) {
   const q = TABLES.map(t => `SELECT '${t}' AS t, count(*)::int AS n FROM ${t}`).join(' UNION ALL ');
   const rows = typeof sql.query === 'function' ? await sql.query(q) : await sql(q);
