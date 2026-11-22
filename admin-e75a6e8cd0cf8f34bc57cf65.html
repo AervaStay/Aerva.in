@@ -5665,10 +5665,11 @@ async function dsLoadPreview(){
   // out, with the reason on hover (dsSettle).
   const row = (kind, x, label, extra, locked) => `<tr><td><input type="checkbox" data-ds-keep="${kind}" value="${x.id}" ${x.keep ? 'checked' : ''} ${locked ? 'disabled data-ds-locked="1" title="Kept: paid with real money"' : ''}></td><td>#${lkEsc(x.id)}</td><td>${label}${tag(x)}</td><td style="font-size:12.5px; opacity:0.8;">${extra}</td></tr>`;
   box.innerHTML = `
-    <p style="font-size:13px;">${pay.liveKeys ? `Checked ${lkEsc(pay.checked)} payments with Razorpay: <b>${lkEsc(pay.real)} real-money</b>${pay.unsure ? ` (${lkEsc(pay.unsure)} could not be checked and are treated as real)` : ''} — those bookings are always kept.` : 'This environment uses Razorpay test keys, so no payment here counts as real money.'}
+    <p style="font-size:13px;">${pay.liveKeys ? `Checked ${lkEsc(pay.checked)} payments with Razorpay: <b>${lkEsc(pay.real)} real-money</b>${pay.unsure ? ` (${lkEsc(pay.unsure)} could not be checked and are treated as real)` : ''} — those bookings are kept unless you tick “Also remove bookings paid with real money” below.` : 'This environment uses Razorpay test keys, so no payment here counts as real money.'}
       <b>Ticked = kept.</b> Ticked by default: what was made through the site — bookings under ₹10 (or paid with real money), accounts that actually signed in, listings submitted through the form. Not ticked: everything else (back-end test data, example.com addresses) and every listing named <b>[Test]</b> with its bookings. Anything a kept item needs (its host, guest, listing) is kept too. Check the list and change any tick before clearing.</p>
     <div class="ds-quick" style="border:1px solid var(--line, #e3d9cb); border-radius:10px; padding:10px 12px; margin:10px 0; font-size:13px;">
-      <b>Quick choices</b> <span style="opacity:0.7;">(ticked = kept; bookings paid with real money are always kept)</span><br>
+      <b>Quick choices</b> <span style="opacity:0.7;">(ticked = kept)</span><br>
+      ${Number(pay.real) > 0 ? `<label style="display:block; margin:6px 0 2px;"><input type="checkbox" id="dsReal" onchange="dsRealToggle(this.checked)"> <b>Also remove bookings paid with real money</b> (${lkEsc(pay.real)}) — test payments: each goes with its payments, refunds, payouts, TDS lines and requests. Razorpay keeps its own record of them.</label>` : ''}
       <span style="display:inline-flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
         <button type="button" class="lk-btn is-ghost" onclick="dsQuick('keepAll')">Tick all (remove nothing)</button>
         <button type="button" class="lk-btn is-ghost" onclick="dsQuick('removeAll')">Untick all (remove everything allowed)</button>
@@ -5693,6 +5694,17 @@ async function dsLoadPreview(){
 // with real money) never change. After any change the server says what
 // will really go: a kept booking keeps its guest and listing, a kept
 // listing its host — those come back ticked, marked "needed".
+// "Also remove bookings paid with real money" (owner, 23 Nov 2026). Off:
+// those boxes stay ticked and greyed. On: they can be unticked like any other.
+window.dsRealToggle = function(on){
+  document.querySelectorAll('#dsPreview input[data-ds-locked]').forEach(i => {
+    i.disabled = !on;
+    i.title = on ? 'Paid with real money — untick to remove it with its payments, refunds and payouts' : 'Kept: paid with real money';
+    if(!on){ i.checked = true; delete i.dataset.dsForced; }
+  });
+  dsSettleSoon();
+};
+const dsRealOn = () => { const r = document.getElementById('dsReal'); return !!(r && r.checked); };
 const dsBoxes = (kind) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${kind}"]`)].filter(i => !i.disabled);
 function dsSet(kind, on, only){ dsBoxes(kind).forEach(i => { if(!only || only(i)) i.checked = on; }); }
 window.dsSection = function(kind, on){ dsSet(kind, on); dsSettleSoon(); };
@@ -5730,7 +5742,7 @@ async function dsSettle(){
     // again as soon as nothing needs it.
     let needed = 0;
     ['guests', 'listings', 'orders'].forEach(kind => document.querySelectorAll(`#dsPreview input[data-ds-keep="${kind}"]`).forEach(i => {
-      if(i.dataset.dsLocked) return;
+      if(i.dataset.dsLocked && !dsRealOn()) return;
       const id = Number(i.value), keepIt = kept[kind].has(id);
       if(i.dataset.dsForced && !keepIt){ delete i.dataset.dsForced; i.disabled = false; i.checked = false; i.title = ''; }
       if(keepIt && !i.checked && !i.dataset.dsForced){ i.dataset.dsForced = '1'; i.checked = true; i.disabled = true; }
@@ -5739,6 +5751,8 @@ async function dsSettle(){
     const r = k.remove || {};
     const n = (v, one, many) => `${Number(v) || 0} ${Number(v) === 1 ? one : many}`;
     will.innerHTML = `<b>Will remove:</b> ${n(r.accounts, 'account', 'accounts')}, ${n(r.listings, 'listing', 'listings')}, ${n(r.bookings, 'booking', 'bookings')}`
+      + (k.realRemoved ? ` <span style="color:#a3402f;">(${n(k.realRemoved, 'paid with real money', 'paid with real money')})</span>` : '')
+      + (!dsRealOn() && Number(r.bookings) === 0 && document.querySelector('#dsPreview input[data-ds-locked][data-ds-keep="orders"]') ? ` <span style="opacity:0.75;">— bookings paid with real money are kept unless you tick “Also remove bookings paid with real money”</span>` : '')
       + (needed ? ` · <span style="opacity:0.75;">greyed ticks are kept because something that stays needs them (hover for why)</span>` : '');
   }catch(e){ will.textContent = e.message; }
 }
@@ -5746,7 +5760,7 @@ function dsKeep(){
   // Greyed (needed) ticks are not your choice: they are left out, so they
   // go again once nothing that stays needs them.
   const pick = (k) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${k}"]`)].filter(i => i.checked && !i.dataset.dsForced).map(i => Number(i.value));
-  return { guests: pick('guests'), listings: pick('listings'), orders: pick('orders') };
+  return { guests: pick('guests'), listings: pick('listings'), orders: pick('orders'), ...(dsRealOn() ? { realMoney: true } : {}) };
 }
 async function dsStart(action, backupId){
   const flow = document.getElementById('dsFlow');

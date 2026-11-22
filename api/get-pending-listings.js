@@ -737,7 +737,11 @@ module.exports = async (req, res) => {
     const live = await safety.liveSince(sql);
     // What a PIN covers, worked out on the server (never trusted from the page).
     const detailsFor = async (action, b) => {
-      if (action === 'clear_dummy') { const k = await testData.settle(sql, b.keep || {}); return { details: { guests: k.guests, listings: k.listings, orders: k.orders }, settled: k }; }
+      if (action === 'clear_dummy') {
+        const k = await testData.settle(sql, b.keep || {});
+        // realMoney only when switched on, so a PIN for the usual clear is unchanged.
+        return { details: { guests: k.guests, listings: k.listings, orders: k.orders, ...(k.realMoney ? { realMoney: true } : {}) }, settled: k };
+      }
       if (action === 'clear_all') return { details: { all: true }, all: await testData.previewAll(sql) };
       if (action === 'restore') return { details: { backupId: String(b.backupId || '') } };
       return { details: { goLive: true }, all: await testData.previewAll(sql, { includeLogs: true }) };
@@ -783,7 +787,8 @@ module.exports = async (req, res) => {
         if (action === 'clear_dummy') {
           const r = d.settled.remove;
           summary = `<p><b>Will be deleted:</b> ${r.accounts} accounts, ${r.hosts} host profiles, ${r.listings} listings, ${r.bookings} bookings, with their messages, reviews, coupons and other records.<br>
-            <b>Kept:</b> ${d.settled.guests.length} accounts, ${d.settled.listings.length} listings, ${d.settled.orders.length} bookings paid with real money, admin logins, settings and the audit log.</p>`;
+            <b>Kept:</b> ${d.settled.guests.length} accounts, ${d.settled.listings.length} listings, ${d.settled.orders.length} bookings, admin logins, settings and the audit log.</p>`
+            + (d.settled.realMoney ? `<p style="color:#a3402f;"><b>Bookings paid with real money are removed too</b> (${d.settled.realRemoved} of them), with their payments, refunds, payouts, TDS lines and requests. Razorpay keeps its own record of those payments; Aerva's Accounts and TDS reports will no longer show them.</p>` : '');
         } else if (action === 'clear_all') {
           summary = `<p><b>EVERYTHING will be deleted:</b> ${d.all.total} rows in ${d.all.tables.length} tables — every account, host, listing, booking, payment record, message and review, including bookings paid with real money. Aerva starts again from the beginning.<br>
             <b>Kept:</b> admin logins, settings, fee rates and the audit logs.</p>`;
@@ -823,7 +828,7 @@ module.exports = async (req, res) => {
           }
         }
         let result;
-        if (action === 'clear_dummy') result = await testData.clear(sql, { guests: d.details.guests, listings: d.details.listings, orders: d.details.orders });
+        if (action === 'clear_dummy') result = await testData.clear(sql, { guests: d.details.guests, listings: d.details.listings, orders: d.details.orders, realMoney: d.details.realMoney === true });
         else if (action === 'clear_all') result = await testData.clearAll(sql);
         else if (action === 'restore') result = await safety.restore(d.details.backupId);
         else {
