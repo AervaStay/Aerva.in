@@ -772,6 +772,24 @@ const RETRY_HOURS = 4;
 async function runAutoPayouts(sql, { deadlineMs = 7000, razorpay = null } = {}) {
   const started = Date.now();
   const out = { created: 0, attempted: 0, retried: 0, due: 0, failed: 0 };
+  // Money, not only counts (owner, 22 Nov 2026: the batch run must show
+  // what amounts went where): rupees with paise.
+  const money = { sentOrSending: 0, refusedByBank: 0, waiting: 0, refusedPayouts: [] };
+  const add = (k, v) => { money[k] = Math.round((money[k] + (Number(v) || 0)) * 100) / 100; };
+  // One attempt, counted by what actually happened. 'due' after an attempt
+  // means the bank or RazorpayX refused it (failure_reason says why): that is
+  // a failure, never a success.
+  const tally = async (row, result) => {
+    if (result === 'processing' || result === 'adopted') { add('sentOrSending', row.net); return; }
+    const now = (await sql`SELECT status, failure_reason, net FROM payouts WHERE id = ${row.id}`)[0] || {};
+    if (now.status === 'sent') { add('sentOrSending', now.net); return; }
+    if (/^Last attempt:/.test(String(now.failure_reason || ''))) {
+      out.failed++; add('refusedByBank', now.net);
+      money.refusedPayouts.push({ payoutId: row.id, orderId: row.order_id, net: Number(now.net), why: String(now.failure_reason).replace(/^Last attempt:\s*/, '').slice(0, 120) });
+      return;
+    }
+    add('waiting', now.net);
+  };
   const errors = [];
   // Coupons hosts agreed to cover for co-hosts, already taken from the host
   // and not yet turned into the co-host's payout (left behind, or settled by
@@ -807,8 +825,8 @@ async function runAutoPayouts(sql, { deadlineMs = 7000, razorpay = null } = {}) 
       for (const { row } of await createPayoutRows(sql, o.id)) {
         out.created++;
         if (Number(row.net) === 0) { await markPayoutSent(sql, row.id, { reference: 'Nothing to pay', by: 'automatic' }); continue; }
-        if (!razorpayxReady()) { out.due++; continue; }
-        await attemptPayout(sql, row.id); out.attempted++;
+        if (!razorpayxReady()) { out.due++; add('waiting', row.net); continue; }
+        await tally(row, await attemptPayout(sql, row.id)); out.attempted++;
       }
     } catch (err) {
       out.failed++;
@@ -842,10 +860,11 @@ async function runAutoPayouts(sql, { deadlineMs = 7000, razorpay = null } = {}) 
   // Left behind: retried every 4 hours (only payouts created while
   // automatic payouts were on; others may have been paid by hand).
   if (razorpayxReady()) {
-    const left = await sql`SELECT id FROM payouts WHERE status = 'due' AND auto_eligible = true
+    const left = await sql`SELECT id, order_id, net FROM payouts WHERE status = 'due' AND auto_eligible = true
                              AND (last_attempt_at IS NULL OR last_attempt_at < now() - make_interval(hours => ${RETRY_HOURS})) ORDER BY id LIMIT 50`;
-    for (const r of left) { if (Date.now() - started > deadlineMs) break; await attemptPayout(sql, r.id); out.retried++; }
+    for (const r of left) { if (Date.now() - started > deadlineMs) break; await tally(r, await attemptPayout(sql, r.id)); out.retried++; }
   }
+  out.money = money;
   Object.assign(out, await pollRazorpayX(sql));
   if (razorpay) out.refunds = await require('./_refunds').pollRefunds(sql, razorpay);
   // Recorded as a failed run, with the bookings it could not pay.

@@ -12,7 +12,8 @@ const CAP = 500;
 // The same words the Transactions page uses for why a payout has not gone
 // out, so the jobs panel and the ledger never disagree (owner, 14 Nov 2026).
 const { whyNotSent } = require('./_money-ledger');
-const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+// With paise (owner, 22 Nov 2026): batch figures must match the books.
+const inr = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
 
 // Runs one lookup; a missing table or column means "nothing to report",
 // never a failed job.
@@ -141,6 +142,17 @@ const IMPACT = {
       if (!touched && (prior === undefined || prior === r.status)) return; // untouched and unchanged
       const retried = r.last_attempt_at && new Date(r.last_attempt_at) >= new Date(since) && Number(r.attempts) > 1;
       // A payout that has not gone says why, not just that it is waiting.
+      // A 'due' payout whose last attempt the bank or RazorpayX refused is a
+      // failure in this run, not "waiting" (owner, 22 Nov 2026).
+      const refused = r.status === 'due' && /^Last attempt:/.test(String(r.failure_reason || ''))
+        && r.last_attempt_at && new Date(r.last_attempt_at) >= new Date(since);
+      if (refused) {
+        const what = `Payout ${inr(r.net)} REFUSED${Number(r.attempts) > 1 ? ` (attempt ${Number(r.attempts)})` : ''} — ${String(r.failure_reason).replace(/^Last attempt:\s*/, '')}: ${r.suite_name}`;
+        out.push(r.payee_type === 'cohost'
+          ? { who: 'Co-host', name: r.co_name || 'Co-host', email: r.co_email || '', what }
+          : { who: 'Host', name: r.host_name || 'Host', email: r.host_email || '', what });
+        return;
+      }
       const why = r.status === 'due' || r.status === 'failed' ? whyNotSent(r) : '';
       const what = `Payout ${inr(r.net)} ${label[r.status] || r.status}${retried ? ` (attempt ${Number(r.attempts)})` : ''}`
         + `${r.status === 'failed' && r.failure_reason ? ' — ' + r.failure_reason : ''}: ${r.suite_name}`

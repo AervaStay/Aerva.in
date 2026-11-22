@@ -919,6 +919,7 @@
     <form class="lk-search" onsubmit="event.preventDefault(); lkSearch();">
       <input type="search" id="lkQ" aria-label="Search by confirmation code, booking ID, payment ID, email, phone or listing name" autocomplete="off" placeholder="e.g. 43189228 · pay_Qx81… · gita@gmail.com · 98765 43210 · Boho Vibes">
       <button type="submit" class="process-btn">Search</button>
+      <button type="button" class="process-btn" style="background:transparent; color:inherit; border:1px solid currentColor;" onclick="loadReconcile()">Check every booking</button>
     </form>
     <div id="lkBody"></div>
   </div>
@@ -2273,7 +2274,8 @@
   // One list of every rupee in and out, for matching against Razorpay.
   // Read-only: refunds and payouts are acted on from the Payouts tab.
   const mnState = { way: '', rows: [], nextBefore: null, loading: false };
-  const mnInr = (n) => (Number(n) < 0 ? '\u2212' : '') + '₹' + Math.abs(Math.round(Number(n) || 0)).toLocaleString('en-IN');
+  // Paise shown (owner, 22 Nov 2026): a ₹0.45 TDS read as ₹0 and nothing reconciled.
+  const mnInr = (n) => { const v = Math.round(Math.abs(Number(n) || 0) * 100) / 100; return (Number(n) < 0 ? '\u2212' : '') + '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
   const mnDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' }) : '';
   const mnTime = (v) => v ? new Date(v).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
   // The id this row is found under in Razorpay. Click one to copy it.
@@ -2338,11 +2340,27 @@
     const box = document.getElementById('mnFigs');
     if(!box) return;
     const fig = (label, value, hint) => `<div class="mn-fig"><div class="mn-fig-n">${value}</div><div class="mn-fig-l">${label}</div>${hint ? `<div class="mn-fig-h">${hint}</div>` : ''}</div>`;
-    box.innerHTML = fig('Money in', mnInr(t.in), 'guests’ payments')
+    box.innerHTML = fig('Money in', mnInr(t.in), Number(t.couponPayments) ? `guests’ payments, and ${mnInr(t.couponPayments)} hosts paid for coupons` : 'guests’ payments')
       + fig('Refunded to guests', mnInr(t.refunded), '')
-      + fig('Paid out', mnInr(t.paidOut), 'hosts and co-hosts, sent')
-      + fig('Left with Aerva', mnInr(t.net), 'in less out, over this range')
+      + fig('Paid out', mnInr(t.paidOut), Number(t.tdsHeld) ? `hosts and co-hosts, sent (after ${mnInr(t.tdsHeld)} TDS held back)` : 'hosts and co-hosts, sent')
+      + fig('Still held by Aerva', mnInr(t.net), 'money in less refunds and payouts — most of it is owed to someone, see below')
       + (Number(t.dueOut) ? fig('Still to send', mnInr(t.dueOut), 'payouts decided, not sent yet') : '')
+      // Who the money still held belongs to (owner, 22 Nov 2026: "Left with
+      // Aerva" read as if it were all Aerva's). Worked out booking by
+      // booking (_money-trail.js), for the bookings paid in this range.
+      + (t.held ? `<div class="mn-held" style="grid-column:1/-1; border:1px solid var(--line, #e3d9cb); border-radius:10px; padding:10px 14px; font-size:13px; line-height:1.7;">
+          <strong>Who the held money belongs to</strong> <span style="opacity:0.65;">(for the ${Number(t.held.bookings)} booking${t.held.bookings === 1 ? '' : 's'} paid in this range)</span><br>
+          Owed to hosts and co-hosts, not sent yet: <strong>${mnInr(t.held.owedToHosts)}</strong> ·
+          TDS to deposit with the government: <strong>${mnInr(t.held.tdsToDeposit)}</strong> ·
+          GST to deposit: <strong>${mnInr(t.held.gstToDeposit)}</strong> ·
+          Security deposits still held: <strong>${mnInr(t.held.depositsHeld)}</strong>
+          ${Number(t.held.refundsOnTheWay) ? ` · Refunds with Razorpay: <strong>${mnInr(t.held.refundsOnTheWay)}</strong>` : ''}
+          ${Number(t.held.refundsFailed) ? ` · <span style="color:#a3402f;">Refunds that failed: <strong>${mnInr(t.held.refundsFailed)}</strong></span>` : ''}
+          ${Number(t.held.guestsCredit) ? ` · Guests’ unspent Aerva credit: <strong>${mnInr(t.held.guestsCredit)}</strong>` : ''}
+          ${Number(t.held.guestsCoupons) ? ` · Host-paid coupons not used yet: <strong>${mnInr(t.held.guestsCoupons)}</strong>` : ''}<br>
+          <strong>Aerva’s own earnings: ${mnInr(t.held.aervaEarned)}</strong> (commission ${mnInr(t.held.aervaCommission)} + guest service fee ${mnInr(t.held.aervaServiceFee)}) — before Razorpay’s charges.
+          ${Number(t.held.bookingsToLookAt) ? `<br><span style="color:#a3402f;">${Number(t.held.bookingsToLookAt)} booking${t.held.bookingsToLookAt === 1 ? ' does' : 's do'} not add up — open <a href="#" onclick="switchTab('lookup'); setTimeout(()=>window.loadReconcile && loadReconcile(), 50); return false;">Lookup → Check every booking</a>.</span>` : ''}
+        </div>` : '')
       + (skipped.length ? `<p class="mn-skip">Not included: ${escAdmin(skipped.join(', '))} — that part of the database could not be read.</p>` : '');
   }
 
@@ -2650,7 +2668,15 @@
 
 
   // ---- Payouts tab: co-host payout details, and who is owed what ----
-  function payInr(n){ return '₹' + Number(n || 0).toLocaleString('en-IN'); }
+  function payInr(n){ const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+  // What a payee's bank actually gets: the payout row's net once it exists
+  // (after TDS and any deduction), else the share before TDS.
+  function payNetLine(share, paid){
+    if(!paid) return `<strong>${payInr(share)}</strong> <span style="opacity:0.7;">before TDS</span>`;
+    const tds = Number(paid.tds) || 0;
+    return `${payInr(share)}${tds ? ` − TDS ${payInr(tds)} (${Number(paid.tdsRate)}%${paid.panFurnished === false ? ', no PAN' : ''})` : ''}${Math.abs(share - tds - Number(paid.net)) >= 0.01 ? ` − deductions ${payInr(share - tds - Number(paid.net))}` : ''} = <strong>${payInr(paid.net)} to the bank</strong>`
+      + (paid.status === 'due' && /^Last attempt:/.test(String(paid.failure || '')) ? ` <span style="color:#a3402f; font-weight:600;">· Failed: ${escAdmin(String(paid.failure).replace(/^Last attempt:\s*/, ''))}</span>` : '');
+  }
   function payDate(d){ return d ? escAdmin(String(d).slice(0, 10)) : '—'; }
   function payeeLine(p){
     if(!p || !p.account) return '<span style="color:#a3402f;">No bank details yet — Hold</span>';
@@ -2678,7 +2704,13 @@
       tdsData = d;
       const today = new Date().toISOString().slice(0, 10);
       if(!d.rows.length){ box.innerHTML = `<p style="opacity:0.7;">No payouts credited in ${esc(d.label)} yet.</p>`; return; }
-      box.innerHTML = `
+      // The threshold comes from TDS_THRESHOLD_INDIVIDUAL in Vercel. Aerva's
+      // policy (CA) is none — TDS from the first rupee — so any value set is
+      // flagged (owner, 22 Nov 2026: ₹17 of earnings read "over ₹5 lakh",
+      // because the variable held 5, not 500000).
+      const thresholdWarn = d.threshold > 0 ? `<p style="background:#fbeee9; border:1px solid #e7c3b8; color:#7a2f20; padding:10px 14px; border-radius:8px; font-size:13.5px;">
+          <strong>Check Vercel:</strong> <code>TDS_THRESHOLD_INDIVIDUAL</code> is set to <strong>${inrT(d.threshold)}</strong>, so individuals’ payouts under it in a year have no TDS taken. Aerva’s policy is no threshold (TDS from the first rupee). Delete the variable in Vercel → Settings → Environment Variables and redeploy.${d.threshold < 100000 ? ' The value also looks like a typing slip (₹5 lakh is 500000).' : ''}</p>` : '';
+      box.innerHTML = thresholdWarn + `
         <h3 class="tds-h">Deposit each month</h3>
         <table class="tds-table"><thead><tr><th>Month</th><th>Payouts</th><th>TDS</th><th>Deposit by</th></tr></thead><tbody>
           ${d.months.map(m => `<tr><td>${esc(new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }))}</td><td>${m.payouts}</td><td>${inrT(m.tds)}</td>
@@ -2693,7 +2725,7 @@
         <table class="tds-table"><thead><tr><th>Payee</th><th>PAN</th><th>Earnings</th><th>TDS</th><th>PAN status</th></tr></thead><tbody>
           ${d.payees.map(y => `<tr><td>${esc(y.name || '—')}<div class="tds-sub">${y.payeeType === 'host' ? 'Host' : 'Co-host'}</div></td>
             <td>${y.pan ? esc(y.pan) + (y.panKind ? `<div class="tds-sub">${esc(y.panKind)}</div>` : '') : '<span class="tds-late">None</span>'}</td>
-            <td>${inrT(y.amount)}${d.threshold > 0 && (y.panKind === 'Individual' || y.panKind === 'HUF') ? `<div class="tds-sub">${y.amount > d.threshold ? 'over' : 'within'} ₹5 lakh</div>` : ''}</td>
+            <td>${inrT(y.amount)}${d.threshold > 0 && (y.panKind === 'Individual' || y.panKind === 'HUF') ? `<div class="tds-sub">${y.amount > d.threshold ? 'over' : 'within'} the ${inrT(d.threshold)} threshold</div>` : ''}</td>
             <td>${inrT(y.tds)}</td>
             <td>${y.pan ? `<label class="tds-inop"><input type="checkbox" ${y.panInoperative ? 'checked' : ''} onchange="setPanInoperative(${y.payeeType === 'host' ? Number(y.hostId) : 'null'}, ${y.payeeType === 'cohost' ? Number(y.cohostGuestId) : 'null'}, this)"> Inoperative (not linked to Aadhaar)</label>` : '—'}</td></tr>`).join('')}
         </tbody></table>`;
@@ -2874,9 +2906,12 @@
       listEl.innerHTML = rows.length ? rows.map(o => `
         <div class="listing" style="padding:14px 18px; margin-bottom:10px; font-size:14px;">
           <div><strong>${escAdmin(o.listing || '')}</strong> · ${payDate(o.arrival)} → ${payDate(o.departure)} · booking #${Number(o.orderId)}</div>
-          <div style="opacity:0.75; margin:4px 0;">Guest paid ${payInr(o.total)} · Aerva commission ${payInr(o.commission)} · host payout ${payInr(o.hostPayout)}</div>
-          ${(o.cohosts || []).map(c => `<div>Co-host <strong>${escAdmin(c.name)}</strong> (${Number(c.percent)}%) — <strong>${payInr(c.amount)}</strong> → ${payeeLine(c)}</div>${c.penaltyToDeduct && !c.paid ? `<div style="color:#a3402f;">Owes ${payInr(c.penaltyToDeduct)} in cancellation coupons: tick “deduct” when marking this paid.</div>` : ''}${payoutGate(o, c.paid) || payoutControl(o.orderId, 'cohost', c.guestId, c.paid, c.penaltyToDeduct)}`).join('')}
-          <div>Host <strong>${escAdmin(o.host && o.host.name || '')}</strong> — <strong>${payInr(o.hostNet)}</strong> → ${payeeLine(o.host)}</div>
+          <div style="opacity:0.75; margin:4px 0;">Guest paid ${payInr(o.total)}${o.price ? ` = price ${payInr(o.price)}${o.gst ? ` + GST ${payInr(o.gst)}` : ''}${o.serviceFee ? ` + Aerva fee ${payInr(o.serviceFee)}` : ''}${o.addOn ? ` + free-cancellation add-on ${payInr(o.addOn)}` : ''}${o.deposit ? ` + deposit ${payInr(o.deposit)}` : ''}` : ''}${o.coupon || o.credit ? ` (of which ${[o.coupon ? payInr(o.coupon) + ' by coupon' : '', o.credit ? payInr(o.credit) + ' by Aerva credit' : ''].filter(Boolean).join(' and ')})` : ''}<br>
+            ${o.status === 'cancelled'
+              ? `Cancelled by the guest${o.refundPercent != null ? ` (${Number(o.refundPercent)}% refunded)` : ''}: price kept ${payInr(o.hostPayout + o.commission)} − Aerva commission ${payInr(o.commission)} = host’s share ${payInr(o.hostPayout)}`
+              : `Price ${payInr(o.hostPayout + o.commission)} − Aerva commission ${payInr(o.commission)} = host’s share ${payInr(o.hostPayout)}`}${(o.cohosts || []).length ? ', split below' : ''}</div>
+          ${(o.cohosts || []).map(c => `<div>Co-host <strong>${escAdmin(c.name)}</strong> (${Number(c.percent)}%) — ${payNetLine(c.amount, c.paid)} → ${payeeLine(c)}</div>${c.penaltyToDeduct && !c.paid ? `<div style="color:#a3402f;">Owes ${payInr(c.penaltyToDeduct)} in cancellation coupons: tick “deduct” when marking this paid.</div>` : ''}${payoutGate(o, c.paid) || payoutControl(o.orderId, 'cohost', c.guestId, c.paid, c.penaltyToDeduct)}`).join('')}
+          <div>Host <strong>${escAdmin(o.host && o.host.name || '')}</strong> — ${payNetLine(o.hostNet, o.hostPaid)} → ${payeeLine(o.host)}</div>
           ${o.penaltyToDeduct && !o.hostPaid ? `<div style="color:#a3402f;">Owes ${payInr(o.penaltyToDeduct)} in cancellation coupons: tick “deduct” when marking this paid.</div>` : ''}
           ${payoutGate(o, o.hostPaid) || payoutControl(o.orderId, 'host', null, o.hostPaid, o.penaltyToDeduct)}
         </div>`).join('') : '<p style="opacity:0.6;">No paid bookings yet.</p>';
@@ -5047,7 +5082,80 @@ const apInf = (text) => `<span class="inf" tabindex="0" role="note" aria-label="
   document.addEventListener('mouseover', (e) => fix(e.target), true);
   document.addEventListener('focusin', (e) => fix(e.target), true);
 })();
-const lkInr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+// Paise shown (owner, 22 Nov 2026): figures must reconcile to the paisa.
+const lkInr = (n) => { const v = Math.round(Math.abs(Number(n) || 0) * 100) / 100; return (Number(n) < 0 ? '\u2212' : '') + '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
+
+// WHERE EVERY RUPEE WENT (owner, 22 Nov 2026: "I need clear tracking of how
+// money is coming in, aerva is getting and host is getting and on refund or
+// cancellation, what and how much is being paid with success and error or
+// failure"). Built by api/_money-trail.js; the last line proves it adds up.
+const LK_STATE = { done: ['Done', '#2f6b3a'], moving: ['With Razorpay', '#8a6d1f'], failed: ['Failed', '#a3402f'], waiting: ['Not sent yet', '#6b6257'] };
+function lkStateTag(st){ const [t, c] = LK_STATE[st] || [st || '', '#6b6257']; return `<span style="font-size:11.5px; font-weight:600; color:${c}; margin-left:6px;">${lkEsc(t)}</span>`; }
+function lkTrailHtml(t){
+  if(!t) return '';
+  const row = (label, amount, extra) => `<tr><td style="padding:3px 10px 3px 0;">${label}</td><td style="text-align:right; padding:3px 0; white-space:nowrap;">${amount}</td><td style="padding:3px 0 3px 10px; font-size:12px; opacity:0.8;">${extra || ''}</td></tr>`;
+  const sub = (label) => `<tr><td colspan="3" style="padding:10px 0 3px; font-weight:700; font-size:12.5px; text-transform:uppercase; letter-spacing:0.04em; opacity:0.7;">${label}</td></tr>`;
+  const id = (x) => x ? `<code style="font-size:11.5px;">${lkEsc(x)}</code>` : '';
+  let h = sub('Money in');
+  (t.in.payments || []).forEach(p => { h += row(lkEsc(p.what), lkInr(p.amount), id(p.razorpayId) + lkStateTag(p.state)); });
+  if(t.in.coupon) h += row('Paid with an Aerva coupon', lkInr(t.in.coupon), 'not through Razorpay');
+  if(t.in.credit) h += row('Paid with Aerva credit', lkInr(t.in.credit), 'not through Razorpay');
+  h += row('<strong>Total paid for the booking</strong>', `<strong>${lkInr(t.in.total)}</strong>`, '');
+  h += sub('Back to the guest');
+  if(!(t.out.refunds || []).length && !t.out.creditMade && !t.out.couponBack) h += row('Nothing refunded', lkInr(0), '');
+  (t.out.refunds || []).forEach(r => { h += row(lkEsc(r.what), lkInr(r.amount), id(r.razorpayId) + lkStateTag(r.state) + (r.why ? ` · ${lkEsc(r.why)}` : '')); });
+  if(t.out.creditMade) h += row('Held for the guest as Aerva credit', lkInr(t.out.creditMade), '');
+  if(t.out.couponBack) h += row('Coupon value given back as a coupon', lkInr(t.out.couponBack), '');
+  if(t.out.creditGivenBack) h += row('Aerva credit given back', lkInr(t.out.creditGivenBack), '');
+  h += sub('To the host');
+  h += row('Host’s share of the booking (after commission)', lkInr(t.host.share), t.host.cohostShares ? `includes ${lkInr(t.host.cohostShares)} for co-hosts` : '');
+  if(t.host.depositToHost) h += row('Deposit kept for the host (damage claim)', lkInr(t.host.depositToHost), '');
+  (t.host.payouts || []).forEach(p => { h += row(`&nbsp;&nbsp;Payout to ${lkEsc(p.to)}`, lkInr(p.net), `earns ${lkInr(p.earns)}${p.tds ? ` − TDS ${lkInr(p.tds)}` : ''}${p.deductions ? ` − deductions ${lkInr(p.deductions)}` : ''} ${id(p.razorpayId)}${lkStateTag(p.state)}${p.why ? ` · ${lkEsc(String(p.why).replace(/^Last attempt:\s*/, ''))}` : ''}`); });
+  if(t.host.tds) h += row('&nbsp;&nbsp;TDS held back (to deposit with the government)', lkInr(t.host.tds), '');
+  if(t.host.notSent) h += row('&nbsp;&nbsp;<strong>Still owed to the host</strong>', `<strong>${lkInr(t.host.notSent)}</strong>`, '');
+  h += sub('Aerva and taxes');
+  h += row('Aerva’s commission', lkInr(t.aerva.commission), '');
+  h += row('Aerva’s guest service fee', lkInr(t.aerva.serviceFee), '');
+  h += row('<strong>Aerva earns</strong>', `<strong>${lkInr(t.aerva.total)}</strong>`, 'before Razorpay’s charges');
+  h += row('GST collected (to deposit)', lkInr(t.gst), '');
+  if(t.deposit && t.deposit.amount){
+    const ownRefund = (t.out.refunds || []).some(r => /deposit/.test(String(r.kind)));
+    h += row('Security deposit', lkInr(t.deposit.amount), `${t.deposit.held ? `${lkInr(t.deposit.held)} still held` : ''}${t.deposit.refunded ? `${lkInr(t.deposit.refunded)} back to the guest${ownRefund ? '' : ' — inside the cancellation refund above'}` : ''}${t.deposit.toHost ? ` · ${lkInr(t.deposit.toHost)} to the host` : ''}`);
+  }
+  const c = t.check || {};
+  const okLine = c.ok
+    ? `<p style="margin:10px 0 0; color:#2f6b3a; font-weight:600;">✓ Adds up: ${lkInr(c.in)} paid = ${lkInr(c.placed)} accounted for.</p>`
+    : `<p style="margin:10px 0 0; color:#a3402f; font-weight:600;">✗ Needs a look: ${lkInr(c.in)} paid, ${lkInr(c.placed)} accounted for${Math.abs(Number(c.difference)) >= 0.01 ? ` (difference ${lkInr(c.difference)})` : ''}.</p>
+       <ul style="margin:4px 0 0 18px; color:#a3402f;">${(c.problems || []).map(p => `<li>${lkEsc(p.text)}</li>`).join('')}</ul>`;
+  const notes = (c.notes || []).length ? `<ul style="margin:6px 0 0 18px; font-size:12.5px; opacity:0.8;">${c.notes.map(n => `<li>${lkEsc(n)}</li>`).join('')}</ul>` : '';
+  return `<div class="lk-card" style="margin-top:16px;"><h4>Where the money went</h4><table style="border-collapse:collapse; font-size:13.5px; width:100%;">${h}</table>${okLine}${notes}</div>`;
+}
+
+// Check every booking (Lookup, owner 22 Nov 2026).
+window.loadReconcile = async function(){
+  const box = document.getElementById('lkBody'); if(!box) return;
+  const f = (document.getElementById('rcFrom') || {}).value || '', to = (document.getElementById('rcTo') || {}).value || '';
+  box.innerHTML = `<div class="lk-card"><h4>Check every booking</h4>
+    <p class="lk-sub">Every paid or cancelled booking, traced from what was paid to where each rupee went. A booking that does not add up, or has a failed refund or payout, is listed.</p>
+    <div class="lk-form"><label>Booked from<input type="date" id="rcFrom" value="${lkEsc(f)}"></label><label>to<input type="date" id="rcTo" value="${lkEsc(to)}"></label>
+    <button type="button" class="lk-btn" onclick="loadReconcile()">Check</button></div><div id="rcOut"><p class="lk-sub">Checking…</p></div></div>`;
+  try{
+    const q = new URLSearchParams({ reconcile: '1' }); if(f) q.set('from', f); if(to) q.set('to', to);
+    const res = await fetch(API_BASE + '/api/get-listings?' + q, { headers: authHeaders() });
+    const d = await res.json(); if(!res.ok) throw new Error(d.error || 'Could not check.');
+    const T = d.totals || {};
+    const line = (a, b) => `<tr><td style="padding:3px 14px 3px 0;">${a}</td><td style="text-align:right;">${b}</td></tr>`;
+    document.getElementById('rcOut').innerHTML = `
+      <p style="font-weight:600; margin:10px 0;">${Number(d.ok)} of ${Number(d.bookings)} bookings add up${d.toLook.length ? ` · <span style="color:#a3402f;">${d.toLook.length} need a look</span>` : ' ✓'}</p>
+      <table style="border-collapse:collapse; font-size:13.5px;">
+        ${line('Paid by guests (all ways)', lkInr(T.in))}${line('&nbsp;&nbsp;through Razorpay', lkInr(T.cash))}${line('&nbsp;&nbsp;with coupons', lkInr(T.coupon))}${line('&nbsp;&nbsp;with Aerva credit', lkInr(T.credit))}
+        ${line('Refunded, done', lkInr(T.refunded))}${line('Refunds with Razorpay', lkInr(T.refundsMoving))}${line('Refunds that failed', lkInr(T.refundsFailed))}${line('Held as guests’ Aerva credit', lkInr(T.creditMade))}
+        ${line('Hosts’ share', lkInr(T.hostShare))}${line('&nbsp;&nbsp;sent to banks', lkInr(T.hostSent))}${line('&nbsp;&nbsp;TDS held back', lkInr(T.tds))}${line('&nbsp;&nbsp;not sent yet', lkInr(T.hostNotSent))}
+        ${line('Aerva’s commission', lkInr(T.aervaCommission))}${line('Aerva’s service fee', lkInr(T.aervaFee))}${line('GST collected', lkInr(T.gst))}${line('Deposits still held', lkInr(T.depositsHeld))}
+      </table>
+      ${d.toLook.length ? `<h4 style="margin-top:14px;">Bookings to look at</h4>${d.toLook.map(x => `<div style="padding:6px 0; border-top:1px solid var(--line, #e3d9cb);"><button type="button" class="lk-link" onclick="lkOpen('booking', ${Number(x.id)})">#${Number(x.id)} ${lkEsc(x.code || '')} · ${lkEsc(x.listing || '')}</button> <span class="lk-sub" style="display:inline;">${lkEsc(x.status)} · paid ${lkInr(x.in)}</span><ul style="margin:2px 0 0 18px; color:#a3402f; font-size:13px;">${(x.problems || []).map(p => `<li>${lkEsc(p.text)}</li>`).join('')}</ul></div>`).join('')}` : ''}`;
+  }catch(e){ document.getElementById('rcOut').innerHTML = '<p>' + lkEsc(e.message) + '</p>'; }
+};
 const lkDay = (d) => { if(!d) return '—'; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d)); const x = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(d); return x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const lkWhen = (d) => d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
 const lkToday = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
@@ -5188,6 +5296,7 @@ function lkBookingHtml(d){
         ${b.charge_currency && b.charge_currency !== 'INR' ? lkKv('Charged in', lkEsc(b.charge_currency)) : ''}${lkKv('Policy', lkEsc(b.cancellation_policy || 'flexible'))}
         ${(d.linked || []).length ? lkKv('Same payment', d.linked.map(x => `<button type="button" class="lk-link" style="padding:2px 6px;" onclick="lkOpen('booking', ${Number(x.id)})">#${Number(x.id)} ${lkEsc(x.suite_name)}</button>`).join(' ')) : ''}</div>
     </div>
+    ${lkTrailHtml(d.trail)}
     ${/* MONEY IS A SUPER ADMIN'S (owner, 14 Nov 2026: "Representative and
           Reviewer won't be shown option to refund"). The gate used to read
           the ROLE, which was wrong at both ends: a plain admin saw buttons

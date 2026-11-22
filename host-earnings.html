@@ -336,6 +336,22 @@
     return `<span class="payout-badge payout-${esc(st)}">${esc(label)}</span>`
       + notes.map(n => `<small class="payout-note">${esc(n)}</small>`).join('');
   }
+  // TDS and what reaches the bank, under "Your payout". The payout's own
+  // figures once Aerva has worked it out; before that, an estimate from
+  // the PAN standing (0.1% with a PAN, 5% without).
+  function payoutTdsHtml(b, share){
+    const small = (t) => `<small style="display:block; opacity:0.65; font-weight:400;">${t}</small>`;
+    const f = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
+    if(b.payout_net != null){
+      const tds = Number(b.payout_tds) || 0;
+      return small(`${tds ? `− ${f(tds)} TDS${b.payout_tds_rate != null ? ' (' + Number(b.payout_tds_rate) + '%)' : ''} · ` : ''}<b>${f(b.payout_net)} to your bank</b>`);
+    }
+    if(b.payout_tds_rate_estimate != null && share > 0){
+      const tds = Math.round(share * Number(b.payout_tds_rate_estimate)) / 100;
+      return small(`about ${f(share - tds)} to your bank after ${Number(b.payout_tds_rate_estimate)}% TDS`);
+    }
+    return '';
+  }
   // Paid out vs still coming, from rows already worked out above.
   function payoutSplit(bookings, amountOf){
     return bookings.reduce((a, b) => {
@@ -558,7 +574,7 @@
 
   function renderBookings(){
     const container = document.getElementById('bookingsContainer');
-    const fmt = (n) => '₹' + Number(n).toLocaleString('en-IN');
+    const fmt = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
 
     const cancelled = earnView === 'cancelled';
     // The count sits on the tab so a host can see there is something
@@ -823,9 +839,13 @@
             : '—'}</td>
           <td data-label="Not earned" class="num earn-lost">${fmt(notEarned)}</td>
           ` : `
-          <td data-label="Guest paid" class="num">${fmt(guestPaidForStay)}${freeCancelFee > 0 ? `<small style="display:block; opacity:0.6;">incl. ${fmt(freeCancelFee)} free cancellation</small>` : ''}</td>
+          ${/* The columns add up (owner, 22 Nov 2026: guest paid ₹11, commission
+                ₹1, payout ₹9). Price − commission = payout; the GST the guest
+                paid goes to the government, so it is shown under the price,
+                not in it. */''}
+          <td data-label="Booking price" class="num">${fmt((Number(b.subtotal) || 0) + freeCancelFee)}${freeCancelFee > 0 ? `<small style="display:block; opacity:0.6;">incl. ${fmt(freeCancelFee)} free cancellation</small>` : ''}${(Number(b.gst) || 0) + (Number(b.free_cancel_gst) || 0) > 0 ? `<small style="display:block; opacity:0.6;">guest also paid ${fmt((Number(b.gst) || 0) + (Number(b.free_cancel_gst) || 0))} GST, paid to the government</small>` : ''}</td>
           <td data-label="Commission" class="num">− ${fmt(Number(b.commission_amount) || 0)}${Number.isFinite(commissionRate) && b.commission_rate !== null && b.commission_rate !== '' ? `<small style="display:block; opacity:0.5;">${commissionRate}%</small>` : ''}</td>
-          <td data-label="Your payout" class="num payout-value">${fmt(myPayout)}${b.after_cohost ? '<small style="display:block; opacity:0.6; font-weight:400;">after your co-host’s share</small>' : ''}</td>
+          <td data-label="Your payout" class="num payout-value">${fmt(myPayout)}${b.after_cohost ? '<small style="display:block; opacity:0.6; font-weight:400;">after your co-host’s share</small>' : ''}${payoutTdsHtml(b, myPayout)}</td>
           `}
           <td data-label="Payout">${payoutStatusHtml(b)}</td>
           <td data-label="" class="${detailHtml.trim() ? '' : 'is-blank'}">${detailHtml.trim()
@@ -888,7 +908,7 @@
       ? `<th>Booking</th><th>Stay</th><th>Cancelled</th>
          <th class="num">Refund to guest</th><th class="num">Cost to you</th>
          <th class="num">Not earned</th><th>Payout</th><th></th>`
-      : `<th>Booking</th><th>Stay</th><th class="num">Guest paid</th>
+      : `<th>Booking</th><th>Stay</th><th class="num">Booking price</th>
          <th class="num">Commission</th>
          <th class="num">Your payout</th><th>Payout</th><th></th>`;
 

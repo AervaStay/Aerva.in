@@ -513,11 +513,11 @@ async function loadPayoutRows(sql, ids, who) {
   if (!ids || !ids.length) return out;
   const rows = who.payeeGuestId
     ? await sql`SELECT order_id, status, reference, to_char(arriving_by, 'YYYY-MM-DD') AS arriving_by,
-                       to_char(sent_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS sent_on
+                       to_char(sent_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS sent_on, tds, tds_rate, net, gross, failure_reason
                 FROM payouts WHERE order_id = ANY(${ids}) AND payee_type = 'cohost' AND payee_guest_id = ${who.payeeGuestId}
                   AND COALESCE(to_jsonb(payouts)->>'kind', 'booking') = 'booking'`
     : await sql`SELECT order_id, status, reference, to_char(arriving_by, 'YYYY-MM-DD') AS arriving_by,
-                       to_char(sent_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS sent_on
+                       to_char(sent_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS sent_on, tds, tds_rate, net, gross, failure_reason
                 FROM payouts WHERE order_id = ANY(${ids}) AND payee_type = 'host' AND host_id = ${who.hostId || 0}
                   AND COALESCE(to_jsonb(payouts)->>'kind', 'booking') = 'booking'`;
   rows.forEach(r => out.set(Number(r.order_id), r));
@@ -561,10 +561,16 @@ function isRealDate(v) {
 function payoutStatusFor(b, row) {
   const none = { payout_status: null, payout_due_on: null, payout_sent_on: null, payout_reference: null };
   const cancelled = b.status === 'cancelled' || b.status === 'refunded';
+  // TDS and what reaches the bank (owner, 22 Nov 2026: the host saw only
+  // the amount before TDS). From the payout row once there is one.
+  if (row && row.net != null) { none.payout_tds = Number(row.tds) || 0; none.payout_tds_rate = row.tds_rate != null ? Number(row.tds_rate) : null; none.payout_net = Number(row.net); }
   if (b.status === 'paid' && b.payout_held) return { ...none, payout_status: 'on_hold' };
   if (row && row.status === 'sent') {
     return { ...none, payout_status: 'sent', payout_sent_on: row.sent_on || null, payout_reference: row.reference || null };
   }
+  // The bank refused the last attempt: the row goes back to due with the
+  // reason. Shown as failed, so the host knows to check their bank details.
+  if (b.status === 'paid' && row && row.status === 'due' && /^Last attempt:/.test(String(row.failure_reason || ''))) return { ...none, payout_status: 'failed' };
   if (cancelled) return { ...none, payout_status: 'cancelled' };
   if (b.status !== 'paid') return none;
   if (row && row.status === 'failed') return { ...none, payout_status: 'failed' };
@@ -4594,11 +4600,20 @@ module.exports = async (req, res) => {
       let rows = new Map();
       try { rows = await loadPayoutRows(sql, ids, { hostId: guest.host_id }); }
       catch (e) { console.error('payout rows unavailable (non-fatal):', e.message); }
+      // Before a payout row exists, the TDS rate this host's PAN standing
+      // gets (0.1% with a PAN, 5% without or inoperative) — an estimate.
+      let tdsRate = null;
+      try {
+        const tds = require('./_tds');
+        const h = (await sql`SELECT pan_number, pan_status, to_jsonb(hosts)->>'pan_inoperative' AS inop FROM hosts WHERE id = ${guest.host_id || 0}`)[0];
+        if (h) tdsRate = tds.panStanding({ pan: h.pan_number ? decryptField(h.pan_number) : null, present: !!h.pan_number, status: h.pan_status, inoperative: h.inop === 'true' }).furnished ? tds.RATE_WITH_PAN() : tds.RATE_WITHOUT_PAN();
+      } catch (e) { console.error('TDS estimate unavailable (non-fatal):', e.message); }
       bookings.forEach(b => {
         const d = due.get(Number(b.id)) || {};
         b.payout_day = d.dueOn || null;
         b.payout_held = !!d.held;
         Object.assign(b, payoutStatusFor(b, rows.get(Number(b.id))));
+        if (b.payout_net === undefined && tdsRate != null && b.status === 'paid') b.payout_tds_rate_estimate = tdsRate;
         if (b.payout_status === 'due' && firstStayDays.has(Number(b.id))) b.payout_after_checkout = true;
         if (b.payout_status === 'due' && firstStayDays.waiting && firstStayDays.waiting.has(Number(b.id))) { b.payout_status = 'on_hold'; b.payout_due_on = null; b.payout_hold_checkin = true; }
       });
