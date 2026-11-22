@@ -181,8 +181,16 @@ function addDays(iso, n) {
 }
 
 // → [{ start, end }] with end EXCLUSIVE (check-out day), as Aerva stores it.
+// Only what can still matter is kept: from yesterday to two years ahead.
+// The 1,500 cap counts THOSE (22 Nov 2026: it used to stop reading at the
+// 1,500th event of any date, so a long-running feed that lists years of
+// past stays first had its future bookings cut off — and those dates
+// unblocked). More than 1,500 that matter is refused as a whole, which
+// keeps the previous dates, rather than taken in part.
 function parseIcs(text) {
-  const lines = String(text).replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const lines = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const from = addDays(new Date().toISOString().slice(0, 10), -1);
+  const to = addDays(from, 731);
   const events = [];
   let cur = null;
   for (const line of lines) {
@@ -192,10 +200,12 @@ function parseIcs(text) {
         const start = cur.start;
         let end = cur.end || addDays(start, 1);
         if (end <= start) end = addDays(start, 1);
-        events.push({ start, end });
+        if (end > from && start < to) {
+          events.push({ start, end });
+          if (events.length > MAX_EVENTS) throw new Error(`That calendar has more than ${MAX_EVENTS} upcoming dates; it cannot be read. The dates already blocked stay blocked.`);
+        }
       }
       cur = null;
-      if (events.length >= MAX_EVENTS) break;
       continue;
     }
     if (!cur) continue;
@@ -207,10 +217,7 @@ function parseIcs(text) {
     else if (name === 'DTEND') cur.end = icsDate(value);
     else if (name === 'STATUS') cur.status = value;
   }
-  // Only what can still matter: from yesterday to two years ahead.
-  const from = addDays(new Date().toISOString().slice(0, 10), -1);
-  const to = addDays(from, 731);
-  return events.filter(e => e.end > from && e.start < to);
+  return events;
 }
 
 function icsEscape(t) { return String(t).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); }
@@ -236,6 +243,19 @@ async function syncFeed(sql, feed, decryptField) {
     const url = decryptField(feed.url_enc);
     if (!url) throw new Error('This link could not be read. Remove it and add it again.');
     const events = parseIcs(await fetchCalendarText(url));
+    // A feed that had dates and now has NONE is not believed the first time
+    // (22 Nov 2026): a platform outage, a revoked link or a half-built page
+    // can answer with an empty calendar, and taking it would open every date
+    // at once. The old dates stay; only an empty answer again, an hour or
+    // more later, clears them.
+    if (!events.length && Number(feed.event_count) > 0) {
+      const firstEmpty = /^EMPTY_SINCE:/.test(String(feed.last_error || '')) ? new Date(String(feed.last_error).slice(12)) : null;
+      if (!firstEmpty || isNaN(firstEmpty) || Date.now() - firstEmpty.getTime() < 3600e3) {
+        const since = firstEmpty && !isNaN(firstEmpty) ? firstEmpty : new Date();
+        await sql`UPDATE calendar_feeds SET last_synced_at = now(), last_status = 'ok', last_error = ${'EMPTY_SINCE:' + since.toISOString()} WHERE id = ${feed.id}`;
+        return { ok: true, events: Number(feed.event_count), emptyHeld: true };
+      }
+    }
     const starts = events.map(e => e.start);
     const ends = events.map(e => e.end);
     const reason = `Booked on ${String(feed.name || 'another site').slice(0, 60)}`;
@@ -267,6 +287,7 @@ async function syncFeed(sql, feed, decryptField) {
       if (oldIds.length) await sql`DELETE FROM listing_blocked_dates WHERE id = ANY(${oldIds}) AND source_feed_id = ${feed.id}`;
     }
     await sql`UPDATE calendar_feeds SET last_synced_at = now(), last_status = 'ok', last_error = NULL, event_count = ${events.length} WHERE id = ${feed.id}`;
+    if (!events.length && Number(feed.event_count) > 0) console.log(`calendar feed ${feed.id}: empty twice, an hour apart — its dates are cleared`);
     return { ok: true, events: events.length };
   } catch (err) {
     const msg = String(err.message || 'Sync failed').slice(0, 300);

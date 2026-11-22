@@ -177,7 +177,10 @@ module.exports = async (req, res) => {
       const rooms = listingRow.property_type === 'Resort'
         ? await sql`SELECT id, room_name FROM listing_rooms WHERE listing_id = ${listingId} AND is_active = true ORDER BY sort_order, id`
         : [];
-      const exportBase = 'https://aerva-in.vercel.app/api/get-listings?ical=';
+      // The link must point at the site that holds this listing's token: on
+      // UAT that is the UAT site (it pointed at production before 22 Nov 2026).
+      const exportBase = (require('./_env').IS_UAT && process.env.UAT_SITE_URL
+        ? String(process.env.UAT_SITE_URL).replace(/\/$/, '') : 'https://aerva-in.vercel.app') + '/api/get-listings?ical=';
       const loadState = async () => {
         await sql`UPDATE listings SET ical_token = ${newToken()} WHERE id = ${listingId} AND ical_token IS NULL`;
         for (const r of rooms) await sql`UPDATE listing_rooms SET ical_token = ${newToken()} WHERE id = ${r.id} AND ical_token IS NULL`;
@@ -190,7 +193,7 @@ module.exports = async (req, res) => {
             .concat(rooms.map(r => ({ roomId: r.id, label: r.room_name, url: exportBase + (rt.find(x => x.id === r.id) || {}).ical_token }))),
           rooms: rooms.map(r => ({ id: r.id, name: r.room_name })),
           feeds: feeds.map(f => ({ id: f.id, name: f.name, room: f.room_name || null, site: f.url_host, lastSyncedAt: f.last_synced_at,
-                                   status: f.last_status || 'pending', error: f.last_error || null, dates: f.event_count }))
+                                   status: f.last_status || 'pending', error: /^EMPTY_SINCE:/.test(String(f.last_error || '')) ? null : (f.last_error || null), dates: f.event_count }))
         };
       };
       if (req.method === 'GET') return res.status(200).json(await loadState());
@@ -219,7 +222,9 @@ module.exports = async (req, res) => {
         return res.status(200).json(await loadState());
       }
       if (c.action === 'syncNow') {
-        const feeds = await sql`SELECT * FROM calendar_feeds WHERE listing_id = ${listingId}`;
+        // At most once a minute per calendar: "Sync now" pressed again and
+        // again must not make Aerva's server fetch a link over and over.
+        const feeds = await sql`SELECT * FROM calendar_feeds WHERE listing_id = ${listingId} AND (last_synced_at IS NULL OR last_synced_at < now() - interval '1 minute')`;
         const results = await Promise.race([
           Promise.all(feeds.map(f => syncFeed(sql, f, decryptField))),
           new Promise(r => setTimeout(() => r(null), 8000))

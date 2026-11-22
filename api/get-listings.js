@@ -636,8 +636,9 @@ const JOBS = [
   { name: 'bank_checks', label: 'Bank account checks (penny drop): collect results', everyMinutes: 5,
     run: (c) => require('./_bank-check').pollChecks(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   // Resolution Center: requests resolved 48 hours ago with no word from the person are closed (_support.js).
-  { name: 'support_autoclose', label: 'Close resolved support requests with no feedback after 48 hours', everyMinutes: 15,
-    run: (c) => require('./_support').autoCloseResolved(c.sql) },
+  { name: 'support_autoclose', label: 'Close support requests: resolved with no feedback after 48 hours, or waiting on the guest for 7 days (warned on day 5)', everyMinutes: 15,
+    // and (23 Nov 2026) requests waiting on the guest for 7 days, with the day-5 warning
+    run: async (c) => { const S = require('./_support'); const a = await S.autoCloseResolved(c.sql); const b = await S.autoCloseWaiting(c.sql); return { ...a, closed: (a.closed || 0) + (b.closed || 0), warned: b.warned, waitingClosed: b.closed, refs: [...(a.refs || []), ...(b.refs || [])] }; } },
   { name: 'deposit_refunds', label: 'Refund security deposits whose hold has ended', everyMinutes: 15,
     run: (c) => releaseDueDeposits(c.sql, razorpayClient(), { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'review_publish', label: 'Publish reviews (both sides in, or window closed)', everyMinutes: 15,

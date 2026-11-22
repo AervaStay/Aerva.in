@@ -92,7 +92,12 @@ async function cohostKey(sql, listingId) {
     const rows = await sql`SELECT c.cohost_guest_id FROM cohosts c JOIN listings l ON l.host_id = c.host_id
                            WHERE l.id = ${listingId} AND c.status = 'active' AND c.cohost_guest_id IS NOT NULL AND ${listingId} = ANY(c.listing_ids)`;
     return rows.map(r => Number(r.cohost_guest_id)).sort((a, b) => a - b).join(',');
-  } catch (e) { return ''; }
+  } catch (e) {
+    // Thrown, not answered '' (= "no co-hosts"): a lookup that failed for
+    // one listing and not another would quietly hide or wrongly offer a
+    // transfer. The caller logs it and offers no transfer.
+    throw new Error('co-host lookup failed for listing ' + listingId + ': ' + (e && e.message));
+  }
 }
 
 // WHEN (the owner's rule): any time before check-in; once the stay has

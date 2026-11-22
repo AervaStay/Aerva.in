@@ -309,7 +309,7 @@ async function createRequest(sql, { guestId, category, subject, description, ord
 // whole conversation so far comes with it (via 'chat-transcript'), so the
 // team never asks the person to repeat themselves. A booking is linked only
 // if it is the person's own (as guest, or at their listing as host).
-async function createChatRequest(sql, { guestId, category, subject, transcript, orderId = null, listingId = null, callbackPhone = null }) {
+async function createChatRequest(sql, { guestId, category, subject, transcript, orderId = null, listingId = null, callbackPhone = null, followsOn = null }) {
   if (!CATEGORIES[category]) category = 'other';
   const me = (await sql`SELECT id, name, email, host_id, deleted_at FROM guests WHERE id = ${guestId}`)[0];
   if (!me || me.deleted_at) throw userError('Please log in again.', 401);
@@ -335,8 +335,21 @@ async function createChatRequest(sql, { guestId, category, subject, transcript, 
       ON CONFLICT (ref) DO NOTHING RETURNING *`)[0];
   }
   if (!ticket) throw new Error('could not draw a free reference number');
+  // FOLLOWS ON (spec §4, owner 21 Nov 2026): a request started from a closed
+  // one — or, failing that, raised within 30 days of a closed request on the
+  // same booking — names it, so the team sees a history, not a pile of
+  // disconnected tickets. Only this person's own closed requests count.
+  let prior = null;
+  try {
+    prior = followsOn
+      ? (await sql`SELECT id, ref FROM support_tickets WHERE id = ${Number(followsOn) || 0} AND guest_id = ${me.id} AND status IN ('resolved', 'closed') AND id <> ${ticket.id}`)[0]
+      : null;
+    if (!prior && oid) prior = (await sql`SELECT id, ref FROM support_tickets WHERE guest_id = ${me.id} AND order_id = ${oid} AND status IN ('resolved', 'closed')
+                                            AND id <> ${ticket.id} AND COALESCE(closed_at, updated_at) > now() - interval '30 days' ORDER BY id DESC LIMIT 1`)[0];
+    if (prior) await sql`UPDATE support_tickets SET follows_on_id = ${prior.id} WHERE id = ${ticket.id}`;
+  } catch (err) { if (!notReady(err)) throw err; prior = null; }
   await sql`INSERT INTO support_messages (ticket_id, sender, body, created_at, via) VALUES (${ticket.id}, 'system',
-              ${`Request raised from the Aerva Support chat: ${CATEGORIES[category].label}. Reference ${ticket.ref}.${callbackPhone ? ` Call back asked for on ${callbackPhone}.` : ''}`}, now() - interval '1 millisecond', 'chat')`;
+              ${`Request raised from the Aerva Support chat: ${CATEGORIES[category].label}. Reference ${ticket.ref}.${prior ? ` Follows on from ${prior.ref}.` : ''}${callbackPhone ? ` Call back asked for on ${callbackPhone}.` : ''}`}, now() - interval '1 millisecond', 'chat')`;
   // The transcript used to be pasted here as ONE support_messages row
   // tagged sender 'user'. That is why the Timeline showed a wall of grey
   // text — and worse, why the assistant's own words were recorded as the
@@ -584,6 +597,62 @@ async function autoCloseResolved(sql, { limit = 100 } = {}) {
   return { closed: rows.length, refs: rows.map(r => r.ref) };
 }
 
+// WAITING ON THE GUEST FOR 7 DAYS → CLOSED (owner, 21 Nov 2026; spec
+// "Auto-close after 7 days"). Until 23 Nov 2026 only the constants and the
+// pinned "closes in N days" existed: nothing actually closed these, so the
+// pin promised something that never happened.
+//
+// The clock runs ONLY while the request waits on the guest, from Aerva's
+// last message (the same moment the pinned strip counts from,
+// _support-chat.js closesAtOf). Open or in progress — Aerva owes the
+// answer — never closes, however long it waits; those show under Idle.
+// Day 5: "we'll close this in 2 days unless you reply". On close: one
+// email saying it closed and that a new request can be started. Each
+// email is sent once (audit log).
+async function autoCloseWaiting(sql, { limit = 100 } = {}) {
+  const out = { warned: 0, closed: 0, refs: [] };
+  const from = `COALESCE(last_support_message_at, updated_at, created_at)`;
+  let warn = [], close = [];
+  try {
+    warn = await sql.query(`SELECT id, ref, subject, guest_id, COALESCE(to_jsonb(t)->>'channel', 'web') AS channel,
+                                   COALESCE(to_jsonb(t)->>'contact_email', to_jsonb(t)->>'account_email') AS contact_email, ${from} AS since
+                              FROM support_tickets t WHERE status = $1 AND ${from} < now() - make_interval(days => $2)
+                               AND ${from} >= now() - make_interval(days => $3)
+                               AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'support_autoclose_warned' AND a.target_type = 'support_ticket'
+                                                AND a.target_id = t.id AND a.created_at > ${from})
+                             ORDER BY id LIMIT $4`, [WAITING_ON_GUEST, AUTO_CLOSE_WARN_DAYS, AUTO_CLOSE_DAYS, limit]);
+    close = await sql.query(`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now(), auto_closed = true
+                              WHERE id IN (SELECT id FROM support_tickets WHERE status = $1 AND ${from} < now() - make_interval(days => $2) ORDER BY id LIMIT $3)
+                                AND status = $1
+                              RETURNING id, ref, subject, guest_id, COALESCE(to_jsonb(support_tickets)->>'channel', 'web') AS channel,
+                                        COALESCE(to_jsonb(support_tickets)->>'contact_email', to_jsonb(support_tickets)->>'account_email') AS contact_email`,
+                             [WAITING_ON_GUEST, AUTO_CLOSE_DAYS, limit]);
+  } catch (err) { if (notReady(err)) return out; throw err; }
+  const emailOf = async (t) => t.channel === 'signed_out' ? t.contact_email
+    : (t.guest_id ? ((await sql`SELECT email FROM guests WHERE id = ${t.guest_id}`)[0] || {}).email : null);
+  for (const t of warn) {
+    const to = await emailOf(t);
+    if (to) await sendEmail(to, `We'll close ${t.ref} in 2 days unless you reply`,
+      `<h2 style="font-family:Georgia,serif; margin:0 0 8px;">Still need help?</h2>
+       <p><strong>${esc(t.subject)}</strong> · ${esc(t.ref)}</p>
+       <p>We are waiting for your reply on this request. If we don't hear from you in the next 2 days, it will close. Replying keeps it open.</p>
+       ${t.channel === 'signed_out' ? '' : button(requestLink(t.ref), 'Reply to your request')}`);
+    await logAudit(sql, { action: 'support_autoclose_warned', success: true, actorType: 'system', actorIdentifier: 'support', targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref } });
+    out.warned++;
+  }
+  for (const t of close) {
+    await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'system', ${`Closed automatically: no reply from the guest for ${AUTO_CLOSE_DAYS} days.`})`;
+    await logAudit(sql, { action: 'support_auto_closed', success: true, actorType: 'system', actorIdentifier: 'support', targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, why: 'no reply from the guest' } });
+    const to = await emailOf(t);
+    if (to) await sendEmail(to, `Your request ${t.ref} is closed`,
+      `<h2 style="font-family:Georgia,serif; margin:0 0 8px;">Your request is closed</h2>
+       <p><strong>${esc(t.subject)}</strong> · ${esc(t.ref)}</p>
+       <p>We didn't hear back for ${AUTO_CLOSE_DAYS} days, so this request is now closed. If you still need help, start a new request — it will link to this one, so nobody asks you to repeat yourself.</p>`);
+    out.closed++; out.refs.push(t.ref);
+  }
+  return out;
+}
+
 // The header bell: requests with a reply the person has not opened yet.
 async function bellNotifications(sql, guestId) {
   try {
@@ -772,7 +841,11 @@ async function adminGet(sql, id) {
            -- an action the server would then refuse.
            (to_jsonb(o)->>'payout_rest_held_at') IS NOT NULL AS payout_rest_held,
            EXISTS (SELECT 1 FROM listing_guest_blocks bk WHERE bk.listing_id = COALESCE(t.listing_id, o.listing_id) AND bk.guest_id = o.guest_id) AS guest_blocked_here,
-           (SELECT (to_jsonb(hh)->>'payouts_held_at') IS NOT NULL FROM hosts hh WHERE hh.id = l.host_id) AS host_payouts_held
+           (SELECT (to_jsonb(hh)->>'payouts_held_at') IS NOT NULL FROM hosts hh WHERE hh.id = l.host_id) AS host_payouts_held,
+           -- "Follows on from SR-…" (23 Nov 2026), and any that follow on from this one.
+           (SELECT p.ref FROM support_tickets p WHERE p.id = (to_jsonb(t)->>'follows_on_id')::int) AS follows_on_ref,
+           (to_jsonb(t)->>'follows_on_id')::int AS follows_on_id,
+           (SELECT string_agg(n.ref, ', ' ORDER BY n.id) FROM support_tickets n WHERE (to_jsonb(n)->>'follows_on_id')::int = t.id) AS followed_by_refs
     FROM support_tickets t LEFT JOIN guests g ON g.id = t.guest_id
     LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN listings l ON l.id = COALESCE(t.listing_id, o.listing_id)
     WHERE t.id = ${Number(id) || 0}`)[0];
@@ -1732,7 +1805,7 @@ async function messageHost(sql, { id, text, adminEmail = 'admin', audit = {} }) 
 module.exports = {
   categoryList,
   CATEGORIES, STATUS_LABELS, STATUSES, OPEN_STATUSES, CLOSED_STATUSES, isOpen,
-  AUTO_CLOSE_DAYS, AUTO_CLOSE_WARN_DAYS, IDLE_DAYS, WAITING_ON_GUEST,
+  AUTO_CLOSE_DAYS, AUTO_CLOSE_WARN_DAYS, IDLE_DAYS, WAITING_ON_GUEST, autoCloseWaiting,
   FIRST_RESPONSE_HOURS, MAX_NEW_PER_DAY,
   CONDUCT, FEEDBACK_HOURS,
   requestOptions, createRequest, listRequests, getRequest, replyToRequest, closeRequest, submitFeedback, autoCloseResolved, bellNotifications,

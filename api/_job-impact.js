@@ -248,7 +248,7 @@ const IMPACT = {
       LEFT JOIN LATERAL (SELECT email FROM guests WHERE host_id = l.host_id ORDER BY id LIMIT 1) hg ON true
       WHERE f.last_synced_at >= ${since}`;
     return rows.map(r => ({ who: 'Host', name: r.host_name || 'Host', email: r.host_email || '',
-      what: r.last_status === 'ok' ? `${r.property_name}: ${r.name || 'calendar'} synced (${Number(r.event_count) || 0} dates)` : `${r.property_name}: ${r.name || 'calendar'} FAILED — ${r.last_error || 'error'}` }));
+      what: r.last_status === 'ok' ? (/^EMPTY_SINCE:/.test(String(r.last_error || '')) ? `${r.property_name}: ${r.name || 'calendar'} came back EMPTY — its ${Number(r.event_count) || 0} dates stay blocked until it is empty again an hour later` : `${r.property_name}: ${r.name || 'calendar'} synced (${Number(r.event_count) || 0} dates)`) : `${r.property_name}: ${r.name || 'calendar'} FAILED — ${r.last_error || 'error'}` }));
   }),
 
   // The daily job: review prompts, compliance flags and blocks, badges.
