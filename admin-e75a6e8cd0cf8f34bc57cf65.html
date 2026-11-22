@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23b" data-key="aerva_admin_theme"></script>
+<script src="aerva-theme.js?v=2026-11-23c" data-key="aerva_admin_theme"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin — Aerva</title>
 <meta name="robots" content="noindex, nofollow">
@@ -6502,6 +6502,7 @@ function renderOccasions(){
         : 'Nothing showing today — the site is in its own colours.') + '</div>'
     + '<p class="muted">Dates for the moving festivals are already in the code for the next three years. Change one here and it applies without a deploy. '
     + 'Both Eids depend on the moon being sighted, so their dates are provisional and may need correcting — the days either side give some slack.</p>'
+    + occTestRow(d)
     + '<div style="overflow-x:auto;"><table class="occ-table"><thead><tr><th>Occasion</th>'
     + yrs.map(y => '<th>' + y + '</th>').join('')
     + '<th title="Days before the date that the theme starts">Before</th>'
@@ -6512,6 +6513,58 @@ function renderOccasions(){
 
   body.querySelectorAll('[data-occ-save]').forEach(btn => {
     btn.addEventListener('click', () => saveOccasion(btn.getAttribute('data-occ-save'), btn));
+  });
+  wireOccTest();
+}
+
+// TEST ROW (owner, 23 Nov 2026: "to test give me 1 row where I can select
+// any of theme"). Forces one occasion on the site on THIS browser only,
+// whatever today's date: it is kept in this device's storage, which the
+// site's page reads (index.html). Visitors never see it, and the site shows
+// a "Testing occasion · Stop test" chip so it is not forgotten. It uses the
+// colours saved in the table below, so Save first to test a new colour.
+const OCC_TEST_KEY = 'aerva_occasion_test';
+function occTestNow(){
+  try{ const t = JSON.parse(localStorage.getItem(OCC_TEST_KEY) || 'null'); return t && t.id ? t.id : ''; }catch(e){ return ''; }
+}
+function occTestRow(d){
+  const now = occTestNow();
+  const list = d.occasions || [];
+  const nowName = (list.find(o => o.id === now) || {}).name;
+  return '<div class="occ-test" style="margin:14px 0 18px; padding:14px 16px; border:1px dashed #c9b48a; border-radius:10px; background:#fbf7ef;">'
+    + '<strong>Test an occasion</strong>'
+    + '<p class="muted" style="margin:4px 0 10px;">Shows the chosen occasion on the site on this device only, whatever the date. Visitors do not see it. It uses the colours saved below.</p>'
+    + '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">'
+    + '<select id="occTestPick"><option value="">Choose an occasion</option>'
+    + list.map(o => '<option value="' + esc(o.id) + '"' + (o.id === now ? ' selected' : '') + '>' + esc(o.name) + (o.off ? ' (switched off)' : '') + '</option>').join('')
+    + '</select>'
+    + '<button type="button" class="btn-small" id="occTestShow">Show on this device</button>'
+    + '<button type="button" class="btn-small" id="occTestStop"' + (now ? '' : ' disabled') + '>Stop test</button>'
+    + '<a href="index.html" target="_blank" rel="noopener" id="occTestOpen">Open the site</a>'
+    + '</div>'
+    + '<p class="occ-msg" id="occTestMsg" style="margin-top:8px;">' + (now ? 'Testing now on this device: <strong>' + esc(nowName || now) + '</strong>' : '') + '</p>'
+    + '</div>';
+}
+function wireOccTest(){
+  const show = document.getElementById('occTestShow');
+  const stop = document.getElementById('occTestStop');
+  const pick = document.getElementById('occTestPick');
+  const msg = document.getElementById('occTestMsg');
+  if(!show) return;
+  show.addEventListener('click', () => {
+    if(!pick.value){ msg.className = 'occ-msg is-error'; msg.textContent = 'Choose an occasion first.'; return; }
+    try{ localStorage.setItem(OCC_TEST_KEY, JSON.stringify({ id: pick.value, at: Date.now() })); }
+    catch(e){ msg.className = 'occ-msg is-error'; msg.textContent = 'This browser would not keep the test (private mode?).'; return; }
+    renderOccasions();
+    const m = document.getElementById('occTestMsg');
+    m.className = 'occ-msg is-ok';
+    m.innerHTML = 'Testing now on this device: <strong>' + esc(pick.options[pick.selectedIndex].text) + '</strong>. Open the site (or refresh it) to see it.';
+  });
+  stop.addEventListener('click', () => {
+    try{ localStorage.removeItem(OCC_TEST_KEY); }catch(e){}
+    renderOccasions();
+    const m = document.getElementById('occTestMsg');
+    m.className = 'occ-msg is-ok'; m.textContent = 'Test stopped. The site is back to today\'s occasion, if any.';
   });
 }
 

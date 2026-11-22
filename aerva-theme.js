@@ -34,20 +34,23 @@
   // look: the home page's photo band, the see-through header over it, and
   // the charcoal footer. Flipping them would put dark text on a photo.
   var KEEP = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.theme-keep';
-  var PICS = 'img,video,picture,canvas,iframe,embed,object,' +
+  // The Aerva mark and small drawn icons are part of the page, not photos:
+  // they are left out, so they follow the page (the dark mark becomes light
+  // on black) and the page's own logo effects (white over the photo band,
+  // white in the footer) still apply.
+  var NOT_LOGO = ':not([src*="aerva-logo"]):not(.nav-logo img):not(.ah-logo img):not(.foot-logo img):not([src^="data:image/svg"])';
+  var PICS = 'img' + NOT_LOGO + ',video,picture,canvas,iframe,embed,object,' +
     '[style*="url("]:not([style*="data:image/svg"]),.leaflet-tile-pane';
-  // :where() keeps these rules light, so a page's own picture effect (the
-  // white logo over the photo band, the white footer logo) still wins.
+  // !important: the pages set "filter:none" on their photos in places (the
+  // listing cards do, 23 Nov 2026), which would otherwise leave the photos
+  // flipped, as negatives.
   var css =
     'html[data-theme="black"]{filter:' + FLIP + ';background:#fff;}' +
     // Pictures, and the dark-by-design areas, flip back to their true colours.
-    'html[data-theme="black"] :where(' + PICS + ',' + KEEP + '){filter:' + FLIP + ';}' +
+    'html[data-theme="black"] :is(' + PICS + ',' + KEEP + '){filter:' + FLIP + ' !important;}' +
     // ...but only once: anything inside something already flipped back stays as it is.
-    'html[data-theme="black"] :where(' + KEEP + ',picture,[style*="url("]:not([style*="data:image/svg"]),.leaflet-tile-pane) ' +
-      ':where(' + PICS + ',' + KEEP + '){filter:none;}' +
-    // The Aerva mark and small drawn icons are part of the page, not photos:
-    // they follow the page, so the dark mark becomes light on black.
-    'html[data-theme="black"] :where(.nav-logo img,.ah-logo img,img[src*="aerva-logo"],img[src^="data:image/svg"]){filter:none;}' +
+    'html[data-theme="black"] :is(' + KEEP + ',picture,[style*="url("]:not([style*="data:image/svg"]),.leaflet-tile-pane) ' +
+      ':is(' + PICS + ',' + KEEP + '){filter:none !important;}' +
     // The picker that mount() draws.
     '.theme-picker{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:6px;}' +
     '.theme-choice{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;min-height:44px;}' +
