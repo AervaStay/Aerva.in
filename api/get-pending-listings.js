@@ -726,7 +726,7 @@ module.exports = async (req, res) => {
   // GET ?dataSafety=1 · GET ?dataSafetyPreview=dummy|all
   // POST { dataSafetyBackup } · { dataSafetyPin: { action, keep?, backupId? } }
   //      { dataSafetyRun: { action, keep?, backupId?, pin, confirm } }
-  const DS_KEYS = ['dataSafety', 'dataSafetyPreview', 'dataSafetyBackup', 'dataSafetyPin', 'dataSafetyRun'];
+  const DS_KEYS = ['dataSafety', 'dataSafetyPreview', 'dataSafetySettle', 'dataSafetyBackup', 'dataSafetyPin', 'dataSafetyRun'];
   const dsAsked = DS_KEYS.some(k => (req.query && req.query[k] !== undefined) || (req.body && typeof req.body === 'object' && req.body[k] !== undefined));
   if (dsAsked) {
     if (!safety.isSuperAdmin(ADMIN_AUDIT)) {
@@ -760,6 +760,13 @@ module.exports = async (req, res) => {
         allowedNow(req.query.dataSafetyPreview === 'all' ? 'clear_all' : 'clear_dummy');
         if (req.query.dataSafetyPreview === 'all') return res.status(200).json(await testData.previewAll(sql));
         return res.status(200).json(await testData.preview(sql));
+      }
+      // What a set of ticks would really keep and remove, once everything a
+      // kept row needs is kept too (owner, 22 Nov 2026: quick choices —
+      // only bookings, only listings, only accounts). Reads only.
+      if (req.method === 'POST' && req.body.dataSafetySettle) {
+        allowedNow('clear_dummy');
+        return res.status(200).json(await testData.settle(sql, (req.body.dataSafetySettle || {}).keep || {}));
       }
       if (req.method === 'POST' && req.body.dataSafetyBackup) {
         const out = await safety.createBackup('manual');
@@ -1316,6 +1323,24 @@ module.exports = async (req, res) => {
   // POST { adminCancelBooking: { orderId, refundPercent, refundFee, countAgainstHost, reason, preview } }
   // POST { adminPartialRefund: { orderId, amount, reason, hostPays } }
   // POST { adminAccount: { guestId, action: 'signOut'|'suspend'|'unsuspend', reason } }
+  // Release the 48-hour payout hold after a change of bank details, early
+  // (owner, 22 Nov 2026: a representative may, as well as a super admin).
+  // POST { releaseBankHold: { guestId, who: 'host'|'cohost', reason } }
+  if (req.method === 'POST' && req.body && req.body.releaseBankHold) {
+    try {
+      const b = req.body.releaseBankHold || {};
+      const g = (await sql`SELECT id, host_id FROM guests WHERE id = ${Number(b.guestId) || 0}`)[0];
+      if (!g) return res.status(404).json({ error: 'Account not found.' });
+      if (b.who === 'host' && !g.host_id) return res.status(400).json({ error: 'This account is not a host.' });
+      const out = await bankCheck.releaseHold(sql, { hostId: b.who === 'host' ? g.host_id : null, cohostGuestId: b.who === 'host' ? null : g.id,
+        reason: b.reason, by: ADMIN_ACTOR || null });
+      return res.status(200).json(out);
+    } catch (err) {
+      if (err.isUserFacing) return res.status(err.status || 400).json({ error: err.message });
+      console.error('releaseBankHold failed:', err);
+      return res.status(500).json({ error: 'Could not release the hold right now.' });
+    }
+  }
   // Check every booking adds up (owner, 22 Nov 2026: "Do number
   // reconciliation at each point for all scenarios").
   if (req.method === 'GET' && req.query.reconcile) {

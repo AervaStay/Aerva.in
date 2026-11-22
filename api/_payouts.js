@@ -867,6 +867,10 @@ async function runAutoPayouts(sql, { deadlineMs = 7000, razorpay = null } = {}) 
   out.money = money;
   Object.assign(out, await pollRazorpayX(sql));
   if (razorpay) out.refunds = await require('./_refunds').pollRefunds(sql, razorpay);
+  // Refunds refused for a low Razorpay balance: sent again every hour until
+  // they go (owner, 22 Nov 2026).
+  if (razorpay) { try { out.lowBalanceRefunds = await require('./_refunds').retryLowBalance(sql, razorpay, { deadlineMs: Math.max(500, deadlineMs - (Date.now() - started)) }); }
+                  catch (err) { console.error('low-balance refund retry failed:', err.message); } }
   // Recorded as a failed run, with the bookings it could not pay.
   if (errors.length) throw new Error(`Payouts could not be created for ${errors.length} booking${errors.length === 1 ? '' : 's'} (${out.created} created): ${errors.join('; ')}`.slice(0, 480));
   return out;

@@ -191,7 +191,7 @@ const AGENT_GET = new Set(['cancellationRequests', 'adminNotes', 'adminSummary',
 // aiToggle: their own AI switch. The function behind it allows a person to
 // set their own and a super admin to set anybody's, so it is safe for every
 // role to reach.
-const AGENT_POST = new Set(['supportReply', 'supportCase', 'supportSuggest', 'supportHostDraft', 'supportHostSuggest', 'raiseForCustomer', 'proposeAction', 'withdrawAction', 'reproposeAction', 'hostStep', 'hostReply', 'assignRequest', 'messageHost', 'adminSignOutEverywhere', 'aiToggle']);
+const AGENT_POST = new Set(['releaseBankHold', 'supportReply', 'supportCase', 'supportSuggest', 'supportHostDraft', 'supportHostSuggest', 'raiseForCustomer', 'proposeAction', 'withdrawAction', 'reproposeAction', 'hostStep', 'hostReply', 'assignRequest', 'messageHost', 'adminSignOutEverywhere', 'aiToggle']);
 const REVIEWER_POST = new Set([...AGENT_POST, 'reviewAction', 'decidePriceReview', 'decideCancellationRequest']);
 // The roles table decides this once the migration has been run: a role is a
 // list of tabs, and the requests it may make are worked out from those tabs

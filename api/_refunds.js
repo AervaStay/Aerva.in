@@ -8,8 +8,12 @@
 //     is adopted instead of creating another, and nothing is refunded
 //     beyond what the payment has left;
 //   • status is then tracked from Razorpay (pending → processed / failed).
-// A FAILED refund is retried only by an admin (Admin → Payouts → Refunds),
-// through the same checks.
+// A FAILED refund is retried by an admin (Admin → Payouts → Refunds),
+// through the same checks — or, when Razorpay refused it because Aerva's
+// balance was too low, automatically every hour until it goes
+// (retryLowBalance below; owner, 22 Nov 2026: "Retry until it goes"). A
+// super admin is emailed the first time a refund fails for that reason,
+// and again when it finally goes through.
 //   kind: 'cancellation' | 'deposit' | 'deposit_dispute'
 //         | 'cancellation:<payment>' | 'change-<id>:<payment>' | 'dispute-<id>:<payment>'
 //         | 'change-pay-<id>'   (allowed by sql/migration_refund_kinds.sql)
@@ -126,6 +130,7 @@ async function safeRefund(sql, razorpay, { orderId, paymentId, amountSubunit, ki
     // refund that did go through is found and adopted, never repeated.
     const why = (err && err.error && err.error.description) || String((err && err.message) || err);
     await sql`UPDATE refunds SET status = 'failed', failure_reason = ${why.slice(0, 300)} WHERE id = ${row.id} AND status = 'creating'`;
+    if (LOW_BALANCE.test(why)) await lowBalanceAlert(sql, { ...row, kind, amount, failure_reason: why }, 'failed').catch(e => console.error('low-balance alert not sent:', e.message));
     // Razorpay said no (unknown payment, already refunded, a test-mode
     // payment on another key...): say why, instead of a bare "try again".
     if (!err.isUserFacing && (err.error || err.statusCode)) {
@@ -138,6 +143,83 @@ async function safeRefund(sql, razorpay, { orderId, paymentId, amountSubunit, ki
     }
     throw err;
   }
+}
+
+// ---- Refunds refused for a low Razorpay balance ----
+// Razorpay's words for it vary ("Your account does not have enough balance
+// to carry out the refund operation", "insufficient balance").
+const LOW_BALANCE = /balance/i;
+const superAdminEmails = () => String(process.env.SUPER_ADMIN_EMAILS || process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in')
+  .split(',').map(s => s.trim()).filter(Boolean);
+async function sendAlert(subject, html) {
+  if (!process.env.RESEND_API_KEY) return;
+  await fetch('https://api.resend.com/emails', { method: 'POST',
+    headers: { 'Authorization': `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: 'Aerva <hello@aerva.in>', to: superAdminEmails(), subject, html: `<div style="font-family:sans-serif; max-width:520px;">${html}</div>` }) });
+}
+// A cancellation refund that failed leaves the booking standing (the
+// cancellation happens only after its refund), so it cannot simply be sent
+// again: that would refund a stay that is still booked. Those are left for
+// a super admin to cancel again; everything else is retried here.
+async function standsUncancelled(sql, r) {
+  if (!/^cancellation/.test(String(r.kind || ''))) return false;
+  return (await sql`SELECT 1 FROM orders WHERE id = ${r.order_id} AND status = 'paid'`).length > 0;
+}
+// Once when a refund first fails for this reason, once when it finally goes.
+async function lowBalanceAlert(sql, r, what) {
+  const action = what === 'failed' ? 'refund_low_balance_alerted' : 'refund_low_balance_cleared';
+  const seen = await sql`SELECT 1 FROM audit_log WHERE action = ${action} AND target_type = 'refund' AND target_id = ${r.id} LIMIT 1`.catch(() => []);
+  if (seen.length) return;
+  const rupees = (Number(r.amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: Number(r.amount) % 100 ? 2 : 0, maximumFractionDigits: 2 });
+  const stands = what === 'failed' && await standsUncancelled(sql, r);
+  if (what === 'failed') {
+    await sendAlert(`Refund waiting: Razorpay balance too low (₹${rupees}, booking #${r.order_id})`,
+      `<p>Razorpay refused a refund of <strong>₹${rupees}</strong> on booking #${Number(r.order_id)} because Aerva's balance is too low.</p>`
+      + (stands
+        ? `<p>It was a cancellation refund, so <strong>the booking was not cancelled and still stands</strong>. Top up the Razorpay balance, then cancel it again from Admin → Lookup or Approvals.</p>`
+        : `<p>Top up the Razorpay balance. Aerva tries this refund again every hour by itself until it goes through, and emails you when it has.</p>`)
+      + `<p style="color:#777; font-size:12px;">Refund #${Number(r.id)} · ${String(r.kind)} · Razorpay said: ${String(r.failure_reason || '').replace(/[<>&]/g, '').slice(0, 200)}</p>`);
+  } else {
+    await sendAlert(`Refund sent: ₹${rupees}, booking #${r.order_id}`,
+      `<p>The refund of <strong>₹${rupees}</strong> on booking #${Number(r.order_id)}, refused earlier for a low Razorpay balance, has now gone through (retried automatically).</p>`);
+  }
+  await require('./_audit-log').logAudit(sql, { action, success: true, actorType: 'system', actorIdentifier: 'system', targetType: 'refund', targetId: r.id,
+    metadata: { orderId: r.order_id, kind: r.kind, amountPaise: Number(r.amount), bookingStands: stands } });
+}
+// Every hour (run from the payouts job): send again each refund Razorpay
+// refused for a low balance, through safeRefund (which asks Razorpay what
+// already happened first, so nothing is ever refunded twice). No end date.
+async function retryLowBalance(sql, razorpay, { deadlineMs = 3000 } = {}) {
+  const started = Date.now();
+  const out = { tried: 0, sent: 0, stillWaiting: 0, leftForAdmin: 0 };
+  let rows = [];
+  try {
+    rows = await sql`SELECT * FROM refunds WHERE status = 'failed' AND failure_reason ~* 'balance'
+                       AND (last_checked_at IS NULL OR last_checked_at < now() - interval '1 hour') ORDER BY id LIMIT 20`;
+  } catch (err) { out.skipped = true; return out; }
+  for (const r of rows) {
+    if (Date.now() - started > deadlineMs) break;
+    if (await standsUncancelled(sql, r)) {
+      out.leftForAdmin++;
+      await sql`UPDATE refunds SET last_checked_at = now() WHERE id = ${r.id}`;
+      continue;
+    }
+    out.tried++;
+    try {
+      const done = await safeRefund(sql, razorpay, { orderId: r.order_id, paymentId: r.razorpay_payment_id, amountSubunit: Number(r.amount), kind: r.kind });
+      if (r.kind === 'deposit' && done.id) {
+        await sql`UPDATE orders SET deposit_status = 'refunded', deposit_refund_id = ${done.id} WHERE id = ${r.order_id} AND deposit_status IN ('held', 'refunding')`;
+      }
+      out.sent++;
+      await lowBalanceAlert(sql, r, 'sent').catch(e => console.error('refund-sent alert not sent:', e.message));
+      await require('./_audit-log').logAudit(sql, { action: 'refund_retried', success: true, actorType: 'system', actorIdentifier: 'system',
+        targetType: 'order', targetId: r.order_id, metadata: { refundId: r.id, kind: r.kind, why: 'low balance, retried automatically' } });
+    } catch (err) {
+      out.stillWaiting++;
+      await sql`UPDATE refunds SET last_checked_at = now() WHERE id = ${r.id}`;
+    }
+  }
+  return out;
 }
 
 // Track refunds Razorpay is still processing. Never throws.
@@ -358,7 +440,7 @@ async function hasChangePayments(sql, orderId) {
 }
 
 
-module.exports = { safeRefund, pollRefunds, refundAcrossPayments, hasChangePayments, planRefundAcrossPayments, dropPlannedRefunds, groupPaymentsOf };
+module.exports = { retryLowBalance, LOW_BALANCE, safeRefund, pollRefunds, refundAcrossPayments, hasChangePayments, planRefundAcrossPayments, dropPlannedRefunds, groupPaymentsOf };
 
 // ---------------------------------------------------------------- no second refund
 //

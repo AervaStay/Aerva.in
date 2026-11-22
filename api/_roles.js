@@ -76,7 +76,9 @@ const TAB_KEYS = {
   approvals_decide: { get: [], post: ['reviewAction', 'signoffAction', 'decidePriceReview', 'decideCancellationRequest'] },
   support:   { get: ['supportCategories', 'supportTickets', 'supportTicket', 'supportTicketLive', 'adminNotes', 'adminSummary', 'aiBudget'],
                post: ['supportReply', 'supportCase', 'supportSuggest', 'supportHostDraft', 'supportHostSuggest', 'raiseForCustomer', 'hostStep', 'hostReply', 'assignRequest', 'messageHost', 'aiToggle'] },
-  lookup:    { get: ['lookup', 'lookupBooking', 'lookupGuest', 'lookupListing'], post: [] },
+  // releaseBankHold: a representative may release the 48-hour hold after a
+  // bank change, once they have confirmed it with the payee (owner, 22 Nov 2026).
+  lookup:    { get: ['lookup', 'lookupBooking', 'lookupGuest', 'lookupListing'], post: ['releaseBankHold'] },
   team:      { get: ['adminTeam'], post: ['setAdminRole', 'removeTeamMember', 'restoreTeamMember', 'setSuperAdmin'] },
   roles:     { get: ['adminRoles'], post: ['createRole', 'updateRole', 'deleteRole'] },
   db:        { get: ['dbMigrations'], post: ['applyMigrations'] },
