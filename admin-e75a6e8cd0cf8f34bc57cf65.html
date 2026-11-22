@@ -2357,7 +2357,8 @@
           ${Number(t.held.refundsOnTheWay) ? ` · Refunds with Razorpay: <strong>${mnInr(t.held.refundsOnTheWay)}</strong>` : ''}
           ${Number(t.held.refundsFailed) ? ` · <span style="color:#a3402f;">Refunds that failed: <strong>${mnInr(t.held.refundsFailed)}</strong></span>` : ''}
           ${Number(t.held.guestsCredit) ? ` · Guests’ unspent Aerva credit: <strong>${mnInr(t.held.guestsCredit)}</strong>` : ''}
-          ${Number(t.held.guestsCoupons) ? ` · Host-paid coupons not used yet: <strong>${mnInr(t.held.guestsCoupons)}</strong>` : ''}<br>
+          ${Number(t.held.guestsCoupons) ? ` · Host-paid coupons not used yet: <strong>${mnInr(t.held.guestsCoupons)}</strong>` : ''}
+          ${Number(t.held.groupsNotConfirmed) ? ` · Group payments, booking not confirmed yet: <strong>${mnInr(t.held.groupsNotConfirmed)}</strong>` : ''}<br>
           <strong>Aerva’s own earnings: ${mnInr(t.held.aervaEarned)}</strong> (commission ${mnInr(t.held.aervaCommission)} + guest service fee ${mnInr(t.held.aervaServiceFee)}) — before Razorpay’s charges.
           ${Number(t.held.bookingsToLookAt) ? `<br><span style="color:#a3402f;">${Number(t.held.bookingsToLookAt)} booking${t.held.bookingsToLookAt === 1 ? ' does' : 's do'} not add up — open <a href="#" onclick="switchTab('lookup'); setTimeout(()=>window.loadReconcile && loadReconcile(), 50); return false;">Lookup → Check every booking</a>.</span>` : ''}
         </div>` : '')

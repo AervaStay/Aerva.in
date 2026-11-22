@@ -177,6 +177,8 @@ async function trail(sql, orderId) {
   if (o.status === 'cancelled' && payouts.some(p => p.kind === 'booking' && p.state === 'done') && hostShare === 0) problems.push({ amount: sum(bookingPayouts, p => p.net), text: 'Host was paid, then the booking was cancelled with nothing for the host: the amount must come back from their next payout' });
 
   const sent = bookingPayouts.filter(p => p.state === 'done');
+  // Paid from this booking's own money: its booking payouts and any deposit compensation.
+  const ownPaid = payouts.filter(p => p.state === 'done' && (bookingPayouts.includes(p) || p.kind === 'deposit'));
   return {
     booking: { id: o.id, code: j.confirmation_code || null, status: o.status, listing: o.property_name || o.suite_name, host: o.host_name || '',
       arrival: o.arrival, departure: o.departure, currency: o.charge_currency || 'INR', group },
@@ -189,7 +191,10 @@ async function trail(sql, orderId) {
       couponBack, creditGivenBack
     },
     host: { share: hostShare, cohostShares, depositToHost, payouts,
-      sentNet: sum(sent, p => p.net), tds: sum(sent, p => p.tds), notSent: r2(Math.max(0, hostShare - sum(sent, p => p.earns))) },
+      // Every payout sent counts, a deposit compensation too (tested 22 Nov
+      // 2026: its TDS was missing from what Aerva holds for the government).
+      sentNet: sum(ownPaid, p => p.net), tds: sum(ownPaid, p => p.tds),
+      notSent: r2(Math.max(0, hostShare - sum(sent, p => p.earns)) + Math.max(0, depositToHost - sum(payouts.filter(p => p.kind === 'deposit' && p.state === 'done'), p => p.earns))) },
     aerva: { commission, serviceFee: feeKept, total: r2(commission + feeKept) },
     gst: gstNow,
     deposit: { amount: r2(o.deposit_amount), status: o.deposit_status || 'none', held: depositHeld, toHost: depositToHost,
