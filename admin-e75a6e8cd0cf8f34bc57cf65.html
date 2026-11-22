@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script src="aerva-theme.js?v=2026-11-23a" data-key="aerva_admin_theme"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin — Aerva</title>
 <meta name="robots" content="noindex, nofollow">
@@ -1495,6 +1496,20 @@
     }catch(err){ alert('Could not reach the server. Please try again.'); }
   }
 
+  // Light / black for this portal (aerva-theme.js, its own choice, separate
+  // from the guest site's). Kept on this device.
+  function adminThemeLabel(){
+    const a = document.getElementById('adminThemeLink');
+    if(a && window.AervaTheme) a.textContent = window.AervaTheme.isBlack() ? 'Light theme' : 'Black theme';
+    else if(a) a.style.display = 'none';
+  }
+  function adminToggleTheme(){
+    if(!window.AervaTheme) return;
+    window.AervaTheme.set(window.AervaTheme.isBlack() ? 'light' : 'black');
+    adminThemeLabel();
+  }
+  window.addEventListener('aerva-theme', () => adminThemeLabel());
+
   function enterAdmin(){
     document.getElementById('gate').style.display = 'none';
     document.getElementById('mainView').style.display = 'block';
@@ -1504,7 +1519,9 @@
     if(!who) try{ who = localStorage.getItem('aerva_admin_name') || ''; }catch(e){}
     greeting.innerHTML = (who ? 'Logged in as ' + escAdmin(who) : 'Logged in') +
       ' — <a href="#" onclick="logout(); return false;" style="color:#8a6c39; display:inline-block; padding:10px 4px;">Log out</a>' +
-      ' · <a href="#" onclick="signOutEverywhere(); return false;" style="color:#8a6c39; display:inline-block; padding:10px 4px;">Sign out everywhere</a>';
+      ' · <a href="#" onclick="signOutEverywhere(); return false;" style="color:#8a6c39; display:inline-block; padding:10px 4px;">Sign out everywhere</a>' +
+      ' · <a href="#" id="adminThemeLink" onclick="adminToggleTheme(); return false;" style="color:#8a6c39; display:inline-block; padding:10px 4px;"></a>';
+    adminThemeLabel();
     // The role decides which tabs show (applyRole, in the Approvals script below).
     if(typeof window.applyRole === 'function') window.applyRole(); else document.addEventListener('DOMContentLoaded', () => window.applyRole());
     loadAdminSummary(true);
