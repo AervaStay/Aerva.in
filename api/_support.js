@@ -373,7 +373,9 @@ async function ownTicket(sql, guestId, ref) {
 // Opening it marks the replies as seen.
 async function getRequest(sql, guestId, ref) {
   const t = await ownTicket(sql, guestId, ref);
-  const msgs = await sql`SELECT id, sender, body, attachments, created_at FROM support_messages
+  // via comes along so the page can tell an ordinary message from the
+  // assistant transcript that older chat requests carry (see below).
+  const msgs = await sql`SELECT id, sender, body, attachments, created_at, to_jsonb(m)->>'via' AS via FROM support_messages m
                          WHERE ticket_id = ${t.id} AND internal = false ORDER BY created_at, id`;
   await sql`UPDATE support_tickets SET user_last_seen_at = now() WHERE id = ${t.id}`;
   const hostCancel = await require('./_host-cancel-confirm').forTicket(sql, t.id, guestId);
@@ -388,7 +390,21 @@ async function getRequest(sql, guestId, ref) {
     firstReplyBy: t.first_response_at ? null : new Date(new Date(t.created_at).getTime() + FIRST_RESPONSE_HOURS * 3600e3).toISOString(),
     feedback: t.feedback_at ? { rating: t.feedback_rating, comment: t.feedback_comment, resolved: t.feedback_resolved, at: t.feedback_at } : null,
     autoClosed: t.auto_closed === true,
+    // THE ASSISTANT TRANSCRIPT IS NOT A MESSAGE (owner, 22 Nov 2026: "AI
+    // conversation is confusing here").
+    //
+    // Requests raised from the chat before 22 Nov 2026 carry the whole
+    // assistant conversation pasted into one row, tagged via
+    // 'chat-transcript' and credited to whoever happened to be the sender
+    // — so the page showed a wall of "[8:32 pm] Guest: …" lines inside a
+    // single bubble, as if the person had said all of it in one breath.
+    // New requests do not create that row at all: the chat messages
+    // themselves are stamped with the ticket. The old ones still exist and
+    // will for two years, so they are marked here and the page folds them
+    // away behind a line saying what they are, rather than dropping them
+    // and losing what the person actually described.
     messages: msgs.map(m => ({ id: m.id, from: m.sender === 'user' ? 'you' : m.sender === 'support' ? 'Aerva Support' : 'Aerva',
+                               kind: m.via === 'chat-transcript' ? 'transcript' : 'message',
                                body: m.body, files: Array.isArray(m.attachments) ? m.attachments : [], at: m.created_at }))
   };
 }
@@ -591,16 +607,22 @@ async function adminList(sql, { status = 'active', q = '', page = 1, match = 'co
   // other one; a single status name filters to just that one. Anything
   // unrecognised falls back to open rather than showing everything, so a
   // stray query string never buries the team in resolved requests.
+  //
+  // 'idle' is not a status anybody sets: it is an open request nobody has
+  // written on for IDLE_DAYS. It belongs inside Open, never beside it —
+  // a request slipping through the cracks should get louder, not move
+  // somewhere nobody looks (owner, 21 Nov 2026: "Keep idle as well").
   const want = status === 'all' ? null
-    : status === 'active' || status === 'open' ? OPEN_STATUSES
+    : status === 'active' || status === 'open' || status === 'idle' ? OPEN_STATUSES
     : status === 'closed' ? CLOSED_STATUSES
     : STATUSES.includes(status) ? [status]
     : OPEN_STATUSES;
+  const onlyIdle = status === 'idle';
   const term = String(q || '').trim().slice(0, 80);
   const mode = Object.prototype.hasOwnProperty.call(MATCH_MODES, String(match)) ? String(match) : 'contains';
   const pageNo = Math.max(1, Math.min(10000, Math.floor(Number(page) || 1)));
   const from = (pageNo - 1) * PER_PAGE;
-  let rows, counts;
+  let rows, counts, idleCount = 0;
   try {
     rows = await sql`
       WITH base AS (
@@ -664,6 +686,7 @@ async function adminList(sql, { status = 'active', q = '', page = 1, match = 'co
       LEFT JOIN orders o ON o.id = t.order_id
       LEFT JOIN listings l ON l.id = COALESCE(t.listing_id, o.listing_id)
       WHERE (${want}::text[] IS NULL OR t.status = ANY(${want}::text[]))
+        AND (${onlyIdle} = false OR t.updated_at < now() - make_interval(days => ${IDLE_DAYS}))
       ),
       -- "Can't sign in?" first (the person has no other way to reach us), then other urgent requests, then safety.
       --
@@ -697,11 +720,17 @@ async function adminList(sql, { status = 'active', q = '', page = 1, match = 'co
        WHERE grp > ${from} AND grp <= ${from + PER_PAGE}
        ORDER BY grp, (role = 'host'), id`;
     counts = await sql`SELECT status, count(*)::int AS n FROM support_tickets GROUP BY status`;
+    // Idle is counted separately because it cuts across the open statuses
+    // rather than being one of them.
+    idleCount = (await sql`SELECT count(*)::int AS n FROM support_tickets
+                            WHERE status = ANY(${OPEN_STATUSES}::text[])
+                              AND updated_at < now() - make_interval(days => ${IDLE_DAYS})`)[0].n;
   } catch (err) { if (notReady(err)) return { ready: false, tickets: [], counts: {} }; throw err; }
   const total = rows.length ? Number(rows[0].total_incidents) || 0 : 0;
   return {
     ready: true, categories: CATEGORIES, statuses: STATUS_LABELS, matchModes: MATCH_MODES,
-    counts: Object.fromEntries(counts.map(c => [c.status, c.n])),
+    counts: { ...Object.fromEntries(counts.map(c => [c.status, c.n])), idle: idleCount },
+    idleDays: IDLE_DAYS,
     page: pageNo, perPage: PER_PAGE, totalIncidents: total, match: mode,
     pages: Math.max(1, Math.ceil(total / PER_PAGE)),
     tickets: rows.map(r => ({ ...r, categoryLabel: (CATEGORIES[r.category] || {}).label || r.category }))

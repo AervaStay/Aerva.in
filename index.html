@@ -1383,6 +1383,15 @@
         <p class="loading" style="padding:20px 22px; font-size:13px; opacity:0.6;">Loading conversations…</p>
       </div>
 
+      <!-- One request per issue (owner, 22 Nov 2026) needs somewhere to
+           start the next one. It sits at the foot of the list rather than
+           in the header, because raising a request is the last resort on
+           this screen, not the first thing on offer. -->
+      <div class="inbox-list-foot" id="inboxListFoot" style="display:none;">
+        <p>One request per issue — so every reply stays with the thing it answers.</p>
+        <button type="button" class="inbox-raise-btn" id="inboxRaiseBtn">Raise a request</button>
+      </div>
+
       <!-- Quick-reply template manager — tucked behind the gear icon
            rather than living permanently in the list pane, since it's an
            occasional setup task, not something opened every visit. -->
@@ -1494,19 +1503,38 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
             <span class="support-avatar" aria-hidden="true">Æ</span>
+            <!-- The issue is the title of the thread, not "Aerva Support":
+                 with one chat per issue, the name of the counterparty is
+                 the same on every one of them and says nothing. The
+                 reference and the booking sit underneath. -->
             <div style="min-width:0;">
-              <div class="inbox-chat-name">Aerva Support</div>
+              <div class="inbox-chat-name" id="supportChatTitle">Aerva Support</div>
               <div class="support-sub" id="supportChatSub">Assistant · instant answers</div>
             </div>
           </div>
           <div class="inbox-chat-header-right">
+            <span class="inbox-status-tag" id="supportChatStatus" hidden></span>
             <button type="button" class="filter-clear" id="supportHumanBtn">Talk to a person</button>
           </div>
+        </div>
+        <!-- Always on screen while a request is open: what happens next,
+             and when it closes itself (owner, 21 Nov 2026 — "one pinned
+             message always on chat with support"). -->
+        <div class="sup-pinned" id="supportPinned" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 17v5M9 3h6l-1 7 4 3H6l4-3-1-7z"/></svg>
+          <span id="supportPinnedText"></span>
         </div>
         <div class="inbox-messages" id="supportMessages" aria-live="polite"></div>
         <div id="supportFeedback" class="support-feedback" hidden></div>
         <div class="support-chips" id="supportChips"></div>
-        <div class="inbox-input-row">
+        <!-- A closed request takes no more messages, so the composer goes
+             away rather than sitting there greyed out, and the way forward
+             is a button (owner, 21 Nov 2026). -->
+        <div class="sup-shut" id="supportShut" hidden>
+          <p id="supportShutText"></p>
+          <button type="button" class="inbox-raise-btn" id="supportShutBtn">Raise a new request</button>
+        </div>
+        <div class="inbox-input-row" id="supportInputRow">
           <p id="supportHint" class="support-hint" hidden></p>
           <div style="display:flex; gap:8px; align-items:flex-end;">
             <textarea id="supportInput" rows="1" maxlength="1000" placeholder="Ask about a booking, payment, refund or hosting…"></textarea>
