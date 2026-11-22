@@ -30,8 +30,11 @@
 const PAGE = 200;
 const MAX = 500;
 
-const inr = (n) => Math.round(Number(n) || 0);
+// Rupees WITH paise (owner, 22 Nov 2026: a ₹0.45 TDS showed as ₹0 and
+// nothing reconciled). Never rounded to the rupee.
+const inr = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const paise = (n) => Math.round(Number(n) || 0) / 100;
+const fmt = (n) => '₹' + inr(n).toLocaleString('en-IN', { minimumFractionDigits: inr(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const name = (first, last, fallback) => (`${first || ''} ${last || ''}`.trim() || fallback || '');
 
 // A booking's name for the list: its code if it has one, else #id.
@@ -141,6 +144,8 @@ async function ledger(sql, opts = {}) {
       SELECT o.razorpay_payment_id AS pid, min(o.razorpay_order_id) AS rz_order,
              min(o.created_at) AS at, count(*)::int AS bookings,
              sum(o.total)::numeric AS total, sum(o.fee_credit_used)::numeric AS credit,
+             sum(COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0))::numeric AS coupon,
+             sum(COALESCE((SELECT sum(ch.difference) FROM booking_changes ch WHERE ch.order_id = o.id AND ch.status = 'applied'), 0))::numeric AS changed,
              min(o.id)::int AS order_id, min(o.confirmation_code) AS code,
              min(o.suite_name) AS listing, min(o.guest_email) AS email,
              min(o.guest_first_name) AS first_name, min(o.guest_last_name) AS last_name,
@@ -162,12 +167,16 @@ async function ledger(sql, opts = {}) {
       at: r.at, direction: 'in', what: r.bookings > 1 ? `Payment for ${r.bookings} bookings` : 'Payment for a booking',
       who: name(r.first_name, r.last_name, r.email), whoEmail: r.email || '', whoIs: 'Guest',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
-      // What actually reached Razorpay: the quote less any Aerva credit used.
-      amount: inr(Number(r.total) - Number(r.credit || 0)),
+      // What actually reached Razorpay: the booking as first paid (today's
+      // total less what changes added or took off since), less any Aerva
+      // coupon and Aerva credit — neither is money through Razorpay. (The
+      // coupon was left in before 22 Nov 2026, so money in read too high.)
+      amount: inr(Number(r.total) - Number(r.changed || 0) - Number(r.coupon || 0) - Number(r.credit || 0)),
       status: 'Received', why: r.any_cancelled ? 'A booking paid for by this payment was later cancelled' : '',
       paymentId: r.pid || '', refundId: '', payoutId: '', rzOrder: r.rz_order || '',
       note: [
-        Number(r.credit) > 0 ? `₹${inr(r.credit)} of it paid with Aerva credit` : '',
+        Number(r.coupon) > 0 ? `plus ${fmt(r.coupon)} paid with an Aerva coupon` : '',
+        Number(r.credit) > 0 ? `plus ${fmt(r.credit)} paid with Aerva credit` : '',
         r.currency && r.currency !== 'INR' && r.charge_amount ? `charged ${r.currency} ${Number(r.charge_amount)}` : ''
       ].filter(Boolean).join(' · ')
     }));
@@ -234,6 +243,32 @@ async function ledger(sql, opts = {}) {
     }));
   });
 
+  // ---- Money in: a host paying for a guest's cancellation coupon ----
+  // (host-listings.js buyCouponOrder → verifyCouponPayment). Money through
+  // Razorpay like any other; it was missing from this list before 22 Nov 2026.
+  if (want !== 'out' && moneyInFits) await part('coupon payments', async () => {
+    const got = await sql`
+      SELECT c.id, c.amount::numeric AS amount, c.razorpay_payment_id AS pid, c.razorpay_order_id AS rz_order, c.created_at AS at, c.status,
+             c.source_order_id AS order_id, o.confirmation_code AS code, o.suite_name AS listing, h.name AS host_name, h.email AS host_email
+        FROM coupons c LEFT JOIN orders o ON o.id = c.source_order_id LEFT JOIN hosts h ON h.id = c.issuing_host_id
+       WHERE c.razorpay_payment_id IS NOT NULL
+         AND (${from}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+         AND (${to}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+         AND (${before}::timestamptz IS NULL OR c.created_at < ${before}::timestamptz)
+         AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
+              OR lower(c.razorpay_payment_id) LIKE ${like} OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(o.confirmation_code, '')) LIKE ${like})
+       ORDER BY c.created_at DESC
+       LIMIT ${take}`;
+    return got.map(r => ({
+      at: r.at, direction: 'in', what: 'Host paid for the guest’s cancellation coupon',
+      who: r.host_name || r.host_email || 'Host', whoEmail: r.host_email || '', whoIs: 'Host',
+      bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
+      amount: inr(r.amount), status: 'Received', why: '',
+      paymentId: r.pid || '', refundId: '', payoutId: '', rzOrder: r.rz_order || '',
+      note: r.status === 'redeemed' ? 'The guest has used the coupon' : r.status === 'active' ? 'The guest has not used the coupon yet' : ''
+    }));
+  });
+
   // ---- Money out: refunds against a booking ----
   if (want !== 'in') await part('refunds', async () => {
     const got = await sql`
@@ -261,7 +296,7 @@ async function ledger(sql, opts = {}) {
       who: name(r.payer_first || r.first_name, r.payer_last || r.last_name, r.payer_email || r.email),
       whoEmail: r.payer_email || r.email || '', whoIs: 'Guest',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
-      amount: Math.round(paise(r.paise)), status: REFUND_STATE[r.status] || String(r.status || ''),
+      amount: paise(r.paise), status: REFUND_STATE[r.status] || String(r.status || ''),
       why: r.failure_reason ? 'Razorpay refused it: ' + String(r.failure_reason).slice(0, 120)
         : r.status === 'new' || r.status === 'creating' ? 'Decided — Razorpay is being asked now (the refunds job runs every 15 minutes)'
         : r.status === 'pending' ? 'With Razorpay — usually in the guest’s account in 5–7 working days' : '',
@@ -293,7 +328,7 @@ async function ledger(sql, opts = {}) {
       at: r.at, direction: 'out', what: 'Group payment refunded',
       who: name(r.first_name, r.last_name, r.email), whoEmail: r.email || '', whoIs: 'Guest',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, null), listing: r.listing || '',
-      amount: Math.round(paise(r.paise)), status: REFUND_STATE[r.status] || String(r.status || ''),
+      amount: paise(r.paise), status: REFUND_STATE[r.status] || String(r.status || ''),
       paymentId: r.pid || '', refundId: r.refund_id || '', payoutId: '', rzOrder: '',
       note: r.refund_reason ? String(r.refund_reason).slice(0, 90) : ''
     }));
@@ -334,11 +369,13 @@ async function ledger(sql, opts = {}) {
       whoEmail: (r.payee_type === 'cohost' ? r.co_email : r.host_email) || '',
       whoIs: r.payee_type === 'cohost' ? 'Co-host' : 'Host',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
-      amount: inr(r.net), status: PAYOUT_STATE[r.status] || String(r.status || ''),
+      amount: inr(r.net),
+      // 'due' after the bank refused an attempt is a failure, not "not sent yet".
+      status: r.status === 'due' && /^Last attempt:/.test(String(r.failure_reason || '')) ? 'Failed' : (PAYOUT_STATE[r.status] || String(r.status || '')),
       why: whyNotSent(r),
       paymentId: '', refundId: '', payoutId: r.payout_id || r.reference || '', rzOrder: '',
       note: [
-        Number(r.tds) > 0 ? `₹${inr(r.tds)} TDS held back from ₹${inr(r.gross)}` : '',
+        Number(r.tds) > 0 ? `${fmt(r.tds)} TDS held back` : '',
         r.bank_label || ''
       ].filter(Boolean).join(' · ')
     }));
@@ -366,7 +403,8 @@ async function totals(sql, { from, to, like }) {
   const one = async (fn) => { try { return Number((await fn())[0].n) || 0; } catch (err) { return 0; } };
   const inPaid = await one(() => sql`
     SELECT COALESCE(sum(t.n), 0) AS n FROM (
-      SELECT sum(o.total - o.fee_credit_used)::numeric AS n FROM orders o
+      SELECT sum(o.total - o.fee_credit_used - COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0)
+                 - COALESCE((SELECT sum(ch.difference) FROM booking_changes ch WHERE ch.order_id = o.id AND ch.status = 'applied'), 0))::numeric AS n FROM orders o
        WHERE o.razorpay_payment_id IS NOT NULL AND o.group_booking_id IS NULL
          AND (${from}::text IS NULL OR (o.created_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
          AND (${to}::text IS NULL OR (o.created_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
@@ -385,6 +423,12 @@ async function totals(sql, { from, to, like }) {
          AND (${to}::text IS NULL OR (COALESCE(ch.applied_at, ch.accepted_at, ch.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
          AND (${like}::text IS NULL OR lower(o2.guest_email) LIKE ${like} OR lower(ch.razorpay_payment_id) LIKE ${like})
     ) t`);
+  const couponsPaid = await one(() => sql`
+    SELECT COALESCE(sum(c.amount), 0) AS n FROM coupons c LEFT JOIN hosts h ON h.id = c.issuing_host_id
+     WHERE c.razorpay_payment_id IS NOT NULL
+       AND (${from}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+       AND (${to}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+       AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(c.razorpay_payment_id) LIKE ${like})`);
   const refunded = await one(() => sql`
     SELECT COALESCE(sum(r.amount), 0) / 100 AS n FROM refunds r JOIN orders o ON o.id = r.order_id
      WHERE r.status IN ('new', 'creating', 'pending', 'processed')
@@ -414,9 +458,38 @@ async function totals(sql, { from, to, like }) {
        AND (${to}::text IS NULL OR (COALESCE(p.sent_at, p.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
        AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
             OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(p.razorpayx_payout_id, '')) LIKE ${like})`);
-  const out = Math.round(refunded + groupRefunded + paidOut);
-  return { in: Math.round(inPaid), out, refunded: Math.round(refunded + groupRefunded), paidOut: Math.round(paidOut),
-           dueOut: Math.round(dueOut), net: Math.round(inPaid) - out };
+  const tdsHeld = await one(() => sql`
+    SELECT COALESCE(sum(p.tds), 0) AS n FROM payouts p LEFT JOIN orders o ON o.id = p.order_id LEFT JOIN hosts h ON h.id = p.host_id
+     WHERE p.status = 'sent'
+       AND (${from}::text IS NULL OR (COALESCE(p.sent_at, p.created_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+       AND (${to}::text IS NULL OR (COALESCE(p.sent_at, p.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+       AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
+            OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(p.razorpayx_payout_id, '')) LIKE ${like})`);
+  const moneyIn = inr(inPaid + couponsPaid);
+  const out = inr(refunded + groupRefunded + paidOut);
+  // "Left with Aerva" is NOT Aerva's money: most of it is owed to someone.
+  // The split (owner, 22 Nov 2026) comes from the money trail of the same
+  // bookings (_money-trail.js), so it adds up to the same figure.
+  let held = null;
+  try {
+    if (!like) {
+      const fromDay = from ? String(from).slice(0, 10) : null;
+      const toDay = to ? new Date(new Date(String(to).slice(0, 10) + 'T00:00:00Z').getTime() - 864e5).toISOString().slice(0, 10) : null;
+      const rc = await require('./_money-trail').reconcile(sql, { from: fromDay, to: toDay, limit: 1000 });
+      const T = rc.totals;
+      held = { owedToHosts: T.hostNotSent, tdsToDeposit: T.tds, gstToDeposit: T.gst, depositsHeld: T.depositsHeld,
+               refundsOnTheWay: T.refundsMoving, refundsFailed: T.refundsFailed,
+               // Credit made on a cancelled booking and spent on a later one is
+               // the same money once: only what is still unspent is held.
+               guestsCredit: inr(T.creditMade - T.credit),
+               // A host-paid coupon sits with Aerva until the guest books with it.
+               guestsCoupons: inr(Math.max(0, couponsPaid - T.coupon)),
+               aervaCommission: T.aervaCommission, aervaServiceFee: T.aervaFee, aervaEarned: inr(T.aervaCommission + T.aervaFee),
+               bookingsToLookAt: rc.toLook.length, bookings: rc.bookings };
+    }
+  } catch (err) { console.error('transactions: split of what is held not worked out:', err.message); }
+  return { in: moneyIn, couponPayments: inr(couponsPaid), out, refunded: inr(refunded + groupRefunded), paidOut: inr(paidOut), tdsHeld: inr(tdsHeld),
+           dueOut: inr(dueOut), net: inr(moneyIn - out), held };
 }
 
 module.exports = { ledger, totals, ready, refundFor, whyNotSent, whyNotSentForPayee };

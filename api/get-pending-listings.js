@@ -1316,6 +1316,16 @@ module.exports = async (req, res) => {
   // POST { adminCancelBooking: { orderId, refundPercent, refundFee, countAgainstHost, reason, preview } }
   // POST { adminPartialRefund: { orderId, amount, reason, hostPays } }
   // POST { adminAccount: { guestId, action: 'signOut'|'suspend'|'unsuspend', reason } }
+  // Check every booking adds up (owner, 22 Nov 2026: "Do number
+  // reconciliation at each point for all scenarios").
+  if (req.method === 'GET' && req.query.reconcile) {
+    try {
+      const day = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+      const out = await require('./_money-trail').reconcile(sql, { from: day(req.query.from), to: day(req.query.to), limit: Math.min(Number(req.query.limit) || 500, 2000) });
+      await logAudit(sql, { action: 'admin_money_reconciled', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'orders', targetId: null });
+      return res.status(200).json(out);
+    } catch (err) { console.error('reconcile failed:', err); return res.status(500).json({ error: 'Could not check the bookings: ' + err.message }); }
+  }
   if (req.method === 'GET' && (req.query.lookup || req.query.lookupBooking || req.query.lookupGuest || req.query.lookupListing)) {
     try {
       if (req.query.lookup) return res.status(200).json(await lookup.search(sql, req.query.lookup));
@@ -1323,6 +1333,9 @@ module.exports = async (req, res) => {
         const out = await lookup.bookingDetail(sql, req.query.lookupBooking);
         out.records = await actions.recordsFor(sql, { orderId: out.booking.id });
         out.hostCancel = await require('./_host-cancel-confirm').pendingFor(sql, out.booking.id);
+        // Where every rupee of this booking went (owner, 22 Nov 2026).
+        try { out.trail = await require('./_money-trail').trail(sql, out.booking.id); }
+        catch (err) { console.error('lookup: money trail not worked out:', err.message); out.trail = null; }
         out.role = ADMIN_ROLE;
         await logAudit(sql, { action: 'admin_lookup_viewed', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'order', targetId: out.booking.id });
         return res.status(200).json(out);
@@ -3140,6 +3153,9 @@ module.exports = async (req, res) => {
       } catch (err) { console.error('payout profiles unavailable:', err.message); }
       const orders = await sql`
         SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.total, o.commission_amount, o.payout_amount,
+               o.refund_percent, o.subtotal, o.gst, o.guest_service_fee, o.deposit_amount, o.fee_credit_used,
+               COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0) AS coupon_discount,
+               COALESCE((to_jsonb(o)->>'free_cancel_fee')::numeric, 0) + COALESCE((to_jsonb(o)->>'free_cancel_gst')::numeric, 0) AS add_on,
                (o.arrival + 1 > (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), 'Asia/Kolkata'))::date) AS before_checkout,
                h.id AS host_id, h.name AS host_name, h.bank_account_holder_name AS host_holder,
                h.bank_account_number AS host_account, h.bank_ifsc AS host_ifsc, h.bank_status AS host_bank_status,
@@ -3274,6 +3290,12 @@ module.exports = async (req, res) => {
             // Not payable yet: before the day after check-in, or a stay dispute is open.
             notDue: o.before_checkout === true || o.before_checkout === 't', onHold: heldByDispute.has(o.id),
             total: Number(o.total) || 0, commission: Number(o.commission_amount) || 0,
+            // What the guest's total is made of (owner, 22 Nov 2026: "Guest
+            // paid" mixed the deposit and GST with the host's price).
+            status: o.status, refundPercent: o.refund_percent != null ? Number(o.refund_percent) : null,
+            price: Number(o.subtotal) || 0, gst: Number(o.gst) || 0, serviceFee: Number(o.guest_service_fee) || 0,
+            deposit: Number(o.deposit_amount) || 0, addOn: Number(o.add_on) || 0,
+            coupon: Number(o.coupon_discount) || 0, credit: Number(o.fee_credit_used) || 0,
             hostPayout: Number(o.payout_amount) || 0, hostNet: (Number(o.payout_amount) || 0) - coTotal,
             host: { name: o.host_name, holder: o.host_holder, account: readableForAdmin(o.host_account), ifsc: o.host_ifsc,
                     ready: (o.host_bank_status === 'verified' || o.host_bank_status === 'approved') && !bankCheck.inChangeHold(o.host_bank_changed_at),
