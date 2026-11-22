@@ -4269,6 +4269,31 @@ module.exports = async (req, res) => {
         didSomething = true;
       }
 
+      // ---- What guests call you (owner, 22 Nov 2026) ----
+      // The toggle and the alias travel together, because turning the
+      // toggle off while an alias is still stored would leave the setting
+      // saying one thing and the listings showing another. The real name
+      // is never touched here: Aerva, payouts, PAN and the agreement all
+      // go on using it (_host-name.js).
+      if (req.body && req.body.hostAlias && typeof req.body.hostAlias === 'object') {
+        const a = req.body.hostAlias;
+        const useAlias = a.useAlias !== false;
+        const alias = typeof a.alias === 'string' ? a.alias.trim().slice(0, 60) : '';
+        try {
+          await sql`UPDATE hosts SET alias = ${alias || null}, use_alias = ${useAlias} WHERE id = ${guest.host_id}`;
+          await logAudit(sql, {
+            action: 'host_alias_updated', success: true, actorType: 'host', actorIdentifier: String(guest.host_id),
+            targetType: 'host', targetId: guest.host_id, metadata: { useAlias, hasAlias: !!alias }
+          });
+          didSomething = true;
+        } catch (err) {
+          if (/column .*(alias|use_alias).* does not exist/i.test(String(err && err.message))) {
+            return res.status(503).json({ error: 'This setting is not switched on yet. Please try again shortly.' });
+          }
+          throw err;
+        }
+      }
+
       // ---- Personal details: name/phone, not identity-sensitive ----
       if (typeof hostName === 'string' || typeof hostPhone === 'string') {
         const safeName = typeof hostName === 'string' ? hostName.trim().slice(0, 100) : undefined;
@@ -4634,6 +4659,10 @@ module.exports = async (req, res) => {
     } catch (err) { console.error('host agreement status unavailable:', err.message); }
     const verification = h ? {
       hostName: h.name,
+      // What guests are shown. Missing columns read as "alias on", which
+      // is the same answer the listings give before the update runs.
+      alias: (h.j && h.j.alias) || null,
+      useAlias: !(h.j && h.j.use_alias === false),
       hostPhone: h.phone,
       phoneVerified: !!(h.j && h.j.phone_verified),
       aadhaarStatus: h.aadhaar_status,

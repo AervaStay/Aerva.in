@@ -245,6 +245,30 @@
   .sup-chan-compose{padding:10px 12px; border-top:1px solid #e6ded3;}
   .sup-chan-compose textarea{width:100%; min-height:70px; padding:8px; border:1px solid #ddd; border-radius:6px; font:inherit;}
   @media (max-width: 900px){ .sup-two{grid-template-columns:1fr;} }
+  /* Why this is stuck, and how to clear it. The first band on a request,
+     because it is the only one that answers the question somebody opened
+     the page with (owner, 22 Nov 2026). */
+  .sup-fix{border:1px solid #d8cdbb; border-radius:10px; margin:0 0 12px; overflow:hidden; background:#fff;}
+  .sup-fix-why{background:#1c1a17; color:#fff; padding:14px 16px;}
+  .sup-fix-why p{margin:4px 0 0; font-size:16px; line-height:24px;}
+  .sup-fix-lab{font-size:10.5px; letter-spacing:0.16em; text-transform:uppercase; opacity:0.65;}
+  .sup-fix-how{padding:14px 16px;}
+  .sup-fix-how .sup-fix-lab{color:#8a6c39; opacity:1;}
+  .sup-fix-list{list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:10px;}
+  .sup-fix-step{display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap;}
+  .sup-fix-n{
+    flex:0 0 auto; width:22px; height:22px; border-radius:999px; background:#1c1a17; color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:12px; margin-top:1px;
+  }
+  .sup-fix-step.is-auto .sup-fix-n{background:#ece4d8; color:#6b6459;}
+  .sup-fix-step.is-done .sup-fix-n{background:#eaf3ec; color:#2a5e36;}
+  .sup-fix-t{flex:1 1 280px; min-width:0; font-size:14px; line-height:21px;}
+  .sup-fix-step.is-done .sup-fix-t, .sup-fix-step.is-auto .sup-fix-t{color:#6b6459;}
+  /* Nothing matched a recorded cause: said quietly, never dressed up as an
+     answer. */
+  .sup-fix.is-unsure{border-color:#e6ded3;}
+  .sup-fix.is-unsure .sup-fix-how{background:#fcfaf7;}
+
   /* The horizon: where a request has got to (owner, 14 Nov 2026). */
   .sup-horizon{border:1px solid #e6ded3; border-radius:10px; padding:12px 14px; margin:0 0 12px; background:#fcfaf7;}
   .sup-horizon-head{margin-bottom:8px;}
@@ -817,7 +841,12 @@
 
   <div id="approvalsView" style="display:none;">
     <h2>Approvals<span class="inf" tabindex="0" role="note" aria-label="About Approvals">i<span class="inf-tip">Proposed by customer representatives, decided by a reviewer or admin. Approving carries the action out at once — refunds go through Razorpay with the usual checks. <strong>Nobody can approve their own proposal.</strong></span></span></h2>
-    <div class="tds-bar"><label>Show <select id="apStatus" onchange="loadApprovals()"><option value="pending">Waiting for approval</option><option value="done">Decided</option><option value="all">All</option></select></label></div>
+    <!-- Show drives EVERY section on this page that has a waiting state.
+         It used to reload the Proposed actions list alone, so picking
+         "Waiting for approval" still listed settled check-in reports, and
+         Price changes stayed on whatever was last loaded (owner, 22 Nov
+         2026, looking at two reports that needed nothing from him). -->
+    <div class="tds-bar"><label>Show <select id="apStatus" onchange="loadApprovalsFiltered()"><option value="pending">Waiting for approval</option><option value="done">Decided</option><option value="all">All</option></select></label></div>
     <div id="apCheckinSection"><h3 style="margin:18px 0 6px;">Check-in promise<span class="inf" tabindex="0" role="note" aria-label="About the check-in promise">i<span class="inf-tip"><strong>Urgent. Admin only.</strong> A guest reported on arrival that the place does not exist, or is not as listed or not available.<br><br>Confirm it (the host failed) or clear it (not upheld). A fake-listing report hides that listing at once; confirmed, the listing stays blocked and only Aerva unblocks it, and its future bookings appear below to move or refund.<br><br>Once confirmed: find places — same city, free, fitting the party, nearest first then closest in price — and send up to 3. The guest pays only the difference in price and GST, or gets the difference back as Aerva credit. Or refund in full: price, GST, deposit and service fee.<br><br>The host is not paid for that booking, and anything already paid out comes off their later payouts.</span></span></h3>
     <div id="apCheckinBody"><p class="lk-empty">Loading…</p></div></div>
     <h3 style="margin:18px 0 6px;">Natural disaster cancellations<span class="inf" tabindex="0" role="note" aria-label="About natural disaster cancellations">i<span class="inf-tip">A guest asked to cancel for a natural disaster or a government order or travel restriction, with proof. It comes here at once — the host cannot decline it. <strong>Check the proof.</strong><br><br><strong>Approve:</strong> the booking is cancelled, and what the guest paid — price, GST, service fee and any free-cancellation add-on — becomes ordinary Aerva credit, with the deposit refunded to the payment. They can use that credit for new dates or have it refunded to the original payment at any time. A coupon part comes back as a coupon. The host gets no payout.<br><br><strong>Reject,</strong> with a reason the guest is told: nothing changes and the booking stands.<br><br>Emergency requests sent before 10 Nov 2026 also appear here once the host has not answered. Anything still open at check-in closes by itself and the booking stands.</span></span></h3>
@@ -3758,8 +3787,27 @@
     const table = (title, list, host) => `<div style="margin-top:6px;"><strong>${title}</strong>${list.length
       ? `<div style="overflow-x:auto;"><table class="tds-table" style="width:100%; margin-top:6px; font-size:13.5px;"><thead><tr><th>Code</th><th>Place</th><th>Dates</th><th>Status</th><th>Total</th><th>Booking</th></tr></thead><tbody>${list.map(b => row(b, host)).join('')}</tbody></table></div>`
       : '<br><span class="tds-sub">None.</span>'}</div>`;
-    return `<div style="grid-column:1 / -1;">${table('Their bookings as a guest' + (asGuest.length === 10 ? ' (latest 10)' : ''), asGuest, false)}${asHost.length ? table('Bookings at their listings' + (asHost.length === 10 ? ' (latest 10)' : ''), asHost, true) : ''}
-      <div class="lk-links" style="margin-top:6px;"><button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('guest', ${Number(d.ticket.guest_id)})">Open their account in Lookup ›</button></div></div>`;
+    // ONE BOOKING, NOT NINE (owner, 22 Nov 2026: "Why all listings need to
+    // be shown here. If CR wants to check, they can check in Lookup. Focus
+    // only on the booking and listing for which the issue is raised.").
+    //
+    // Two full tables of every booking on the account pushed the actual
+    // work below the fold, and none of the rows was the one in question.
+    // The booking this request is about is already marked (thisRequest),
+    // so that is what is shown; the rest become a count and a link to the
+    // place built for browsing them.
+    const mine = [].concat(asGuest.filter(b => b.thisRequest), asHost.filter(b => b.thisRequest));
+    const others = (asGuest.length + asHost.length) - mine.length;
+    const rest = others > 0
+      ? `<div class="tds-sub" style="margin-top:8px;">${others} other booking${others === 1 ? '' : 's'} on this account — <button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('guest', ${Number(d.ticket.guest_id)})">open in Lookup ›</button></div>`
+      : `<div class="lk-links" style="margin-top:6px;"><button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('guest', ${Number(d.ticket.guest_id)})">Open their account in Lookup ›</button></div>`;
+    if (!mine.length) {
+      return `<div style="grid-column:1 / -1;"><strong>What this request is about</strong>
+        <p class="tds-sub" style="margin:6px 0 0;">No booking is attached to this request, so there is nothing to show here. Requests raised from the chat now carry the booking the person picked; older ones may not.</p>
+        ${rest}</div>`;
+    }
+    const isHostRow = asHost.some(b => b.thisRequest);
+    return `<div style="grid-column:1 / -1;">${table('What this request is about', mine, isHostRow)}${rest}</div>`;
   }
   // The timeline, oldest first. Redrawn on its own by the live updates, so
   // whatever is being typed below it is never lost.
@@ -3793,6 +3841,60 @@
     const who = (d.ticket && d.ticket.assigned_to_email) || 'Another representative';
     return `<div class="sup-locked"><strong>${escAdmin(who)} is working on this request.</strong>
       You can read it, but anything you send on it will be refused. Ask a super admin to move it to you.</div>`;
+  }
+  // WHY THIS IS STUCK, AND HOW TO CLEAR IT (owner, 22 Nov 2026: "Take a
+  // understanding that person sitting should be able to fix these issues
+  // in a min just by reading it", then "Fix it in a min, How to fix it
+  // should also be there").
+  //
+  // It goes above everything else on the request, because it is the only
+  // band that answers the question somebody opened this page with. The
+  // steps come from _remedy.js, which pairs a recorded cause with its one
+  // known way out and says so plainly when nothing matches — it never
+  // invents a step.
+  const REMEDY_BTN = {
+    unblock_listing: ['Unblock the listing', () => switchTab('approvals')],
+    release_payout:  ['Release this payout now', () => switchTab('approvals')],
+    decide_report:   ['Decide the report', () => switchTab('approvals')],
+    review_action:   ['Open Approvals', () => switchTab('approvals')],
+    super_admin:     ['Open Approvals', () => switchTab('approvals')],
+    open_refunds:    ['Open Refunds', () => switchTab('payouts')],
+    retry_refund:    ['Open Refunds', () => switchTab('payouts')],
+    open_lookup:     ['Open in Lookup', null],
+    propose:         ['Propose an action', null],
+    reply:           ['Write to them', null],
+    ask_host:        ['Ask the host', null]
+  };
+  function supRemedyHtml(d){
+    const R = d.remedy;
+    if(!R || !Array.isArray(R.steps) || !R.steps.length) return '';
+    const mark = { do: '●', auto: '↻', done: '✓' };
+    const steps = R.steps.map((st, i) => {
+      const btn = st.action && REMEDY_BTN[st.action];
+      return `<li class="sup-fix-step is-${escAdmin(st.state || 'do')}">
+        <span class="sup-fix-n" aria-hidden="true">${st.state === 'do' ? (i + 1) : mark[st.state] || '●'}</span>
+        <span class="sup-fix-t">${escAdmin(st.text)}</span>
+        ${btn ? `<button type="button" class="lk-btn${i === 0 && st.state === 'do' ? '' : ' is-ghost'}" data-fix="${escAdmin(st.action)}">${escAdmin(btn[0])}</button>` : ''}
+      </li>`;
+    }).join('');
+    return `<div class="sup-fix${R.cannotTell ? ' is-unsure' : ''}">
+      ${R.why ? `<div class="sup-fix-why"><span class="sup-fix-lab">Why this is stuck</span><p>${escAdmin(R.why)}</p></div>` : ''}
+      <div class="sup-fix-how">
+        <span class="sup-fix-lab">${R.cannotTell ? 'Where to look' : 'How to fix it'}</span>
+        <ol class="sup-fix-list">${steps}</ol>
+      </div>
+    </div>`;
+  }
+  // The buttons only ever move you to the screen that does the thing —
+  // nothing here carries an action out, so a mis-read step costs a click
+  // and never a refund.
+  function supWireRemedy(){
+    document.querySelectorAll('[data-fix]').forEach(b => b.addEventListener('click', () => {
+      const go = REMEDY_BTN[b.dataset.fix];
+      if(go && go[1]) go[1]();
+      else if(b.dataset.fix === 'open_lookup') { const g = window.SUP_CURRENT_GUEST; switchTab('lookup'); if(g) lkOpen('guest', g); }
+      else { const el = document.getElementById(b.dataset.fix === 'propose' ? 'supPropose' : 'supReplyBox'); if(el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }));
   }
   function supHorizonHtml(d){
     const H = d.horizon;
@@ -4099,6 +4201,7 @@
     box.innerHTML = `<p><a href="#" onclick="loadSupport(); return false;">‹ All requests</a></p>
       <h3 style="margin:6px 0 2px;">${escAdmin(t.ref)} — ${escAdmin(t.subject)}</h3>
       ${supLockedHtml(d)}
+      ${supRemedyHtml(d)}
       ${supHorizonHtml(d)}
       <div class="sup-facts" id="supFacts">${facts}</div>
       ${supHostStepHtml(d)}
@@ -4132,6 +4235,8 @@
       </div>`;
     supSig = supSignature(d);
     supLastUserMsgId = supLastUserId(d);
+    window.SUP_CURRENT_GUEST = Number(t.guest_id) || null;
+    supWireRemedy();
     supWireComposer(t);
     supQuickReplies(t);
     loadSuggestions(t.id, false);
@@ -5681,7 +5786,34 @@ async function logHostContact(id){
   }catch(e){ if(err) err.textContent = e.message || 'Could not log it.'; }
 }
 // ---- Check-in promise (api/_checkin-promise.js) ----
-const CP_STATUS = { open: 'Open — decide now', confirmed: 'Confirmed — move or refund the guest', rebooking: 'Moving the guest…', refunding: 'Refunding…', rebooked: 'Guest moved', refunded: 'Refunded in full', cleared: 'Not upheld' };
+const CP_STATUS = { open: 'Open — decide now', confirmed: 'Confirmed — move or refund the guest', rebooking: 'Moving the guest…', refunding: 'Refunding…', rebooked: 'Guest moved', refunded: 'Refunded in full', cleared: 'Not upheld',
+                    // Without this the chip showed the raw word "corrected",
+                    // which says nothing about what was decided.
+                    corrected: 'Real, but the listing is wrong' };
+
+// WHETHER THIS REPORT STILL NEEDS SOMEBODY (owner, 22 Nov 2026: "how to
+// approve these?" over two cards with no buttons on them).
+//
+// "Waiting for approval" has to mean a person still has to do something.
+// A decision to take, a guest to move or refund, or money that has not
+// gone back. A report that was decided, or one where the booking was
+// cancelled another way and the guest has had everything back, is done —
+// there is no button on it and it should not sit in a queue pretending
+// otherwise. Anything mid-flight stays in the waiting list: if a refund
+// stalls, it must not quietly disappear from view.
+function cpNeedsSomebody(x){
+  if(x.status === 'open' || x.status === 'rebooking' || x.status === 'refunding') return true;
+  if(x.status !== 'confirmed') return false;
+  if(!x.cancelled_elsewhere) return true;
+  return Number(x.still_owed_inr) > 0;
+}
+
+// Every section on Approvals that honours the Show filter, refreshed together.
+function loadApprovalsFiltered(){
+  loadApprovals();
+  loadPriceReviews();
+  if(window.ADMIN_ROLE === 'admin' || !window.ADMIN_ROLE) loadCheckinPromise();
+}
 // How long ago, in words. A list of things waiting on somebody is only
 // useful if it says how long they have been waiting.
 function cpAgo(at){
@@ -5729,8 +5861,14 @@ async function loadCheckinPromise(){
     const day = (v) => lkEsc(String(v || '').slice(0, 10));
     const rupees = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
     const files = (list) => (Array.isArray(list) ? list : []).map((u, i) => `<a href="${lkEsc(u)}" target="_blank" rel="noopener noreferrer">file ${i + 1}</a>`).join(' · ');
+    // The Show filter at the top of the page applies here too.
+    const show = (document.getElementById('apStatus') || {}).value || 'pending';
+    const all = d.reports || [];
+    const reports = show === 'pending' ? all.filter(cpNeedsSomebody)
+                  : show === 'done' ? all.filter(x => !cpNeedsSomebody(x))
+                  : all;
     let html = '';
-    html += d.reports.length ? d.reports.map(x => {
+    html += reports.length ? reports.map(x => {
       const id = Number(x.id);
       const active = ['open', 'confirmed', 'rebooking', 'refunding'].includes(x.status);
       const offers = (x.offers || []);
@@ -5747,10 +5885,22 @@ async function loadCheckinPromise(){
       // What is left is money: if the guest did not get everything back,
       // that is the thing to act on, and it is stated instead.
       if(isAdmin && x.status === 'confirmed' && x.cancelled_elsewhere){
-        act = `<p class="lk-sub" style="margin:10px 0 0; color:#a3402f;"><strong>This booking was cancelled another way, so there is nobody to move and nothing to refund here.</strong>
-            ${Number(x.still_owed_inr) > 0
-              ? `Only ${rupees(x.returned_inr)} of the ${rupees(x.total)} paid has gone back to the guest — <strong>${rupees(x.still_owed_inr)} short</strong>. Settle that from the booking in Lookup, then this closes itself.`
-              : 'Everything paid has gone back to the guest.'}</p>`;
+        // WHAT WAS CHARGED, NOT THE HEADLINE PRICE (owner, 22 Nov 2026:
+        // "Cancelled elsewhere - what does this means? where is Rs 6
+        // here?"). A ₹7 booking paid as ₹1 through Razorpay and ₹6 in
+        // Aerva credit, refunded in full, used to read "₹6 short" — money
+        // that was never charged and so could never be refunded. Credit
+        // and coupons go back by their own route and are named here so
+        // the line adds up on screen.
+        const owed = Number(x.still_owed_inr) > 0;
+        const byCredit = [Number(x.credit_inr) > 0 ? `${rupees(x.credit_inr)} of it was paid with Aerva credit` : '',
+                          Number(x.coupon_inr) > 0 ? `${rupees(x.coupon_inr)} with a coupon` : '']
+                         .filter(Boolean).join(' and ');
+        act = `<p class="lk-sub" style="margin:10px 0 0; color:${owed ? '#a3402f' : '#4a4844'};"><strong>This booking was cancelled another way, so there is nothing here to move or refund.</strong>
+            The report stays on file; the booking itself was ended somewhere else (by Aerva, the host, or the guest), which is why the two buttons are gone.
+            ${owed
+              ? `Of the ${rupees(x.charged_inr)} charged to the guest, ${rupees(x.returned_inr)} has gone back — <strong>${rupees(x.still_owed_inr)} short</strong>. Settle that from the booking in Lookup, then this closes itself.`
+              : `The guest has had back all ${rupees(x.charged_inr)} that was charged.${byCredit ? ` The booking came to ${rupees(x.total)}, but ${byCredit}, which goes back by its own route and is never refunded through Razorpay.` : ''}`}</p>`;
       }
       else if(isAdmin && x.status === 'confirmed') act = `<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="lk-btn" onclick="cpFind(${id})">${offers.length ? 'Find places again' : 'Find places'}</button>
@@ -5762,7 +5912,7 @@ async function loadCheckinPromise(){
           // the guest" over a cancelled booking asks for something nobody
           // can do (owner, 14 Nov 2026).
           x.status === 'confirmed' && x.cancelled_elsewhere
-            ? (Number(x.still_owed_inr) > 0 ? 'Cancelled elsewhere — the guest is still owed money' : 'Cancelled elsewhere — settled')
+            ? (Number(x.still_owed_inr) > 0 ? 'Cancelled another way — the guest is still owed money' : 'Cancelled another way — nothing left to do')
             : (CP_STATUS[x.status] || x.status))}</span><br>
         <span><strong>${lkEsc((d.reasons || {})[x.reason] || x.reason)}</strong>${x.source === 'listing_review' ? ' · a future booking of a listing Aerva blocked' : ''}</span><br>
         <span>${lkEsc(x.guest_name || x.guest_email || '')} · ${Number(x.guests) || ''} guest(s) · paid ${rupees(x.total || (x.original || {}).total)}</span><br>
@@ -5775,8 +5925,12 @@ async function loadCheckinPromise(){
         ${x.status === 'refunded' ? `<p class="lk-sub" style="margin:8px 0 0;">Refunded ${rupees(x.refund_amount)}${Number(x.recovered_from_host) ? ' · ' + rupees(x.recovered_from_host) + ' to recover from the host' : ''}</p>` : ''}
         ${x.decision_note ? `<p class="lk-sub" style="margin:6px 0 0;">Note: ${lkEsc(x.decision_note)}</p>` : ''}
         ${act}<p id="cpErr-${id}" style="color:#a3402f; font-size:13px;"></p></div>`;
-    }).join('') : '<p class="lk-empty">No reports on arrival.</p>';
-    if(d.listingBookings.length) html += `<h4 style="margin:16px 0 6px;">Future bookings of listings blocked as fake</h4><p class="lk-sub" style="margin:0 0 8px;">Each guest is moved to another place or refunded in full.</p>`
+    }).join('') : `<p class="lk-empty">${!all.length ? 'No reports on arrival.'
+        : show === 'pending' ? 'Nothing on arrival is waiting for you. ' + all.length + ' decided or settled — choose All to see ' + (all.length === 1 ? 'it' : 'them') + '.'
+        : 'Nothing decided yet.'}</p>`;
+    // Each of these still needs a guest moved or refunded, so they belong
+    // with what is waiting, never under Decided.
+    if(show !== 'done' && d.listingBookings.length) html += `<h4 style="margin:16px 0 6px;">Future bookings of listings blocked as fake</h4><p class="lk-sub" style="margin:0 0 8px;">Each guest is moved to another place or refunded in full.</p>`
       + d.listingBookings.map(b => `<div class="lk-card" style="border:1px solid #e6ded3; border-radius:10px; padding:10px 14px; margin-bottom:8px;">${lkEsc(b.property_name)} · ${day(b.arrival)} → ${day(b.departure)} · ${lkEsc(b.code)} · ${lkEsc(b.guest_email || '')}
           ${isAdmin ? `<button type="button" class="lk-btn" style="margin-left:8px;" onclick="cpReview(${Number(b.id)})">Move or refund this guest</button>` : ''}<p id="cpRevErr-${Number(b.id)}" style="color:#a3402f; font-size:13px; margin:4px 0 0;"></p></div>`).join('');
     if(d.blockedListings.length) html += `<h4 style="margin:16px 0 6px;">Listings blocked by Aerva (fake)</h4>` + d.blockedListings.map(l => `<div style="margin-bottom:6px;">${lkEsc(l.property_name)} · ${lkEsc(l.city || '')} · host ${lkEsc(l.host_name || '')} · blocked ${day(l.checkin_blocked_at)}

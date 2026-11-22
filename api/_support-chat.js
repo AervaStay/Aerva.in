@@ -384,9 +384,26 @@ async function summary(sql, guestId) {
 
 // ---------------------------------------------------------------- sending
 
-async function send(sql, guestId, rawText, chatId = null) {
+// PHOTOS IN THE CHAT (owner, 22 Nov 2026: "where to attach?" — an agent
+// had told a host "you can attach it here in the chat", and there was no
+// way to). Only our own uploaded files are accepted, not arbitrary links:
+// the url has to be the https address the blob upload handed back.
+const MAX_FILES = 5;
+function cleanFiles(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list.slice(0, MAX_FILES)) {
+    const u = String(raw == null ? '' : raw).trim();
+    if (!/^https:\/\/[^\s"'<>]+$/i.test(u) || u.length > 600) continue;
+    out.push(u);
+  }
+  return out;
+}
+
+async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
   const text = String(rawText || '').replace(/\r/g, '').trim().slice(0, MAX_TEXT);
-  if (!text) throw userError('Write a message first.');
+  const files = cleanFiles(rawFiles);
+  if (!text && !files.length) throw userError('Write a message first.');
   const tickets = await chatTickets(sql, guestId);
 
   // WHICH CONVERSATION THIS BELONGS TO (owner, 22 Nov 2026: "do separate
@@ -416,7 +433,7 @@ async function send(sql, guestId, rawText, chatId = null) {
 
   // With a person: it goes on that request.
   if (current && ACTIVE.includes(current.status)) {
-    await support.appendUserMessage(sql, current, { body: text, actor: String(guestId), via: 'chat' });
+    await support.appendUserMessage(sql, current, { body: text, files, actor: String(guestId), via: 'chat' });
     return getThread(sql, guestId, { chatId: String(current.id) });
   }
 
@@ -473,7 +490,7 @@ async function send(sql, guestId, rawText, chatId = null) {
 // "Speak to an agent": a request with the conversation attached.
 // how: 'chat' (live chat here) or 'callback' (we phone them; phone = the
 // number to call, or the one on their account).
-async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {}) {
+async function handoff(sql, guestId, { note = '', how = 'chat', phone = '', about = undefined } = {}) {
   const tickets = await chatTickets(sql, guestId);
   // ONE REQUEST PER ISSUE, SO MORE THAN ONE AT A TIME (owner, 22 Nov 2026).
   //
@@ -506,12 +523,59 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {
 
   const lastHint = [...rows].reverse().find(r => r.role === 'assistant' && r.meta && r.meta.handoff);
   const category = (lastHint && lastHint.meta.handoff.category) || 'other';
-  const orderId = (lastHint && lastHint.meta.handoff.orderId) || null;
+
+  // WHICH BOOKING THIS IS ABOUT (owner, 22 Nov 2026).
+  //
+  // The assistant used to guess the booking from the conversation, and
+  // when it could not, the person who picked the request up asked for a
+  // confirmation code — which Aerva already had. So the chat asks before
+  // handing over, with a picker rather than a question, and the answer
+  // comes back here as `about`.
+  //
+  //   about = { orderId }            a stay, guest side or host side
+  //   about = { listingId }          a host's listing, not one stay
+  //   about = { none: true }         they said it is not about a booking
+  //   about = undefined              nobody has been asked yet
+  //
+  // A person with nothing to pick is never asked: the picker would be an
+  // empty list and a pointless step.
+  const opts = await support.requestOptions(sql, guestId);
+  const pickable = [].concat(opts.bookings || [], opts.hostBookings || [], opts.listings || []);
+  if (about === undefined && pickable.length) {
+    throw Object.assign(
+      userError('Before a person picks this up, tell us which booking it is about.', 409),
+      { needsBooking: true, options: opts }
+    );
+  }
+  const chose = about && typeof about === 'object' ? about : {};
+  let orderId = null, listingId = null;
+  if (!chose.none) {
+    const wantOrder = Number(chose.orderId) || 0;
+    const wantListing = Number(chose.listingId) || 0;
+    if (wantOrder) {
+      const ok = [].concat(opts.bookings || [], opts.hostBookings || []).some(o => Number(o.id) === wantOrder);
+      // Their own bookings only: the picker is a list of ids, and a list
+      // of ids is a thing to try other numbers in.
+      if (!ok) throw userError('That booking is not on your account.', 403);
+      orderId = wantOrder;
+      const row = [].concat(opts.bookings || [], opts.hostBookings || []).find(o => Number(o.id) === wantOrder);
+      listingId = row && row.listingId ? Number(row.listingId) : null;
+    } else if (wantListing) {
+      if (!(opts.listings || []).some(l => Number(l.id) === wantListing)) throw userError('That listing is not one of yours.', 403);
+      listingId = wantListing;
+    } else if (pickable.length) {
+      // Asked, and the answer was neither a booking nor "none".
+      orderId = (lastHint && lastHint.meta.handoff.orderId) || null;
+    }
+  }
+  // Nothing chosen and nothing to choose from: fall back to the
+  // assistant's own reading, as before.
+  if (!orderId && !listingId && !chose.none) orderId = (lastHint && lastHint.meta.handoff.orderId) || null;
   const firstUser = rows.find(r => r.role === 'user');
   const t = (d) => new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
   const transcript = rows.map(r => `[${t(r.created_at)}] ${r.role === 'user' ? 'Guest' : 'Assistant'}: ${String(r.body).replace(HANDOFF_RE, '').trim()}`).join('\n')
     + (extra ? `\n[${t(new Date())}] Guest: ${extra}` : '');
-  const ticket = await support.createChatRequest(sql, { guestId, category, orderId, callbackPhone, subject: (firstUser ? firstUser.body : extra).split('\n')[0], transcript });
+  const ticket = await support.createChatRequest(sql, { guestId, category, orderId, listingId, callbackPhone, subject: (firstUser ? firstUser.body : extra).split('\n')[0], transcript });
   if (extra) await sql`INSERT INTO support_chat_messages (guest_id, role, body) VALUES (${guestId}, 'user', ${extra})`;
   // SEPARATE CHAT PER ISSUE (owner, 22 Nov 2026: "do separate chat for
   // separate issues").

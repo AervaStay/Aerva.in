@@ -1500,14 +1500,24 @@ module.exports = async (req, res) => {
           const b = req.body || {};
           // chatId names the conversation it was typed in — one chat per
           // issue, so a reply has to go back to its own thread.
-          if (mode === 'supportChatSend') return res.status(200).json(await supportChat.send(sql, guestId, b.text, b.chatId == null ? null : String(b.chatId)));
-          return res.status(200).json(await supportChat.handoff(sql, guestId, { note: b.note, how: b.how === 'callback' ? 'callback' : 'chat', phone: typeof b.phone === 'string' ? b.phone : '' }));
+          if (mode === 'supportChatSend') return res.status(200).json(await supportChat.send(sql, guestId, b.text, b.chatId == null ? null : String(b.chatId), b.files));
+          // `about` is the booking the person picked before handing over
+          // (one of their own, a listing of theirs, or "not about a
+          // booking"). Absent, the server asks for it with a 409 that
+          // carries the list to choose from.
+          return res.status(200).json(await supportChat.handoff(sql, guestId, { note: b.note, how: b.how === 'callback' ? 'callback' : 'chat',
+            phone: typeof b.phone === 'string' ? b.phone : '',
+            about: b.about && typeof b.about === 'object' ? b.about : undefined }));
         } catch (err) {
           if (!err.isUserFacing) console.error(mode + ' failed:', err);
           // startNewRequest travels with the refusal, so the page can offer
           // the way forward as a button instead of printing an error.
           return res.status(err.isUserFacing ? err.status : 500).json(err.isUserFacing
-            ? { error: err.message, ...(err.startNewRequest ? { startNewRequest: true, ref: err.ref || null } : {}) }
+            ? { error: err.message,
+                ...(err.startNewRequest ? { startNewRequest: true, ref: err.ref || null } : {}),
+                // The page draws the picker from this rather than sending
+                // the person somewhere else to find a code.
+                ...(err.needsBooking ? { needsBooking: true, options: err.options || null } : {}) }
             : { error: 'Could not send this right now. Please try again in a few minutes.' });
         }
       }

@@ -794,6 +794,17 @@ async function members(sql, g) {
 }
 const isMember = async (sql, g, guestId) => Number(g.organiser_guest_id) === Number(guestId)
   || (await sql`SELECT 1 FROM group_claims WHERE group_id = ${g.id} AND guest_id = ${guestId} AND status = 'paid' LIMIT 1`).length > 0;
+// How many pay what, in words. The remainder sits on the LAST shares,
+// plural, so "each X (last share Y)" under-counts whenever more than one
+// share carries it — ₹14 over 4 is 3, 3, 4, 4, and the old sentence read
+// as ₹13 (owner, 22 Nov 2026). The money was never wrong; the sentence was.
+function shareWords(shares) {
+  const list = Array.isArray(shares) && shares.length ? shares : [0];
+  const lo = list[0], hi = list[list.length - 1];
+  if (lo === hi) return `${inr(lo)} each`;
+  const hiCount = list.filter(x => x === hi).length;
+  return `${list.length - hiCount} × ${inr(lo)} and ${hiCount} × ${inr(hi)}`;
+}
 async function tellMembers(sql, g, subject, title, html) {
   for (const p of (await members(sql, g)).values()) {
     await sendMail(p.email, subject, frame(esc(title), `<p>Hello ${esc(p.first || '')},</p>${html}<p>${stayLine(g)}</p>${button(groupLink(g.token), 'See the group')}`));
@@ -864,7 +875,7 @@ async function addGuests(sql, razorpay, { token, guestId, places }) {
   const paid = sum(claims.filter(c => c.status === 'paid' && (c.kind === 'places' || c.kind === 'topup')).map(c => shareAmount(c, depositOf(g))));
   const r = repriceShares(g, { total: Math.max(0, total - dep), newPlaces: N, paidSeats, paid });
   if (!r) throw userError('The stay could not be priced for that many guests. Please raise a request in the Resolution Center (Help → Raise a request).');
-  const text = `Guest${k === 1 ? '' : 's'} added — now ${N} places, ${inr(r.perPlace)} each${r.lastPlace !== r.perPlace ? ` (last place ${inr(r.lastPlace)})` : ''}. The whole stay is ${inr(total)} for ${N} guests.${r.topup ? ` The places already paid now owe a balance of ${inr(r.topup)}, which anyone in the group can pay.` : ''}`;
+  const text = `Guest${k === 1 ? '' : 's'} added — now ${N} shares, ${shareWords(r.shares)}. The whole stay is ${inr(total)} for ${N} guests.${r.topup ? ` The places already paid now owe a balance of ${inr(r.topup)}, which anyone in the group can pay.` : ''}`;
   const notice = JSON.stringify([{ at: new Date().toISOString(), text }]);
   const stay = JSON.stringify({ input, detail: d });
   const got = atDecision
@@ -886,7 +897,7 @@ async function addGuests(sql, razorpay, { token, guestId, places }) {
   const fresh = await load(sql, { id: g.id });
   await logAudit(sql, { action: 'group_guests_added', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'group_booking', targetId: g.id,
     metadata: { added: k, places: N, before: g.places, total, totalBefore: g.total, shares: r.shares, topup: r.topup, paid, paidSeats, priceVersion: versionOf(fresh), atDecision } });
-  await tellMembers(sql, fresh, `Guest added — now ${N} places, ${inr(r.perPlace)} each`, 'A guest was added to your group',
+  await tellMembers(sql, fresh, `Guest added — now ${N} shares, ${shareWords(r.shares)}`, 'A guest was added to your group',
     `<p>${esc(text)}</p>${atDecision ? `<p>The group is open again for ${ADD_WINDOW_MINUTES} minutes so the new place${k === 1 ? '' : 's'} can be paid. The place is not held until the last payment; anything still unpaid then is for ${esc(g.organiser_first_name || 'the organiser')} to pay within 30 minutes.</p>` : '<p>The place is not held until the last payment.</p>'}`);
   return Object.assign(await status(sql, razorpay, g.token, guestId), { added: k });
 }
@@ -1235,7 +1246,7 @@ async function publicPreview(sql, token) {
   const l = (await sql`SELECT property_name, city, cover_photo_url FROM listings WHERE id = ${g.listing_id}`)[0] || {};
   return { token: g.token, status: g.status, organiserFirstName: g.organiser_first_name || null,
     stay: { name: l.property_name || g.stay.detail.suite, city: l.city || null, photo: l.cover_photo_url || null, arrival: dateStr(g.arrival), departure: dateStr(g.departure), nights: g.stay.detail.nights },
-    places: g.places, perPlace: g.shares[0], lastPlace: g.shares[g.shares.length - 1], deposit: depositOf(g),
+    places: g.places, perPlace: g.shares[0], lastPlace: g.shares[g.shares.length - 1], shares: g.shares, deposit: depositOf(g),
     ...(await (async () => {
       if (!(await addReady(sql))) return {};
       const held = new Set((await sql`SELECT seat FROM group_seats WHERE group_id = ${g.id}`).map(r => Number(r.seat)));

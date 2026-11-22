@@ -1536,7 +1536,14 @@
         </div>
         <div class="inbox-input-row" id="supportInputRow">
           <p id="supportHint" class="support-hint" hidden></p>
+          <!-- An agent can ask for a photo, so there has to be a way to
+               send one (owner, 22 Nov 2026: "where to attach?"). -->
+          <div class="sup-files-picked" id="supportPicked" hidden></div>
           <div style="display:flex; gap:8px; align-items:flex-end;">
+            <input type="file" id="supportFileInput" accept="image/*,.pdf" multiple hidden>
+            <button type="button" class="sup-attach" id="supportAttachBtn" aria-label="Attach a photo or document">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l9.2-9.1a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.1a1.8 1.8 0 0 1-2.6-2.6l8.5-8.4"/></svg>
+            </button>
             <textarea id="supportInput" rows="1" maxlength="1000" placeholder="Ask about a booking, payment, refund or hosting…"></textarea>
             <button type="button" class="pill-search-submit" id="supportSendBtn" aria-label="Send" style="flex:0 0 auto; width:44px; height:44px;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 5l7 7-7 7"/></svg>

@@ -167,20 +167,37 @@ const button = (href, label) => `<p style="margin:20px 0;"><a href="${href}" sty
 async function requestOptions(sql, guestId) {
   const me = (await sql`SELECT id, host_id, phone, email FROM guests WHERE id = ${guestId}`)[0];
   if (!me) throw userError('Please log in again.', 401);
+  // EVERY REQUEST CARRIES ITS BOOKING (owner, 22 Nov 2026, after an agent
+  // had to ask a host "which booking is the held payout for — the
+  // confirmation code or the dates?"). Aerva already knows. So the picker
+  // is given enough to be recognised at a glance — the amount, who the
+  // other person is, and which stay is holding money — and the answer
+  // comes back as a real id rather than something to interpret.
   const asGuest = await sql`
-    SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.confirmation_code
+    SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.confirmation_code, o.total, o.listing_id
     FROM orders o WHERE o.guest_id = ${guestId}
     ORDER BY o.arrival DESC, o.id DESC LIMIT 25`;
-  let asHost = [], listings = [];
+  let asHost = [], listings = [], held = new Map();
   if (me.host_id) {
     asHost = await sql`
-      SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.confirmation_code
+      SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.confirmation_code, o.total, o.listing_id,
+             COALESCE(NULLIF(btrim(o.guest_first_name || ' ' || COALESCE(o.guest_last_name, '')), ''), o.guest_email) AS other_name
       FROM orders o JOIN listings l ON l.id = o.listing_id
       WHERE l.host_id = ${me.host_id}
       ORDER BY o.arrival DESC, o.id DESC LIMIT 25`;
     listings = await sql`SELECT id, property_name, status FROM listings WHERE host_id = ${me.host_id} AND status <> 'removed' ORDER BY id DESC LIMIT 50`;
+    // Which of those stays is holding the host's money, and why — read
+    // from the same place the payout itself reads it, so the chat and the
+    // Earnings page can never disagree.
+    try {
+      held = await require('./_checkin-promise').payoutHolds(sql, asHost.map(o => o.id));
+    } catch (err) { held = new Map(); }
   }
-  const b = (o) => ({ id: o.id, name: o.suite_name, arrival: o.arrival, departure: o.departure, status: o.status, code: o.confirmation_code || null });
+  const b = (o) => ({ id: o.id, name: o.suite_name, arrival: o.arrival, departure: o.departure, status: o.status,
+                      code: o.confirmation_code || null, listingId: o.listing_id || null,
+                      total: o.total == null ? null : Math.round(Number(o.total)),
+                      otherName: o.other_name || null,
+                      payoutHeld: held.get(Number(o.id)) || null });
   return {
     isHost: !!me.host_id, hasPhone: !!(me.phone && String(me.phone).trim()), phone: me.phone ? String(me.phone).trim() : null, email: me.email || null,
     bookings: asGuest.map(b), hostBookings: asHost.map(b),
@@ -292,22 +309,29 @@ async function createRequest(sql, { guestId, category, subject, description, ord
 // whole conversation so far comes with it (via 'chat-transcript'), so the
 // team never asks the person to repeat themselves. A booking is linked only
 // if it is the person's own (as guest, or at their listing as host).
-async function createChatRequest(sql, { guestId, category, subject, transcript, orderId = null, callbackPhone = null }) {
+async function createChatRequest(sql, { guestId, category, subject, transcript, orderId = null, listingId = null, callbackPhone = null }) {
   if (!CATEGORIES[category]) category = 'other';
   const me = (await sql`SELECT id, name, email, host_id, deleted_at FROM guests WHERE id = ${guestId}`)[0];
   if (!me || me.deleted_at) throw userError('Please log in again.', 401);
   const recent = await countRecentAttempts(sql, { action: 'support_request_created', windowMinutes: 24 * 60, byActor: String(guestId) });
   if (recent >= MAX_NEW_PER_DAY) throw userError('You have raised several requests today. Please keep writing here on the open one.', 429);
-  let oid = null, role = HOST_CATEGORIES.includes(category) && me.host_id ? 'host' : 'guest';
+  let oid = null, lid = null, role = HOST_CATEGORIES.includes(category) && me.host_id ? 'host' : 'guest';
   if (orderId) { const r = await bookingRole(sql, me, Number(orderId)); if (r) { oid = Number(orderId); role = r; } }
+  // A host's request about a listing rather than one stay (the picker's
+  // "It is about the listing, not one stay"). Checked against their own
+  // listings, never taken on trust.
+  if (listingId && me.host_id) {
+    const mine = await sql`SELECT id FROM listings WHERE id = ${Number(listingId)} AND host_id = ${me.host_id}`;
+    if (mine.length) { lid = Number(listingId); if (!oid) role = 'host'; }
+  }
   let subj = clean(subject, 80);
   if (subj.length < SUBJECT_MIN) subj = CATEGORIES[category].label;
   const text = clean(transcript, BODY_MAX) || '(no messages)';
   let ticket;
   for (let i = 0; i < 20 && !ticket; i++) {
     ticket = (await sql`
-      INSERT INTO support_tickets (ref, guest_id, role, category, subject, order_id, callback_phone, last_user_message_at, channel)
-      VALUES (${randomRef()}, ${me.id}, ${role}, ${category}, ${subj}, ${oid}, ${callbackPhone}, now(), 'chat')
+      INSERT INTO support_tickets (ref, guest_id, role, category, subject, order_id, listing_id, callback_phone, last_user_message_at, channel)
+      VALUES (${randomRef()}, ${me.id}, ${role}, ${category}, ${subj}, ${oid}, ${lid}, ${callbackPhone}, now(), 'chat')
       ON CONFLICT (ref) DO NOTHING RETURNING *`)[0];
   }
   if (!ticket) throw new Error('could not draw a free reference number');
@@ -836,7 +860,10 @@ async function adminGet(sql, id) {
   }
   return { ticket: { ...t, categoryLabel: (CATEGORIES[t.category] || {}).label || t.category }, messages: msgs, statuses: STATUS_LABELS,
            caseNotes, caseRecord: caseNotes[0] || null, conduct: CONDUCT, otherParty: !!(t.order_id || t.listing_id), bookings, actions, host,
-           horizon: horizon(t, actions, host),
+           horizon: horizon(t, actions, host, caseNotes),
+           // Why this is stuck and how to clear it, from the causes
+           // actually recorded against the booking (_remedy.js).
+           remedy: await require('./_remedy').remedyFor(sql, t, { actions, host }),
            hostThread: hostThread.map(m => ({ id: m.id, from: m.sender_type, text: m.display_text, at: m.created_at,
              audience: m.audience || 'both', photos: m.photo_urls || [] })) };
 }
@@ -1418,7 +1445,10 @@ async function recordHostReply(sql, { id, reply, noAnswer, adminEmail = 'admin',
 // "This is not clear to me").
 const STAGES = [
   { key: 'raised',    label: 'Raised',                 waiting: 'Just raised' },
-  { key: 'assigned',  label: 'With a representative',  waiting: 'Waiting to be picked up' },
+  // The waiting wording has to say that somebody HAS it and has not done
+  // their part. "Waiting to be picked up" is only true before anyone is
+  // assigned, and that case carries a label of its own below.
+  { key: 'assigned',  label: 'With a representative',  waiting: 'With a representative — nothing done yet' },
   { key: 'host',      label: 'Host asked',             waiting: 'Waiting on the host step' },
   { key: 'reviewer',  label: 'With a reviewer',        waiting: 'Waiting for a reviewer' },
   { key: 'admin',     label: 'With a super admin',     waiting: 'Waiting for a super admin' },
@@ -1428,7 +1458,7 @@ const STAGES = [
 ];
 const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund'];
 
-function horizon(t, acts, host) {
+function horizon(t, acts, host, notes) {
   const a = Array.isArray(acts) ? acts : [];
   const live = a.filter(x => !['withdrawn', 'rejected'].includes(x.status));
   const money = live.filter(x => MONEY.includes(x.kind));
@@ -1442,10 +1472,32 @@ function horizon(t, acts, host) {
   // Who has it. Assignment may not have been run yet, in which case the
   // stage says so plainly rather than inventing a name.
   const who = t.assigned_to_email || null;
+  // BEING ASSIGNED IS NOT THE SAME AS HAVING DONE IT (owner, 22 Nov 2026:
+  // "CR is yet to take action - however it says it is done").
+  //
+  // This stage used to go green the moment a name was attached. So a
+  // request nobody had looked at read "With a representative · DONE", and
+  // because nothing was left marked as current, the line below it moved on
+  // to "Waiting for a reviewer · DO THIS NEXT" — pointing at a reviewer
+  // who had nothing to review, while the work actually sat with the
+  // representative. A representative's part is done when they have written
+  // the case record or put an action up for review; until then this is
+  // where the request is.
+  // What counts as having acted: written the case record, put an action up
+  // for review, or settled the host question — asking the host, or ruling
+  // that no host is needed, is the representative's work too.
+  const wrote = Array.isArray(notes) && notes.length > 0;
+  const proposed = live.length > 0;
+  const settledHost = !!(host && host.answered);
+  const acted = wrote || proposed || settledHost;
   // The label itself changes, because "waiting to be assigned" and "with
   // Priya" are different answers to "where is this?" (owner, 14 Nov 2026).
   out.push({ key: 'assigned', label: who ? 'With a representative' : 'Waiting to be assigned',
-             state: who ? 'done' : 'now', note: who || 'Nobody has picked this up yet', at: at(t.assigned_at) });
+             state: who && acted ? 'done' : 'now',
+             note: !who ? 'Nobody has picked this up yet'
+                 : acted ? who
+                 : `${who} has it — no case record written and nothing proposed yet`,
+             at: at(t.assigned_at) });
 
   // The host step only exists on a request about a booking. Its LABEL moves
   // with its state as well: "Host asked · Not decided yet" is a plain

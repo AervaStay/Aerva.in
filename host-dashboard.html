@@ -377,6 +377,10 @@
     background:none; border:none; text-decoration:underline; font-size:14px;
     color:#1c1a17; cursor:pointer; padding:0; white-space:nowrap; flex:0 0 auto;
   }
+  .alias-toggle{display:flex; gap:10px; align-items:flex-start; cursor:pointer; margin:0 0 14px;}
+  .alias-toggle input{margin-top:3px; width:18px; height:18px; flex:0 0 auto; cursor:pointer;}
+  .alias-toggle strong{display:block; font-weight:600; font-size:14px;}
+  .alias-hint{display:block; font-size:12.5px; opacity:0.7; margin:2px 0 0;}
   .settings-edit-form{padding:0 0 16px; border-bottom:1px solid #e0d5c0; display:none;}
   .settings-edit-form:last-child{border-bottom:none;}
   .settings-edit-actions{display:flex; gap:8px; margin-top:4px;}
@@ -1172,6 +1176,40 @@
             <button type="button" class="settings-cancel-btn" data-cancel-target="profileNameEditForm">Cancel</button>
           </div>
           <p class="profile-save-msg" id="profileNameMsg"></p>
+        </div>
+
+        <!-- WHAT GUESTS CALL YOU (owner, 22 Nov 2026: "Ask host if they
+             want to use Alias ... By Default, it should be Alias").
+             The toggle starts ON for everybody, so a host who never opens
+             this page is still not showing their surname to strangers.
+             The real name stays exactly as it is — Aerva, payouts and the
+             agreement all go on using it. -->
+        <div class="settings-row">
+          <div class="settings-row-main">
+            <div class="settings-row-label">What guests call you</div>
+            <div class="settings-row-value" id="profileAliasDisplay">Loading…</div>
+            <div class="settings-row-value" style="font-size:13px; margin-top:2px; opacity:0.7;">Aerva always keeps your real name for payouts, PAN and your agreement.</div>
+          </div>
+          <button type="button" class="settings-edit-link" data-edit-target="profileAliasEditForm">Edit</button>
+        </div>
+        <div class="settings-edit-form" id="profileAliasEditForm">
+          <label class="alias-toggle" for="profileUseAlias">
+            <input type="checkbox" id="profileUseAlias" checked>
+            <span>
+              <strong>Show a different name to guests</strong>
+              <span class="alias-hint">Off: guests browsing a listing see your full name.</span>
+            </span>
+          </label>
+          <div class="field" id="profileAliasField">
+            <label for="profileAlias">The name guests see</label>
+            <input type="text" id="profileAlias" maxlength="60" placeholder="Leave empty to use your first name">
+            <p class="alias-hint" id="profileAliasPreview"></p>
+          </div>
+          <div class="settings-edit-actions">
+            <button type="button" class="settings-save-btn" id="profileAliasSaveBtn">Save</button>
+            <button type="button" class="settings-cancel-btn" data-cancel-target="profileAliasEditForm">Cancel</button>
+          </div>
+          <p class="profile-save-msg" id="profileAliasMsg"></p>
         </div>
 
         <div class="settings-row">
@@ -2195,12 +2233,24 @@
     const phoneVal = v.hostPhone || gp.phone || '';
     document.getElementById('profileNameDisplay').textContent = nameVal || 'Not provided';
     document.getElementById('profileName').value = nameVal;
+    // What guests call you. The toggle reads ON unless the host has turned
+    // it off, which is also how it behaves before the database update runs.
+    hostProfileName = nameVal;
+    const useAlias = v.useAlias !== false;
+    const aliasVal = v.alias || '';
+    document.getElementById('profileUseAlias').checked = useAlias;
+    document.getElementById('profileAlias').value = aliasVal;
+    const firstWord = String(nameVal || '').trim().split(/\s+/).filter(Boolean)[0] || '';
+    document.getElementById('profileAliasDisplay').textContent = useAlias
+      ? (aliasVal || firstWord || 'Your first name')
+      : (nameVal || 'Not provided') + ' (your full name)';
+    syncAliasForm();
     document.getElementById('profilePhoneDisplay').textContent = phoneVal || 'Not provided';
     document.getElementById('profilePhone').value = phoneVal;
     renderPhoneVerified(v);
     document.getElementById('profileEmailValue').textContent = gp.email || hostEmail || '—';
     // Collapse every edit form back closed on a fresh data load.
-    ['profileNameEditForm', 'profilePhoneEditForm', 'profilePhoneVerifyForm'].forEach(id => {
+    ['profileNameEditForm', 'profileAliasEditForm', 'profilePhoneEditForm', 'profilePhoneVerifyForm'].forEach(id => {
       document.getElementById(id).style.display = 'none';
     });
 
@@ -2756,6 +2806,51 @@
     this.textContent = 'Save';
   });
 
+  // ---- What guests call you ----
+  // The alias box only matters while the toggle is on, and the preview
+  // says what a guest will actually read — including the first-name
+  // fallback, so "leave it empty" is a visible choice rather than a guess.
+  function aliasPreviewText(){
+    const on = document.getElementById('profileUseAlias').checked;
+    const alias = document.getElementById('profileAlias').value.trim();
+    const real = (document.getElementById('profileName').value || hostProfileName || '').trim();
+    const first = real.split(/\s+/).filter(Boolean)[0] || 'your first name';
+    return on ? 'Guests will see: ' + (alias || first) : 'Guests will see your full name: ' + (real || 'your name');
+  }
+  function syncAliasForm(){
+    const on = document.getElementById('profileUseAlias').checked;
+    document.getElementById('profileAliasField').style.display = on ? '' : 'none';
+    document.getElementById('profileAliasPreview').textContent = aliasPreviewText();
+  }
+  document.getElementById('profileUseAlias').addEventListener('change', syncAliasForm);
+  document.getElementById('profileAlias').addEventListener('input', syncAliasForm);
+  document.getElementById('profileAliasSaveBtn').addEventListener('click', async function(){
+    const msgEl = document.getElementById('profileAliasMsg');
+    msgEl.style.display = 'none';
+    const useAlias = document.getElementById('profileUseAlias').checked;
+    const alias = document.getElementById('profileAlias').value.trim();
+    this.disabled = true; this.textContent = 'Saving…';
+    try{
+      const res = await fetch(API_BASE + '/api/host-listings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionToken },
+        body: JSON.stringify({ hostAlias: { useAlias, alias } })
+      });
+      const data = await res.json();
+      if(res.ok){
+        document.getElementById('profileAliasEditForm').style.display = 'none';
+        loadListings();
+      } else {
+        msgEl.textContent = data.error || 'Something went wrong. Please try again.';
+        msgEl.style.color = '#a3402f'; msgEl.style.display = 'block';
+      }
+    } catch(err){
+      msgEl.textContent = 'Something went wrong. Please try again.';
+      msgEl.style.color = '#a3402f'; msgEl.style.display = 'block';
+    }
+    this.disabled = false; this.textContent = 'Save';
+  });
+
   document.getElementById('profilePhoneSaveBtn').addEventListener('click', async function(){
     const msgEl = document.getElementById('profilePhoneMsg');
     msgEl.style.display = 'none';
@@ -2882,6 +2977,7 @@
   // Email in particular was read from a localStorage key that only
   // guest-login.html ever writes, so logging in through the main site
   // left it blank. The profile API is the one source that always knows.
+  var hostProfileName = '';   // var, so the settings loader can set it before this line is reached
   function renderPersonalDetails(){
     const p = currentGuestProfile;
     if(!p) return;
