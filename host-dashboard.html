@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23a"></script>
+<script src="aerva-theme.js?v=2026-11-23b"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Collection — Aerva</title>
 <script src="aerva-env.js?v=2026-10-09b"></script>
@@ -1263,6 +1263,21 @@
           <span class="settings-row-value" style="opacity:0.5; font-size:13.5px;">Can't be changed here</span>
         </div>
       </div>
+
+      <!-- Light or black (aerva-theme.js), the same choice as Account
+           Settings on the main site. Kept on this device. -->
+      <div id="profileThemeSection" style="margin-top:28px; padding-top:18px; border-top:1px solid #ece4d8;">
+        <div style="font-size:12px; letter-spacing:0.14em; text-transform:uppercase; color:#8a6c39; margin-bottom:6px;">Appearance</div>
+        <p style="font-size:13px; color:#6e675d; line-height:1.6; margin:0;">Choose how Aerva looks on this device. Photos keep their colours.</p>
+        <div id="profileThemeBox"></div>
+      </div>
+      <script>
+        (function(){
+          var box = document.getElementById('profileThemeBox');
+          if(window.AervaTheme) window.AervaTheme.mount(box);
+          else document.getElementById('profileThemeSection').style.display = 'none';
+        })();
+      </script>
 
       <div id="accountControls" style="margin-top:28px; padding-top:18px; border-top:1px solid #ece4d8;">
         <div style="font-size:12px; letter-spacing:0.14em; text-transform:uppercase; color:#8a6c39; margin-bottom:10px;">Account</div>
