@@ -35,6 +35,10 @@ const HISTORY = 24;                          // earlier messages the assistant s
 const SITE = 'https://aerva.in';
 const userError = (message, status = 400) => Object.assign(new Error(message), { isUserFacing: true, status });
 const ACTIVE = ['open', 'in_progress', 'waiting_on_you'];
+// Separate issues get separate requests, so a guest can hold more than one
+// at a time. This is the ceiling, not a target: past it the chat would be a
+// queue of its own rather than a way to get one thing sorted.
+const MAX_OPEN_REQUESTS = 5;
 
 // ---------------------------------------------------------------- what the assistant knows
 
@@ -176,8 +180,31 @@ const HANDOFF_RE = /\[\[HANDOFF:([a-z_]+)(?:\|(\d+))?\]\]/i;
 
 // ---------------------------------------------------------------- state
 
+// The booking's name comes along because a request row has to say which
+// stay it is about — "Refund not received" on its own does not, for someone
+// with two bookings (owner, 22 Nov 2026: the split Messages list).
 async function chatTickets(sql, guestId) {
-  return await sql`SELECT * FROM support_tickets WHERE guest_id = ${guestId} AND COALESCE(to_jsonb(support_tickets)->>'channel', 'web') = 'chat' ORDER BY id DESC LIMIT 10`;
+  return await sql`SELECT t.*, o.suite_name, o.confirmation_code, l.property_name FROM support_tickets t
+                     LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN listings l ON l.id = t.listing_id
+                    WHERE t.guest_id = ${guestId} AND COALESCE(to_jsonb(t)->>'channel', 'web') = 'chat'
+                    ORDER BY t.id DESC LIMIT 25`;
+}
+const subjectOf = (t) => String((t && t.subject) || '').trim() || 'Support request';
+const aboutOf = (t) => (t && (t.property_name || t.suite_name)) || null;
+const unseenOn = (t) => !!(t && t.last_support_message_at
+  && (!t.user_last_seen_at || new Date(t.last_support_message_at) > new Date(t.user_last_seen_at)));
+
+// When a request closes itself, in real time rather than in prose.
+//
+// The clock runs in one state only — waiting on the guest (support.js,
+// WAITING_ON_GUEST) — so a request sitting in Aerva's own queue never
+// closes itself however long it waits. Null means nothing is counting down,
+// and the pinned strip says so.
+function closesAtOf(t) {
+  if (!t || t.status !== support.WAITING_ON_GUEST) return null;
+  const from = t.last_support_message_at || t.updated_at || t.created_at;
+  if (!from) return null;
+  return new Date(new Date(from).getTime() + support.AUTO_CLOSE_DAYS * 86400e3).toISOString();
 }
 function modeOf(t) {
   if (!t) return 'ai';
@@ -217,26 +244,48 @@ async function list(sql, guestId) {
     const c = byTicket.get(Number(t.id));
     const l = await last(t.id);
     chats.push({
-      chatId: String(t.id), ref: t.ref, subject: t.subject, category: t.category,
+      chatId: String(t.id), ref: t.ref, subject: subjectOf(t), category: t.category,
+      categoryLabel: (support.CATEGORIES[t.category] || {}).label || t.category || null,
+      about: aboutOf(t),
       status: t.status, statusLabel: support.STATUS_LABELS[t.status] || t.status,
       open: support.OPEN_STATUSES.includes(t.status),
+      closed: support.CLOSED_STATUSES.includes(t.status),
+      // Whose move it is, so a row can say it without the reader working it
+      // out from the status name.
+      waitingOnYou: t.status === support.WAITING_ON_GUEST,
+      unread: unseenOn(t),
+      openedAt: t.created_at,
+      closedAt: support.CLOSED_STATUSES.includes(t.status) ? (t.closed_at || t.resolved_at || t.updated_at) : null,
+      closesAt: closesAtOf(t),
       orderId: t.order_id || null,
       messages: c ? c.n : 0,
       lastAt: c ? c.last_at : t.created_at,
-      preview: l ? String(l.body).slice(0, 120) : ''
+      preview: previewOf(l ? l.body : '')
     });
   }
   if (draft) {
     const l = await last(null);
     chats.unshift({
-      chatId: 'new', ref: null, subject: 'New request', category: null,
-      status: 'draft', statusLabel: 'Not raised yet', open: true, orderId: null,
-      messages: draft.n, lastAt: draft.last_at, preview: l ? String(l.body).slice(0, 120) : ''
+      chatId: 'new', ref: null, subject: 'New request', category: null, categoryLabel: null, about: null,
+      status: 'draft', statusLabel: 'Not raised yet', open: true, closed: false, waitingOnYou: false,
+      unread: false, openedAt: draft.last_at, closedAt: null, closesAt: null, orderId: null,
+      messages: draft.n, lastAt: draft.last_at, preview: previewOf(l ? l.body : '')
     });
   }
   chats.sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
-  return { chats };
+  // The counts the filter buttons carry. Worked out here, over every chat,
+  // rather than in the browser over whatever subset it happens to hold.
+  const filterCounts = {
+    all: chats.length,
+    open: chats.filter(c => c.open).length,
+    closed: chats.filter(c => c.closed).length,
+    unread: chats.filter(c => c.unread).length
+  };
+  return { chats, counts: filterCounts };
 }
+
+// A row shows the last thing said, not the machine tag inside it.
+const previewOf = (body) => String(body || '').replace(HANDOFF_RE, '').replace(/\s+/g, ' ').trim().slice(0, 120);
 
 // One conversation. chatId is a ticket id, or 'new' for the draft that has
 // not been raised yet. Without one, the newest chat opens — which is what
@@ -284,8 +333,34 @@ async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) 
     canAskAgent,
     accountPhone: phoneRow && phoneRow.phone ? String(phoneRow.phone).trim() : null,
     callbackPhone: current && current.callback_phone ? current.callback_phone : null,
-    ticket: current ? { ref: current.ref, status: current.status, statusLabel: support.STATUS_LABELS[current.status] || current.status,
-                        autoCloseAt: current.status === 'resolved' && current.resolved_at ? new Date(new Date(current.resolved_at).getTime() + support.FEEDBACK_HOURS * 3600e3).toISOString() : null } : null,
+    // Which conversation this is, so a reply typed here goes back to this
+    // one and not to whichever request happens to be newest.
+    chatId: current ? String(current.id) : 'new',
+    ticket: current ? {
+      ref: current.ref,
+      subject: subjectOf(current),
+      about: aboutOf(current),
+      category: current.category || null,
+      categoryLabel: (support.CATEGORIES[current.category] || {}).label || current.category || null,
+      status: current.status,
+      statusLabel: support.STATUS_LABELS[current.status] || current.status,
+      open: support.OPEN_STATUSES.includes(current.status),
+      // Closed means closed: the composer goes away and a new request is
+      // the only way on (owner, 21 Nov 2026).
+      messagingClosed: support.CLOSED_STATUSES.includes(current.status),
+      waitingOnYou: current.status === support.WAITING_ON_GUEST,
+      // Already answered "is it sorted?" — so the card stops asking. Said
+      // "not yet" leaves the request closed (applyFeedback), and without
+      // this the question came straight back.
+      feedbackGiven: !!current.feedback_at,
+      openedAt: current.created_at,
+      closedAt: support.CLOSED_STATUSES.includes(current.status) ? (current.closed_at || current.resolved_at || current.updated_at) : null,
+      // Counting down only while it is the guest's move; null otherwise.
+      closesAt: closesAtOf(current),
+      autoCloseDays: support.AUTO_CLOSE_DAYS,
+      warnDays: support.AUTO_CLOSE_WARN_DAYS,
+      autoCloseAt: current.status === 'resolved' && current.resolved_at ? new Date(new Date(current.resolved_at).getTime() + support.FEEDBACK_HOURS * 3600e3).toISOString() : null
+    } : null,
     messages: items
   };
 }
@@ -309,16 +384,40 @@ async function summary(sql, guestId) {
 
 // ---------------------------------------------------------------- sending
 
-async function send(sql, guestId, rawText) {
+async function send(sql, guestId, rawText, chatId = null) {
   const text = String(rawText || '').replace(/\r/g, '').trim().slice(0, MAX_TEXT);
   if (!text) throw userError('Write a message first.');
   const tickets = await chatTickets(sql, guestId);
-  const current = tickets.find(t => t.status !== 'closed') || null;
 
-  // With a person: it goes on the request (a resolved one opens again).
-  if (current && (ACTIVE.includes(current.status) || current.status === 'resolved')) {
+  // WHICH CONVERSATION THIS BELONGS TO (owner, 22 Nov 2026: "do separate
+  // chat for separate issues").
+  //
+  // The page names the chat it was typed in. Before this, a reply went to
+  // whichever request happened to be newest and still open — so an answer
+  // about the keys could land on the refund request, which is exactly the
+  // muddle the split list is meant to end. 'new' means the draft the
+  // assistant is holding; no name at all keeps the old behaviour for
+  // anything still calling this the pinned-card way.
+  const named = chatId && chatId !== 'new'
+    ? (tickets.find(t => String(t.id) === String(chatId)) || null)
+    : null;
+  if (chatId && chatId !== 'new' && !named) throw userError('That request could not be found on your account.', 404);
+  const current = chatId === 'new' ? null : (named || tickets.find(t => t.status !== 'closed') || null);
+
+  // A closed request takes no more messages — including a resolved one,
+  // which is in the closed group. Said once, here, with the way forward in
+  // the same breath, so the page can show a button rather than an error.
+  if (current && support.CLOSED_STATUSES.includes(current.status)) {
+    throw Object.assign(
+      userError(`${current.ref} is closed, so it cannot take new messages. Raise a new request — mention ${current.ref} and whoever picks it up will see this history.`, 409),
+      { startNewRequest: true, ref: current.ref }
+    );
+  }
+
+  // With a person: it goes on that request.
+  if (current && ACTIVE.includes(current.status)) {
     await support.appendUserMessage(sql, current, { body: text, actor: String(guestId), via: 'chat' });
-    return getThread(sql, guestId);
+    return getThread(sql, guestId, { chatId: String(current.id) });
   }
 
   // With the assistant.
@@ -335,8 +434,13 @@ async function send(sql, guestId, rawText) {
   try {
     const ctx = await personContext(sql, guestId);
     // Earlier conversation (since the last hand-over), alternating roles as the API needs.
+    // Only the draft — the rows no request has claimed yet. handoff()
+    // stamps everything it takes with its ticket id, so "ticket_id IS
+    // NULL" is this issue and nothing else. Reading by timestamp instead
+    // let a finished issue's messages sit in the context of the next one,
+    // which is how the assistant came to describe the wrong booking.
     const hist = (await sql`SELECT role, body FROM support_chat_messages WHERE guest_id = ${guestId} AND role IN ('user', 'assistant')
-                            AND created_at > COALESCE((SELECT max(created_at) FROM support_chat_messages WHERE guest_id = ${guestId} AND role = 'system' AND ticket_id IS NOT NULL), 'epoch')
+                            AND ticket_id IS NULL
                             ORDER BY created_at DESC, id DESC LIMIT ${HISTORY}`).reverse();
     const messages = [];
     for (const h of hist) {
@@ -361,7 +465,9 @@ async function send(sql, guestId, rawText) {
     handoff = { category: 'other', orderId: null, assistantDown: true };
   }
   await sql`INSERT INTO support_chat_messages (guest_id, role, body, meta) VALUES (${guestId}, 'assistant', ${reply}, ${JSON.stringify(handoff ? { handoff } : {})}::jsonb)`;
-  return getThread(sql, guestId);
+  // The draft, not "every message this person ever sent": these rows are
+  // unstamped, so that is the conversation they are in.
+  return getThread(sql, guestId, { chatId: 'new' });
 }
 
 // "Speak to an agent": a request with the conversation attached.
@@ -369,9 +475,20 @@ async function send(sql, guestId, rawText) {
 // number to call, or the one on their account).
 async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {}) {
   const tickets = await chatTickets(sql, guestId);
-  const open = tickets.find(t => ACTIVE.includes(t.status));
-  if (open) return getThread(sql, guestId);                    // already with a person
-  const state = await getThread(sql, guestId, { markSeen: false });
+  // ONE REQUEST PER ISSUE, SO MORE THAN ONE AT A TIME (owner, 22 Nov 2026).
+  //
+  // This used to hand back the existing conversation whenever anything was
+  // open: a guest waiting on a refund could not report that the keys did
+  // not work. Separate issues get separate requests, so a live one is no
+  // longer a reason to refuse. The cap is only there so the chat cannot be
+  // turned into a queue of its own.
+  const liveCount = tickets.filter(t => ACTIVE.includes(t.status)).length;
+  if (liveCount >= MAX_OPEN_REQUESTS) {
+    throw userError(`You already have ${liveCount} requests open with us. Please carry on in one of those, or wait until one is closed before raising another.`, 409);
+  }
+  // Judged on the draft alone — the issue they are describing now, not
+  // whatever is still running on another request.
+  const state = await getThread(sql, guestId, { markSeen: false, chatId: 'new' });
   if (!state.canAskAgent) throw userError('Please describe your issue to the assistant first — if it cannot sort it out, you can then speak to an agent.', 409);
   let callbackPhone = null;
   if (how === 'callback') {
@@ -379,9 +496,12 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {
     callbackPhone = typed ? normalizeToE164(typed) : (state.accountPhone ? normalizeToE164(state.accountPhone) || state.accountPhone : null);
     if (!callbackPhone) throw userError(typed ? 'Enter a valid phone number, with the country code if it is not an Indian number.' : 'Enter the number we should call you on.');
   }
-  const since = (await sql`SELECT max(created_at) AS at FROM support_chat_messages WHERE guest_id = ${guestId} AND role = 'system' AND ticket_id IS NOT NULL`)[0].at;
+  // The transcript that goes to the team is this issue's: the unstamped
+  // rows. The old "everything since the last hand-over" window picked up
+  // by timestamp, which with two issues running at once attached the wrong
+  // conversation to the request.
   const rows = (await sql`SELECT role, body, meta, created_at FROM support_chat_messages WHERE guest_id = ${guestId} AND role IN ('user', 'assistant')
-                          AND created_at > COALESCE(${since}::timestamptz, 'epoch') ORDER BY created_at DESC, id DESC LIMIT 30`).reverse();
+                          AND ticket_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 30`).reverse();
   const extra = String(note || '').trim().slice(0, MAX_TEXT);
 
   const lastHint = [...rows].reverse().find(r => r.role === 'assistant' && r.meta && r.meta.handoff);
@@ -412,7 +532,8 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '' } = {
               ${ticket.id}, ${JSON.stringify({ handoffDone: true })}::jsonb)`;
   await logAudit(sql, { action: 'support_chat_handoff', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'support_ticket', targetId: ticket.id,
     metadata: { ref: ticket.ref, category, messages: rows.length, how: callbackPhone ? 'callback' : 'chat' } });
-  return getThread(sql, guestId);
+  // The request that was just raised, not whichever one is newest.
+  return getThread(sql, guestId, { chatId: String(ticket.id) });
 }
 
 // ---------------------------------------------------------------- reply suggestions for the team

@@ -667,6 +667,15 @@
           ? '<a href="' + esc(u) + '" target="_blank" rel="noopener" class="hc-thumb"><img src="' + esc(u) + '" alt="' + esc(fileName(u)) + '" loading="lazy"></a>'
           : '<a href="' + esc(u) + '" target="_blank" rel="noopener" class="hc-filelink">' + esc(fileName(u)) + '</a>';
       }).join('');
+      // The assistant conversation that older chat requests carry is not a
+      // message anyone wrote — it is a record of the whole exchange. It
+      // folds away behind a line saying what it is, rather than sitting in
+      // the thread as one enormous bubble signed by the wrong person
+      // (owner, 22 Nov 2026: "AI conversation is confusing here").
+      if(m.kind === 'transcript'){
+        return '<li class="hc-msg is-transcript"><details><summary>Your earlier conversation with the assistant · '
+          + esc(fmtDateTime(m.at)) + '</summary><pre class="hc-transcript">' + esc(m.body) + '</pre></details></li>';
+      }
       if(cls === 'is-system') return '<li class="hc-msg is-system"><span>' + esc(m.body) + ' · ' + esc(fmtDateTime(m.at)) + '</span></li>';
       return '<li class="hc-msg ' + cls + '"><div class="hc-msg-head"><strong>' + esc(who) + '</strong><span>' + esc(fmtDateTime(m.at)) + '</span></div>'
         + '<div class="hc-msg-body">' + esc(m.body) + '</div>' + (files ? '<div class="hc-msg-files">' + files + '</div>' : '') + '</li>';

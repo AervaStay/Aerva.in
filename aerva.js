@@ -8762,6 +8762,18 @@
   let inboxSearchTerm = '';
   let inboxCurrentConversationId = null;
   let inboxCurrentOrderId = null;
+  // ---- One chat per issue (owner, 22 Nov 2026) ----
+  // Messages holds two different things. A REQUEST is with Aerva, about a
+  // single issue, and it has a status and an end. A CONVERSATION is with a
+  // host, about a stay, and it runs for as long as they keep talking.
+  // They used to share one list with a single pinned "Aerva Support" row
+  // standing in for every request a person had ever raised, so nothing on
+  // screen said which issue a reply belonged to. Now each has its own
+  // section, and supportChatId says which request is open.
+  let supportChats = [];
+  let supportChatCounts = { all: 0, open: 0, closed: 0, unread: 0 };
+  let supportReqFilter = 'all';
+  let supportChatId = null;
   // Which hat this account wears in the CURRENTLY OPEN conversation —
   // 'host' or 'guest'. Set from that conversation's own my_role field
   // (see myConversations), never assumed globally: the same account can
@@ -8897,7 +8909,7 @@
       const data = await res.json();
       if(!res.ok) throw new Error(data.error || 'Failed to load');
       inboxConversations = data.conversations || [];
-      await loadSupportSummary();
+      await Promise.all([loadSupportSummary(), loadSupportChats()]);
       renderInboxConversationList();
     } catch(err){
       listEl.innerHTML = '<p style="padding:20px 22px; font-size:13px; color:#a3402f;">Could not load your conversations right now.'
@@ -8908,6 +8920,35 @@
 
   function renderInboxConversationList(){
     const listEl = document.getElementById('inboxConversationList');
+    const foot = document.getElementById('inboxListFoot');
+    if(foot) foot.style.display = 'flex';
+
+    // ---- Your requests: one row per issue ----
+    let reqs = supportChats;
+    if(supportReqFilter === 'open') reqs = reqs.filter(c => c.open);
+    if(supportReqFilter === 'closed') reqs = reqs.filter(c => c.closed);
+    if(inboxSearchTerm){
+      reqs = reqs.filter(c =>
+        (c.subject || '').toLowerCase().includes(inboxSearchTerm) ||
+        (c.ref || '').toLowerCase().includes(inboxSearchTerm) ||
+        (c.about || '').toLowerCase().includes(inboxSearchTerm)
+      );
+    }
+    // The counts come from the server, over every request this person has
+    // raised — not from whatever subset happens to be on screen.
+    const reqPill = (key, label) => `<button type="button" class="req-pill${supportReqFilter === key ? ' active' : ''}" data-req-filter="${key}"`
+      + `${supportReqFilter === key ? ' aria-current="true"' : ''}>${label}<span>${Number(supportChatCounts[key]) || 0}</span></button>`;
+    let html = `<div class="inbox-sec">
+        <span class="inbox-sec-lab" id="inboxReqLab">Your requests · Aerva</span>
+        <span class="req-pills" role="group" aria-labelledby="inboxReqLab">${reqPill('all', 'All')}${reqPill('open', 'Open')}${reqPill('closed', 'Closed')}</span>
+      </div>`;
+    html += reqs.length
+      ? reqs.map(requestCardHtml).join('')
+      : `<p class="inbox-sec-empty">${supportChats.length
+          ? (inboxSearchTerm ? 'No requests match that.' : supportReqFilter === 'open' ? 'Nothing open — every request is closed.' : 'Nothing closed yet.')
+          : 'Nothing raised yet. “Raise a request” below starts one.'}</p>`;
+
+    // ---- Your hosts: the conversations about stays ----
     let items = inboxConversations;
     if(inboxFilter === 'unread') items = items.filter(c => Number(c.unread_count) > 0);
     if(inboxSearchTerm){
@@ -8916,60 +8957,113 @@
         (c.property_name || '').toLowerCase().includes(inboxSearchTerm)
       );
     }
-    // Aerva Support is always first (unless a search or the Unread filter rules it out).
-    const showSupport = (!inboxSearchTerm || 'aerva support help assistant agent'.includes(inboxSearchTerm))
-      && (inboxFilter !== 'unread' || (supportSummary && supportSummary.unread > 0));
-    const supportCard = showSupport ? supportCardHtml() : '';
-    if(!items.length){
-      listEl.innerHTML = supportCard + `<p style="padding:20px 22px; font-size:13px; opacity:0.6;">${inboxConversations.length ? 'No conversations match.' : 'No conversations with hosts or guests yet — these open automatically once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
-      wireSupportCard(listEl);
-      return;
-    }
     const inboxHasBothRoles = inboxConversations.some(c => c.my_role === 'host') && inboxConversations.some(c => c.my_role !== 'host');
-    listEl.innerHTML = items.map(c => {
-      const tag = inboxStatusTag(c);
-      const name = c.counterpart_name || c.guest_email;
-      const thumb = c.cover_photo_url || c.counterpart_photo_url || '';
-      // "Hosting" / "Guest" — which hat applies to THIS specific thread,
-      // since the same account can be the host on one conversation and
-      // just a guest on another (see my_role, computed server-side).
-      // Only worth saying on an account that is on both sides; a
-      // guest-only account just sees its trips.
-      const roleLabel = !inboxHasBothRoles ? '' : c.my_role === 'host' ? 'You\u2019re hosting' : 'You\u2019re the guest';
-      return `
-        <div class="inbox-conv-card${c.id === inboxCurrentConversationId ? ' active' : ''}" data-conv-id="${c.id}" role="button" tabindex="0">
-          ${thumb ? `<img class="inbox-conv-thumb" src="${escapeMessageHtml(thumb)}" alt="">` : `<div class="inbox-conv-thumb"></div>`}
-          <div class="inbox-conv-info">
-            <div class="inbox-conv-topline">
-              <span class="inbox-status-tag ${tag.cls}">${tag.label}</span>
-              ${roleLabel ? `<span style="opacity:0.5;">·</span>
-              <span style="opacity:0.6;">${roleLabel}</span>` : ''}
-              <span>${inboxDateRangeLabel(c)}</span>
-            </div>
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <!-- The property is the "subject" of this thread — which
-                   booking it's about — and gets top billing over the
-                   counterpart's name, since with repeat guests/hosts or
-                   multiple properties, the name alone doesn't say which
-                   booking a message is actually referring to. -->
-              <div class="inbox-conv-name">${escapeMessageHtml(c.property_name || 'Aerva')}</div>
-              <span class="inbox-conv-time">${inboxRelativeTime(c.last_message_at)}</span>
-            </div>
-            <div class="inbox-conv-counterpart">${c.my_role === 'host' ? 'Guest' : 'Host'}: ${escapeMessageHtml(name || '')}</div>
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <div class="inbox-conv-preview">${escapeMessageHtml(c.last_message || 'No messages yet')}</div>
-              ${Number(c.unread_count) > 0 ? '<span class="inbox-conv-unread-dot"></span>' : ''}
-            </div>
-          </div>
-        </div>
-      `;
-    }).join('');
-    listEl.insertAdjacentHTML('afterbegin', supportCard);
-    wireSupportCard(listEl);
+    html += `<div class="inbox-sec"><span class="inbox-sec-lab">Your hosts</span></div>`;
+    html += items.length
+      ? items.map(c => convCardHtml(c, inboxHasBothRoles)).join('')
+      : `<p class="inbox-sec-empty">${inboxConversations.length ? 'No conversations match.' : 'No conversations with hosts or guests yet — these open on their own once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
+
+    listEl.innerHTML = html;
+    listEl.querySelectorAll('[data-req-filter]').forEach(b => b.addEventListener('click', () => {
+      supportReqFilter = b.dataset.reqFilter;
+      renderInboxConversationList();
+    }));
+    listEl.querySelectorAll('[data-chat-id]').forEach(card => {
+      const go = () => openSupportChat(card.dataset.chatId);
+      card.addEventListener('click', go);
+      card.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); go(); } });
+    });
     listEl.querySelectorAll('[data-conv-id]').forEach(card => {
       card.addEventListener('click', () => openInboxChat(Number(card.dataset.convId)));
       card.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openInboxChat(Number(card.dataset.convId)); } });
     });
+  }
+
+  // A conversation with a host. Unchanged in substance; lifted out of the
+  // render loop so the two sections read as two things.
+  function convCardHtml(c, inboxHasBothRoles){
+    const tag = inboxStatusTag(c);
+    const name = c.counterpart_name || c.guest_email;
+    const thumb = c.cover_photo_url || c.counterpart_photo_url || '';
+    // "Hosting" / "Guest" — which hat applies to THIS specific thread,
+    // since the same account can be the host on one conversation and
+    // just a guest on another (see my_role, computed server-side).
+    // Only worth saying on an account that is on both sides; a
+    // guest-only account just sees its trips.
+    const roleLabel = !inboxHasBothRoles ? '' : c.my_role === 'host' ? 'You’re hosting' : 'You’re the guest';
+    return `
+      <div class="inbox-conv-card${c.id === inboxCurrentConversationId ? ' active' : ''}" data-conv-id="${c.id}" role="button" tabindex="0">
+        ${thumb ? `<img class="inbox-conv-thumb" src="${escapeMessageHtml(thumb)}" alt="">` : `<div class="inbox-conv-thumb"></div>`}
+        <div class="inbox-conv-info">
+          <div class="inbox-conv-topline">
+            <span class="inbox-status-tag ${tag.cls}">${tag.label}</span>
+            ${roleLabel ? `<span style="opacity:0.5;">·</span>
+            <span style="opacity:0.6;">${roleLabel}</span>` : ''}
+            <span>${inboxDateRangeLabel(c)}</span>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <!-- The property is the "subject" of this thread — which
+                 booking it's about — and gets top billing over the
+                 counterpart's name, since with repeat guests/hosts or
+                 multiple properties, the name alone doesn't say which
+                 booking a message is actually referring to. -->
+            <div class="inbox-conv-name">${escapeMessageHtml(c.property_name || 'Aerva')}</div>
+            <span class="inbox-conv-time">${inboxRelativeTime(c.last_message_at)}</span>
+          </div>
+          <div class="inbox-conv-counterpart">${c.my_role === 'host' ? 'Guest' : 'Host'}: ${escapeMessageHtml(name || '')}</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div class="inbox-conv-preview">${escapeMessageHtml(c.last_message || 'No messages yet')}</div>
+            ${Number(c.unread_count) > 0 ? '<span class="inbox-conv-unread-dot"></span>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // The chip on a request row. Short enough to sit beside a booking name
+  // without wrapping; the server's longer wording goes in the title, so the
+  // full sentence is still there for anyone who hovers or reads it out.
+  const REQ_CHIP = {
+    open:           { cls: 'tag-req-open',     label: 'Received' },
+    in_progress:    { cls: 'tag-req-progress', label: 'Being looked at' },
+    waiting_on_you: { cls: 'tag-req-waiting',  label: 'Your reply needed' },
+    resolved:       { cls: 'tag-req-resolved', label: 'Resolved' },
+    closed:         { cls: 'tag-req-closed',   label: 'Closed' },
+    draft:          { cls: 'tag-req-draft',    label: 'Not raised yet' }
+  };
+  function reqChip(c){
+    const m = REQ_CHIP[c.status] || { cls: 'tag-req-draft', label: c.statusLabel || c.status };
+    return `<span class="inbox-status-tag ${m.cls}" title="${escapeMessageHtml(c.statusLabel || m.label)}">${escapeMessageHtml(m.label)}</span>`;
+  }
+  const reqDay = (iso) => {
+    if(!iso) return '';
+    try{ return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }catch(e){ return ''; }
+  };
+  // The issue is the headline. The reference and the date sit above it,
+  // and the booking beside the status, because "Refund not received" says
+  // nothing on its own to someone with two stays.
+  function requestCardHtml(c){
+    const when = c.closed
+      ? (c.closedAt ? 'closed ' + reqDay(c.closedAt) : 'closed')
+      : (c.openedAt ? 'opened ' + reqDay(c.openedAt) : '');
+    const top = [c.ref ? '#' + c.ref : 'Draft', when].filter(Boolean).join(' · ');
+    return `
+      <div class="inbox-conv-card${String(c.chatId) === String(supportChatId) ? ' active' : ''}" data-chat-id="${escapeMessageHtml(String(c.chatId))}" role="button" tabindex="0">
+        <span class="inbox-conv-thumb support-avatar" aria-hidden="true">Æ</span>
+        <div class="inbox-conv-info">
+          <div class="inbox-conv-ref">${escapeMessageHtml(top)}</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div class="inbox-conv-name">${escapeMessageHtml(c.subject || 'Support request')}</div>
+            <span class="inbox-conv-time">${inboxRelativeTime(c.lastAt)}</span>
+          </div>
+          <div class="inbox-conv-topline">${reqChip(c)}${c.about ? `<span>${escapeMessageHtml(c.about)}</span>` : ''}</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div class="inbox-conv-preview">${escapeMessageHtml(c.preview || 'No messages yet')}</div>
+            ${c.unread ? '<span class="inbox-conv-unread-dot"></span>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   async function openInboxChat(conversationId){
@@ -9022,30 +9116,15 @@
       supportSummary = r.ok ? await r.json() : null;
     }catch(e){ supportSummary = null; }
   }
-  function supportCardHtml(){
-    const sm = supportSummary || {};
-    const preview = sm.status ? `With an agent · ${sm.status}` : (sm.preview || 'Ask our assistant anything — an agent is a tap away');
-    return `<div class="inbox-conv-card support-card${supportOpen ? ' active' : ''}" data-support-card="1" role="button" tabindex="0">
-        <span class="inbox-conv-thumb support-avatar" aria-hidden="true">Æ</span>
-        <div class="inbox-conv-info">
-          <div class="inbox-conv-topline"><span class="inbox-status-tag tag-support">Help</span><span>Pinned</span></div>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <div class="inbox-conv-name">Aerva Support</div>
-            <span class="inbox-conv-time">${sm.at ? inboxRelativeTime(sm.at) : ''}</span>
-          </div>
-          <div class="inbox-conv-counterpart">Assistant and agents</div>
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <div class="inbox-conv-preview">${escapeMessageHtml(preview)}</div>
-            ${sm.unread > 0 ? '<span class="inbox-conv-unread-dot"></span>' : ''}
-          </div>
-        </div>
-      </div>`;
-  }
-  function wireSupportCard(root){
-    const c = root.querySelector('[data-support-card]');
-    if(!c) return;
-    c.addEventListener('click', () => openSupportChat());
-    c.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openSupportChat(); } });
+  // The rows of the requests section: one per issue, newest first, with the
+  // counts the Open/Closed filter carries.
+  async function loadSupportChats(){
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=supportChat&chat=list', { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
+      const d = r.ok ? await r.json() : null;
+      supportChats = (d && Array.isArray(d.chats)) ? d.chats : [];
+      supportChatCounts = (d && d.counts) || { all: supportChats.length, open: 0, closed: 0, unread: 0 };
+    }catch(e){ supportChats = []; supportChatCounts = { all: 0, open: 0, closed: 0, unread: 0 }; }
   }
   function closeSupportPane(){
     supportOpen = false;
@@ -9053,8 +9132,12 @@
     const pane = document.getElementById('supportChatContent');
     if(pane) pane.style.display = 'none';
   }
-  async function openSupportChat(){
+  // chatId names the request to open: a ticket id, or 'new' to start one.
+  // Without one, the newest live request opens — what tapping through from
+  // a help link should land on.
+  async function openSupportChat(chatId){
     inboxCurrentConversationId = null;
+    supportChatId = chatId == null ? null : String(chatId);
     supportOpen = true;
     document.getElementById('inboxPanel').classList.add('chat-open');
     document.getElementById('inboxPanel').classList.remove('details-open');
@@ -9068,7 +9151,10 @@
     // An agent's reply appears without reloading: checked every 4 seconds
     // while the chat is open with an agent and the page is in view.
     supportPoll = setInterval(() => { if(supportOpen && !supportBusy && !document.hidden && supportState && supportState.mode !== 'ai') refreshSupportChat(true); }, 4000);
-    setTimeout(() => { const i = document.getElementById('supportInput'); if(i && window.innerWidth > 760) i.focus(); }, 50);
+    setTimeout(() => {
+      const i = document.getElementById('supportInput');
+      if(i && window.innerWidth > 760 && !(supportState && supportState.ticket && supportState.ticket.messagingClosed)) i.focus();
+    }, 50);
   }
   // Opens Messages straight on Aerva Support (Resolution Center, help links).
   window.aervaOpenSupportChat = function(){
@@ -9078,13 +9164,17 @@
   };
   async function refreshSupportChat(quiet){
     try{
-      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=supportChat', { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
+      const q = supportChatId ? '&chat=' + encodeURIComponent(supportChatId) : '';
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=supportChat' + q, { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
       const d = await r.json().catch(() => ({}));
       if(!r.ok) throw new Error(d.error || 'Could not load Aerva Support.');
       const changed = !supportState || JSON.stringify(d.messages.slice(-3)) !== JSON.stringify(supportState.messages.slice(-3)) || d.mode !== supportState.mode;
       supportState = d;
+      // The server says which chat this actually is — it may have opened the
+      // newest one, or the draft may have just become a request.
+      if(d.chatId) supportChatId = String(d.chatId);
       if(!quiet || changed) renderSupportChat();
-      if(changed){ await loadSupportSummary(); renderInboxConversationList(); refreshMessagesBadge(); }
+      if(changed){ await Promise.all([loadSupportSummary(), loadSupportChats()]); renderInboxConversationList(); refreshMessagesBadge(); }
     }catch(err){
       if(!quiet) document.getElementById('supportMessages').innerHTML = `<p style="font-size:13px; color:#a3402f;">${escapeMessageHtml(err.message)}</p>`;
     }
@@ -9096,8 +9186,30 @@
     const d = supportState; if(!d) return;
     const box = document.getElementById('supportMessages');
     const sub = document.getElementById('supportChatSub');
-    sub.textContent = d.mode === 'human' ? `Agent · ${d.ticket.ref} · ${d.ticket.statusLabel}${d.callbackPhone ? ' · call back on ' + d.callbackPhone : ''}`
-      : d.mode === 'feedback' ? `Agent · ${d.ticket.ref} · Resolved` : 'Assistant · instant answers';
+    const t = d.ticket || null;
+
+    // ---- A REQUEST SAYS WHERE IT STANDS (owner, 22 Nov 2026) ----
+    // The issue is the title, because with one chat per issue the name of
+    // the counterparty is the same on every one of them. The reference and
+    // the booking go underneath, and the status is a chip beside it — the
+    // three things somebody opening this wants answered at a glance.
+    const title = document.getElementById('supportChatTitle');
+    if(title) title.textContent = t ? (t.subject || 'Support request') : 'Aerva Support';
+    sub.textContent = t
+      ? ['#' + t.ref, t.about || '', t.categoryLabel || ''].filter(Boolean).join(' · ')
+      : 'Assistant · instant answers';
+    const chip = document.getElementById('supportChatStatus');
+    if(chip){
+      if(t){
+        const m = REQ_CHIP[t.status] || { cls: 'tag-req-draft', label: t.statusLabel || t.status };
+        chip.className = 'inbox-status-tag ' + m.cls;
+        chip.textContent = m.label;
+        chip.title = t.statusLabel || m.label;
+        chip.hidden = false;
+      } else chip.hidden = true;
+    }
+    renderSupportPinned(t);
+
     const human = document.getElementById('supportHumanBtn');
     // Owner, 22 Nov 2026: "Remove Speak to agent from here. Everyone will
     // start raising requests."
@@ -9113,7 +9225,10 @@
     // the first message.
     human.hidden = true;
     const when = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-    const welcome = `<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
+    // The welcome belongs to a conversation that has not become a request
+    // yet. On an open request it is somebody else's greeting at the top of
+    // the wrong thread.
+    const welcome = t ? '' : `<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
     const html = d.messages.map((m, i) => {
       if(m.from === 'system') return `<div class="msg-system"><span class="msg-system-who">Aerva Support${m.at ? ' · ' + escapeMessageHtml(when(m.at)) : ''}</span>${escapeMessageHtml(m.body)}</div>`;
       if(m.from === 'you') return `<div class="sup-row mine"><div class="sup-bubble sup-you">${renderMessageBody(m.body)}</div><div class="sup-time">${when(m.at)}</div></div>`;
@@ -9127,15 +9242,65 @@
     box.innerHTML = welcome + html + (supportBusy ? '<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai sup-typing"><span></span><span></span><span></span></div></div>' : '');
     box.querySelectorAll('[data-agent-open]').forEach(b => b.addEventListener('click', openAgentSheet));
     box.scrollTop = box.scrollHeight;
-    // Suggestions only before the first question.
+
+    // ---- Closed means closed ----
+    // No greyed-out box to type into and be refused by: the composer goes,
+    // and the way on is a button (owner, 21 Nov 2026: "Once it is closed,
+    // guest has to open new request only and messages should be disabled
+    // on closed request").
+    const shut = !!(t && t.messagingClosed);
+    // While the "is it sorted?" card is still asking, that card IS the way
+    // forward; the new-request box would be a second thing to read.
+    const asking = d.mode === 'feedback' && t && !t.feedbackGiven;
+    const inputRow = document.getElementById('supportInputRow');
+    const shutBox = document.getElementById('supportShut');
+    if(inputRow) inputRow.style.display = shut ? 'none' : '';
+    if(shutBox){
+      shutBox.hidden = !(shut && !asking);
+      if(shut && !asking){
+        document.getElementById('supportShutText').innerHTML = `Same thing happening again? Start a fresh request — quote <b>#${escapeMessageHtml(t.ref || '')}</b> and whoever picks it up will see this history.`;
+      }
+    }
+
+    // Suggestions only before the first question, and never on a closed one.
     const chips = document.getElementById('supportChips');
     const asked = d.messages.some(m => m.from === 'you');
-    chips.innerHTML = asked || d.mode !== 'ai' ? '' : ['Where is my refund?', 'How do I cancel a booking?', 'Can I change my dates?', 'When is my host payout?']
-      .map(t => `<button type="button" class="sup-chip">${escapeMessageHtml(t)}</button>`).join('');
+    chips.innerHTML = shut || asked || d.mode !== 'ai' ? '' : ['Where is my refund?', 'How do I cancel a booking?', 'Can I change my dates?', 'When is my host payout?']
+      .map(x => `<button type="button" class="sup-chip">${escapeMessageHtml(x)}</button>`).join('');
     chips.querySelectorAll('.sup-chip').forEach(c => c.addEventListener('click', () => { document.getElementById('supportInput').value = c.textContent; sendSupportMessage(); }));
     document.getElementById('supportInput').placeholder = d.mode === 'human' ? 'Write to the agent…' : d.mode === 'feedback' ? 'Write here to reopen it, or answer below…' : 'Ask about a booking, payment, refund or hosting…';
     renderSupportFeedback();
   }
+
+  // The pinned line. It is on screen the whole time a request is open,
+  // because the seven-day auto-close is something being done to the
+  // person's request and must never arrive as a surprise — and the clock
+  // only runs while Aerva is waiting on THEM, never while the request is
+  // sitting in Aerva's own queue.
+  function renderSupportPinned(t){
+    const bar = document.getElementById('supportPinned');
+    const text = document.getElementById('supportPinnedText');
+    if(!bar || !text) return;
+    if(!t){ bar.hidden = true; return; }
+    const days = Number(t.autoCloseDays) || 7, warn = Number(t.warnDays) || 5;
+    let msg;
+    if(t.messagingClosed){
+      msg = t.closedAt
+        ? `Closed on ${reqDay(t.closedAt)}. Replies are switched off here — the history stays for your records.`
+        : 'Closed. Replies are switched off here — the history stays for your records.';
+    } else if(t.closesAt){
+      const left = Math.max(0, Math.ceil((new Date(t.closesAt) - Date.now()) / 86400000));
+      msg = left <= 1
+        ? `We are waiting on your reply. This request closes itself today if we do not hear from you.`
+        : `We are waiting on your reply. This request closes itself in ${left} days — we will email you first.`;
+    } else {
+      msg = `We will reply here. If we ask you something and hear nothing for ${days} days, this request closes itself — we email you on day ${warn} first.`;
+    }
+    text.textContent = msg;
+    bar.classList.toggle('is-shut', !!t.messagingClosed);
+    bar.hidden = false;
+  }
+
   async function sendSupportMessage(){
     const input = document.getElementById('supportInput');
     const text = input.value.trim();
@@ -9150,10 +9315,25 @@
     const btn = document.getElementById('supportSendBtn'); btn.disabled = true;
     try{
       const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
-        body: JSON.stringify({ mode: 'supportChatSend', text }) });
+        // Which chat this was typed in, so the reply lands on its own
+        // request and not on whichever one happens to be newest.
+        body: JSON.stringify({ mode: 'supportChatSend', text, chatId: supportChatId || undefined }) });
       const d = await r.json().catch(() => ({}));
-      if(!r.ok) throw new Error(d.error || 'Could not send. Please try again.');
+      if(!r.ok){
+        // A request that closed while this was being typed: say so where
+        // the composer was, and offer the way on rather than an error.
+        if(d && d.startNewRequest){
+          if(supportState) supportState.messages = supportState.messages.filter(m => !String(m.key).startsWith('tmp'));
+          input.value = text;
+          await refreshSupportChat();
+          hint.textContent = d.error; hint.hidden = false;
+          supportBusy = false; btn.disabled = false;
+          return;
+        }
+        throw new Error(d.error || 'Could not send. Please try again.');
+      }
       supportState = d;
+      if(d.chatId) supportChatId = String(d.chatId);
     }catch(err){
       if(supportState) supportState.messages = supportState.messages.filter(m => !String(m.key).startsWith('tmp'));
       input.value = text;
@@ -9161,13 +9341,20 @@
     }
     supportBusy = false; btn.disabled = false;
     renderSupportChat();
-    loadSupportSummary().then(renderInboxConversationList);
+    Promise.all([loadSupportSummary(), loadSupportChats()]).then(renderInboxConversationList);
   }
   document.getElementById('supportSendBtn').addEventListener('click', sendSupportMessage);
   document.getElementById('supportInput').addEventListener('keydown', (e) => { if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendSupportMessage(); } });
   document.getElementById('supportInput').addEventListener('input', function(){ this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 110) + 'px'; });
-  document.getElementById('supportChatBackBtn').addEventListener('click', () => { closeSupportPane(); document.getElementById('inboxPanel').classList.remove('chat-open'); renderInboxConversationList(); });
+  document.getElementById('supportChatBackBtn').addEventListener('click', () => { supportChatId = null; closeSupportPane(); document.getElementById('inboxPanel').classList.remove('chat-open'); renderInboxConversationList(); });
   document.getElementById('supportHumanBtn').addEventListener('click', openAgentSheet);
+  // Both ways to start a fresh issue land on the same empty conversation:
+  // the button at the foot of the list, and the one a closed request
+  // offers in place of its composer.
+  ['inboxRaiseBtn', 'supportShutBtn'].forEach(id => {
+    const b = document.getElementById(id);
+    if(b) b.addEventListener('click', () => openSupportChat('new'));
+  });
 
   // "Speak to an agent": live chat, a call, or a call back.
   function openAgentSheet(){
@@ -9211,6 +9398,10 @@
     const d = supportState, fb = document.getElementById('supportFeedback');
     if(fb.querySelector('.sup-sheet')) return;            // the agent sheet is open
     if(!d || d.mode !== 'feedback'){ fb.hidden = true; fb.innerHTML = ''; return; }
+    // Asked and answered. Saying "not yet" leaves the request closed
+    // (applyFeedback, 21 Nov 2026) — without this the question came
+    // straight back, so the person was asked the same thing for ever.
+    if(d.ticket && d.ticket.feedbackGiven){ fb.hidden = true; fb.innerHTML = ''; return; }
     fb.hidden = false;
     fb.innerHTML = `<div class="sup-fb"><strong>${escapeMessageHtml(d.ticket.ref)} is marked resolved. Is everything sorted?</strong>
         <div class="sup-fb-row"><button type="button" class="btn solid" data-fb="yes">Yes, resolved</button><button type="button" class="filter-clear" data-fb="no">No, not yet</button></div>

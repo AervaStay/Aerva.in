@@ -141,7 +141,13 @@
   .sup-help summary::before{content:'+ '; font-weight:700;}
   .sup-help[open] summary::before{content:'\2212 ';}
   .sup-help ul{margin:0; padding:0 18px 14px 32px; line-height:1.65;}
-  .sup-chips{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px;}
+  .sup-chips{display:flex; flex-direction:column; gap:8px; margin:0 0 12px; align-items:flex-start;}
+  /* The two groups on top, the statuses Open is made of underneath, so
+     "open" reads as a count of a pile and never as an instruction. */
+  .sup-chip-row{display:flex; flex-wrap:wrap; gap:8px; align-items:center;}
+  .sup-chip-row.is-sub .sup-chip{font-size:12.5px; min-height:32px; padding:5px 11px;}
+  .sup-chip-lead{font-size:11px; letter-spacing:0.14em; text-transform:uppercase; color:#8a7f6c;}
+  .sup-chip-note{font-size:12px; color:#8a7f6c;}
   .sup-chip{display:inline-flex; align-items:center; gap:7px; padding:7px 13px; min-height:36px; border:1px solid #e0d6c8; border-radius:999px;
     background:#fff; font:inherit; font-size:13px; color:#5a5349; cursor:pointer;}
   .sup-chip span{font-weight:600; background:#f1ebe2; border-radius:999px; padding:1px 8px; font-size:12px;}
@@ -1114,10 +1120,11 @@
       <div class="tds-bar sup-bar">
         <label class="sup-sr">Show
           <select id="supStatus" onchange="loadSupport()">
-            <option value="active">Needs work (received, being looked at, waiting)</option>
+            <option value="active">Open (received, being looked at, waiting)</option>
             <option value="open">Received</option>
             <option value="in_progress">Being looked at</option>
             <option value="waiting_on_you">Waiting for the person</option>
+            <option value="idle">Idle &mdash; open, but nothing said for a week</option>
             <option value="resolved">Resolved</option>
             <option value="closed">Closed</option>
             <option value="all">All</option>
@@ -3497,16 +3504,37 @@
     return Math.floor(h / 24) + ' d';
   }
   // The counts as buttons: one tap to see that pile. The one being shown is marked.
-  function supDrawChips(c, labels, current){
+  //
+  // OPEN IS A COUNT, NEVER A BUTTON THAT OPENS SOMETHING (owner, 22 Nov
+  // 2026). Two groups come first — Open and Closed — each carrying its
+  // number, and under them the four statuses Open is made of, spelled out,
+  // so nobody has to wonder why everything reads as open. Idle is one of
+  // them: open, but nothing said for a week. It sits inside Open rather
+  // than beside it, because a request slipping through the cracks should
+  // get louder, not move somewhere nobody looks.
+  function supDrawChips(c, labels, current, idleDays){
     const box = document.getElementById('supChips');
     if(!box) return;
-    const order = [['active', 'Needs work'], ['open', labels.open || 'Received'], ['in_progress', labels.in_progress || 'Being looked at'],
-                   ['waiting_on_you', 'Waiting for the person'], ['resolved', labels.resolved || 'Resolved'], ['closed', labels.closed || 'Closed'], ['all', 'All']];
-    const active = (Number(c.open) || 0) + (Number(c.in_progress) || 0) + (Number(c.waiting_on_you) || 0);
-    const n = (k) => k === 'all' ? Object.keys(c).reduce((t, x) => t + (Number(c[x]) || 0), 0) : k === 'active' ? active : (Number(c[k]) || 0);
-    box.innerHTML = order.map(([k, label]) =>
-      `<button type="button" class="sup-chip${k === current ? ' is-on' : ''}${k === 'active' && n(k) ? ' is-due' : ''}" onclick="supShow('${k}')">`
-      + escAdmin(label) + '<span>' + n(k) + '</span></button>').join('');
+    const num = (k) => Number(c[k]) || 0;
+    const openN = num('open') + num('in_progress') + num('waiting_on_you');
+    const closedN = num('resolved') + num('closed');
+    // 'idle' is a view across the open statuses, never added in: counting
+    // it would count those same requests twice.
+    const allN = openN + closedN;
+    const n = (k) => k === 'all' ? allN : k === 'active' ? openN : k === 'closed-group' ? closedN : num(k);
+    const chip = (k, label) => {
+      const key = k === 'closed-group' ? 'closed' : k;
+      const on = k === 'active' ? (current === 'active' || current === 'open') : current === key;
+      return `<button type="button" class="sup-chip${on ? ' is-on' : ''}${k === 'active' && n(k) ? ' is-due' : ''}" onclick="supShow('${key}')">`
+        + escAdmin(label) + '<span>' + n(k) + '</span></button>';
+    };
+    box.innerHTML = `<div class="sup-chip-row">${chip('active', 'Open')}${chip('closed-group', 'Closed')}${chip('all', 'All')}</div>`
+      + '<div class="sup-chip-row is-sub"><span class="sup-chip-lead">Open covers</span>'
+      + chip('open', labels.open || 'Received')
+      + chip('in_progress', labels.in_progress || 'Being looked at')
+      + chip('waiting_on_you', 'Waiting for the person')
+      + chip('idle', 'Idle')
+      + '<span class="sup-chip-note">Idle: open, but nothing said for ' + (Number(idleDays) || 7) + ' days.</span></div>';
   }
   function supShow(k){ const sel = document.getElementById('supStatus'); if(sel) sel.value = k; loadSupport(); }
 
@@ -3530,7 +3558,7 @@
       if(!res.ok){ list.innerHTML = '<p class="error">' + escAdmin(d.error || 'Could not load.') + '</p>'; return; }
       if(!d.ready){ list.innerHTML = '<p style="opacity:0.75;">Support requests are not switched on yet. Run <code>migration_support.sql</code> in Neon.</p>'; document.getElementById('supChips').innerHTML = ''; return; }
       const c = d.counts || {}, labels = supStatusLabels(d);
-      supDrawChips(c, labels, status);
+      supDrawChips(c, labels, status, d.idleDays);
       if(!d.tickets.length){ list.innerHTML = '<p style="opacity:0.7;">No requests here.</p>'; return; }
       // ---- One concern, one card ----
       // Owner, 15 Nov 2026: "Both these are for 1 concern raised by the
@@ -4932,7 +4960,7 @@ function lkBookingRow(b){
       <span><strong>${lkEsc(b.suite_name)}</strong> ${lkChip(st)}<span class="lk-sub">${lkDay(b.arrival)}${String(b.departure).slice(0, 10) !== String(b.arrival).slice(0, 10) ? ' → ' + lkDay(b.departure) : ''} · ${Number(b.guests) || 1} guest${Number(b.guests) === 1 ? '' : 's'}</span></span>
       <span>${lkEsc(b.booked_name || b.account_name || '—')}<span class="lk-sub">${lkEsc(b.guest_email || '')}</span></span>
       <span>${b.code ? `<code>${lkEsc(b.code)}</code>` : '—'}<span class="lk-sub">#${Number(b.id)} · ${lkInr(b.total)}</span></span>
-      <span class="lk-go">Open ›</span></button>`;
+      <span class="lk-go">View ›</span></button>`;
 }
 function lkGuestRow(g){
   const st = g.deleted_at ? 'deleted' : (g.account_status || 'active');
@@ -4940,14 +4968,14 @@ function lkGuestRow(g){
       <span><strong>${lkEsc(g.name || '(no name)')}</strong> ${lkChip(st)}${g.host_id ? ' <span class="lk-chip is-pending">Host</span>' : ''}<span class="lk-sub">Account #${Number(g.id)} · joined ${lkDay(g.created_at)}</span></span>
       <span>${lkEsc(g.email || '—')}<span class="lk-sub">${lkEsc(g.phone || 'no phone')}</span></span>
       <span>${Number(g.bookings) || 0} booking${Number(g.bookings) === 1 ? '' : 's'}</span>
-      <span class="lk-go">Open ›</span></button>`;
+      <span class="lk-go">View ›</span></button>`;
 }
 function lkListingRow(l){
   return `<button type="button" class="lk-item" onclick="lkOpen('listing', ${Number(l.id)})">
       <span><strong>${lkEsc(l.property_name)}</strong> ${lkChip(l.status)}<span class="lk-sub">#${Number(l.id)} · ${lkEsc(l.listing_type === 'experience' ? 'Experience' : 'Stay')}</span></span>
       <span>${lkEsc(lkPlace(l) || '—')}</span>
       <span>${lkEsc(l.host_name || '—')}<span class="lk-sub">${lkEsc(l.host_email || '')}</span></span>
-      <span class="lk-go">Open ›</span></button>`;
+      <span class="lk-go">View ›</span></button>`;
 }
 function lkRenderResults(){
   const d = lkState.results; const body = document.getElementById('lkBody');
