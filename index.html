@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23b"></script>
+<script src="aerva-theme.js?v=2026-11-23c"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Aerva — Stay Elegant</title>
 <meta name="description" content="Hand-picked villas, apartments and boutique homes across India, each personally reviewed by Aerva. Book stays and local experiences with honest reviews and clear prices.">
@@ -39,6 +39,36 @@
     var over = null;
     try{ over = JSON.parse(localStorage.getItem('aerva_occasions') || 'null'); }catch(e){}
     var occ = window.AervaOccasions.current(null, over || {});
+    // A test from Admin → Occasions ("Show on this device"): one occasion
+    // forced on, whatever the date, on this browser only. Visitors never
+    // see it. Uses the admin's saved colours, even for an occasion set off.
+    var test = null;
+    try{ test = JSON.parse(localStorage.getItem('aerva_occasion_test') || 'null'); }catch(e){}
+    if(test && test.id){
+      var list = window.AervaOccasions.OCCASIONS || [];
+      for(var i = 0; i < list.length; i++){
+        if(list[i].id !== test.id) continue;
+        var o = {}, k, ov = (over && over[test.id]) || {};
+        for(k in list[i]) o[k] = list[i][k];
+        for(k in ov) o[k] = ov[k];
+        occ = { id: o.id, name: o.name, greeting: o.greeting || null, on: null, accent: o.accent, wash: o.wash, test: true };
+      }
+      if(occ && occ.test){
+        document.addEventListener('DOMContentLoaded', function(){
+          var chip = document.createElement('div');
+          chip.id = 'occasionTestChip';
+          chip.style.cssText = 'position:fixed; left:12px; bottom:12px; z-index:9000; background:#1c1a17; color:#f4ebe3; font:13px/1.4 Jost,sans-serif; padding:8px 12px; border-radius:999px; box-shadow:0 2px 10px rgba(0,0,0,0.25);';
+          chip.innerHTML = 'Testing occasion: <strong></strong> · <a href="#" style="color:#e6cfa2;">Stop test</a>';
+          chip.querySelector('strong').textContent = occ.name;
+          chip.querySelector('a').addEventListener('click', function(e){
+            e.preventDefault();
+            try{ localStorage.removeItem('aerva_occasion_test'); }catch(err){}
+            location.reload();
+          });
+          document.body.appendChild(chip);
+        });
+      }
+    }
     if(!occ) return;
     var r = document.documentElement;
     r.style.setProperty('--occasion-accent', occ.accent);
