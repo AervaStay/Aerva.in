@@ -77,10 +77,20 @@ const KINDS = {
 // checks. The difference matters: one hands money over now, the other
 // lets the normal machinery do it.
 const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout',
-  // Keeping a host's money back, and letting it go again, are both
-  // decisions about their money: a reviewer sees them, and a super admin
-  // signs them off, exactly like a refund.
-  'hold_host_payouts', 'free_host_payouts'];
+  // Keeping a host's money back is a decision about their money, so a
+  // reviewer sees it and a super admin signs it off, like a refund.
+  //
+  // LETTING IT GO AGAIN IS NOT ON THIS LIST (owner, 22 Nov 2026,
+  // overruling me: "It can be taken by CR but incase CR want to review it
+  // with Reviewer, he can propose and review"). I had locked the way out
+  // as hard as the way in, on the reasoning that releasing money cannot be
+  // undone. He is right that it is the wrong lock: the money is the
+  // host's, it is being kept from them, and making a representative queue
+  // for two approvals to give back what was never Aerva's leaves hosts
+  // unpaid while paperwork moves. So a representative lifts it themselves
+  // — and can still send it for review when they want cover, with
+  // sendForReview below.
+  'hold_host_payouts'];
 // Still to be decided by somebody: the reviewer's queue and the super
 // admin's gate both count as waiting (owner, 14 Nov 2026).
 const OPEN_STATES = ['pending', 'awaiting_admin'];
@@ -93,7 +103,15 @@ const OPEN_STATES = ['pending', 'awaiting_admin'];
 // top of a role, and the shortcut only ever read the role: a plain admin
 // could turn a request down on their own word while a super admin whose
 // role was reviewer had to queue it for somebody junior to them.
-const needsReview = (kind, role, isSuper) => MONEY_KINDS.includes(kind) || (!isSuper && (role || 'admin') !== 'admin');
+// Actions anybody on the team may simply do, a representative included.
+// Nothing here pays anybody or changes a booking; each one either gives a
+// host back money already theirs, or asks somebody a question.
+const CR_MAY_DO = ['free_host_payouts'];
+const needsReview = (kind, role, isSuper, sendForReview) =>
+  // Asked for a second pair of eyes: always honoured, whatever the kind.
+  !!sendForReview
+  || MONEY_KINDS.includes(kind)
+  || (!CR_MAY_DO.includes(kind) && !isSuper && (role || 'admin') !== 'admin');
 
 const GROUNDS = {
   policy: 'The booking’s policy does not allow it',
@@ -548,7 +566,7 @@ async function checkAndPreview(sql, kind, p) {
     const held = await require('./_payouts').hostPayoutHold(sql, hostId);
     if (kind === 'free_host_payouts') {
       if (!held) throw userError('This host\u2019s payouts are not on hold.');
-      return { order, params: { hostId, orderId: order ? order.id : null },
+      return { order, params: { hostId, orderId: order ? order.id : null, sendForReview: !!p.sendForReview },
                preview: { host: host.name || ('Host #' + hostId), scope: held.scope } };
     }
     if (held) throw userError('This host\u2019s payouts are already on hold. Lift it first if the scope should change.');
@@ -677,7 +695,7 @@ async function propose(sql, { kind, params = {}, reason, ticketId = null, admin,
     metadata: { kind, orderId: row.order_id, ticketId: tid, params: c.params } });
   // An admin doing something that pays nothing: done as they send it, with
   // the same record as an approved one (who, why, what, on the request).
-  if (!needsReview(kind, admin.role, admin.isSuper)) {
+  if (!needsReview(kind, admin.role, admin.isSuper, params && params.sendForReview)) {
     const done = await review(sql, admin.razorpay || null, { id: row.id, approve: true, note: 'Done by the admin who proposed it (no money involved, so no second approval is needed).',
       admin: Object.assign({}, admin, { selfApproveAllowed: true }), audit });
     const after = (await sql`SELECT * FROM support_actions WHERE id = ${row.id}`)[0];
@@ -1219,4 +1237,4 @@ async function isBlocked(sql, guestId, listingId) {
   return (await soft(sql`SELECT 1 FROM listing_guest_blocks WHERE guest_id = ${guestId} AND listing_id = ${listingId}`)).length > 0;
 }
 
-module.exports = { GROUNDS, ROLES, KINDS, MONEY_KINDS, needsReview, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };
+module.exports = { GROUNDS, ROLES, KINDS, MONEY_KINDS, CR_MAY_DO, needsReview, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };

@@ -4275,6 +4275,11 @@
         booking: t.order_id ? { status: t.booking_status, deposit: t.deposit_amount, depositStatus: t.deposit_status, refundable: t.refundable, payout: t.payout_amount, fee: t.guest_service_fee,
                                 payoutRestHeld: !!t.payout_rest_held, listingBlocked: t.listing_status === 'blocked', guestBlocked: !!t.guest_blocked_here,
                                 hostPayoutsHeld: !!t.host_payouts_held } : null,
+        // WHO RAISED THIS (owner, 22 Nov 2026: "This issue is raised by
+        // host"). The list below is ordered by whose problem it is — a
+        // host asking for help should not be met with "Report the guest"
+        // already chosen for them.
+        raisedBy: t.role === 'host' ? 'host' : 'guest',
         after: () => openSupport(t.id) });
     }
   }
@@ -6581,11 +6586,34 @@ function mountPropose(el, ctx){
     // same approval (owner, 12 Nov 2026). Only from a request.
     .concat(ctx.ticketId ? ['escalate_admin', 'decline'] : []);
   if(!kinds.length){ el.innerHTML = ''; return; }
+  // WHOSE PROBLEM IS THIS (owner, 22 Nov 2026, on a host-raised request
+  // showing "Report the guest" as the chosen action).
+  //
+  // The person who raised it is the one Aerva is helping. On a host's
+  // request the useful actions are about their money and their listing;
+  // reporting the guest is occasionally right, and reporting the HOST
+  // means reporting the person who came for help, so neither belongs at
+  // the top. The full list stays available either way — only the order
+  // changes, and nothing is pre-chosen.
+  const FIRST = ctx.raisedBy === 'host'
+    ? ['release_payout', 'free_host_payouts', 'unblock_listing', 'ask_host', 'hold_host_payouts',
+       'unblock_guest_listing', 'report_guest', 'block_guest_listing', 'cancel_refund', 'partial_refund', 'deposit_refund',
+       'report_host', 'escalate_admin', 'decline']
+    : ['cancel_refund', 'partial_refund', 'deposit_refund', 'ask_host', 'report_host', 'unblock_guest_listing',
+       'release_payout', 'unblock_listing', 'hold_host_payouts', 'free_host_payouts',
+       'report_guest', 'block_guest_listing', 'escalate_admin', 'decline'];
+  kinds.sort((a, b) => {
+    const ia = FIRST.indexOf(a), ib = FIRST.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
   const id = 'pp' + Math.random().toString(36).slice(2, 8);
   el.innerHTML = `<div class="lk-actions pp-box"><h3>Propose an action</h3>
     <p id="${id}note"></p>
     <div class="lk-form">
-      <label>What should be done<select id="${id}k">${kinds.map(k => `<option value="${k}">${lkEsc(KIND_LABEL[k])}</option>`).join('')}</select></label>
+      <!-- Nothing is pre-chosen: a select that opens on a real action
+           means a distracted person who writes a reason and presses Send
+           has proposed whatever happened to be first. -->
+      <label>What should be done<select id="${id}k"><option value="">Choose…</option>${kinds.map(k => `<option value="${k}">${lkEsc(KIND_LABEL[k])}</option>`).join('')}</select></label>
       <span class="pp-f" data-for="cancel_refund"><label>Refund of booking price (%)<input type="number" id="${id}pct" min="0" max="100" value="100"></label></span>
       <label class="lk-check pp-f" data-for="cancel_refund"><input type="checkbox" id="${id}fee" onchange="document.getElementById('${id}fwWrap').style.display = this.checked ? '' : 'none';"> Also refund Aerva’s service fee${b.fee ? ' (' + lkInr(b.fee) + ')' : ''} — only for Aerva’s mistake or an exceptional case; an admin must approve</label>
       <label class="lk-wide pp-f" data-for="cancel_refund" id="${id}fwWrap">Why the service fee should be refunded (required)<textarea id="${id}fw" maxlength="500"></textarea></label>
@@ -6599,6 +6627,9 @@ function mountPropose(el, ctx){
         <option value="next">The payout due now and the next one — then payouts resume on their own</option>
         <option value="all">Every payout, on every listing, until somebody lifts it</option></select></label></span>
       <label class="lk-wide pp-f" data-for="hold_host_payouts">What was found (the host is told this word for word)<textarea id="${id}hw" maxlength="500" placeholder="For example: the guest's report on 12 Nov was upheld — the room did not match the listing."></textarea></label>
+      <!-- Owner, 22 Nov 2026: a representative lifts a hold themselves,
+           and sends it for review only when they want cover. -->
+      <label class="lk-check pp-f" data-for="free_host_payouts"><input type="checkbox" id="${id}fr"> Send this to a reviewer first, instead of doing it now</label>
       <label class="lk-wide pp-f" data-for="ask_host">What the host is asked (they see this word for word)<textarea id="${id}ah" maxlength="1000" placeholder="For example: your guest says the keypad code did not work on 12 Nov. What code was active that night?"></textarea></label>
       <label class="lk-wide pp-f" data-for="escalate_admin">Why a super admin has to decide this<textarea id="${id}ea" maxlength="1000" placeholder="For example: the guest is asking for a refund outside policy after a death in the family, and I think we should make an exception."></textarea></label>
       <span class="pp-f" data-for="decline"><label>Why it is turned down (goes on the case record)<select id="${id}dg">${DECLINE_GROUNDS.map(([k, label]) => `<option value="${k}">${lkEsc(label)}</option>`).join('')}</select></label></span>
@@ -6611,23 +6642,36 @@ function mountPropose(el, ctx){
   const sel = document.getElementById(id + 'k');
   // Money needs a second person; nothing else does, for an admin
   // (owner, 12 Nov 2026).
-  const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'hold_host_payouts', 'free_host_payouts'];
+  const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'hold_host_payouts'];
   // A super admin counts as an admin here (owner, 14 Nov 2026: "Super admin
   // self-approves non-money actions too"). Before this the shortcut read
   // only the role, so a super admin whose role was reviewer or agent was
   // told to queue a refusal for somebody junior to them.
-  const atOnce = () => (isAdminRole() || isSuperAdmin()) && !MONEY.includes(sel.value);
+  // Anybody on the team may do these, a representative included — the
+  // server says the same (CR_MAY_DO in _support-actions.js). Kept in step
+  // so the button never promises something the server then queues.
+  const CR_MAY_DO = ['free_host_payouts'];
+  const askedForReview = () => { const b = document.getElementById(id + 'fr'); return !!(b && b.checked); };
+  const atOnce = () => !!sel.value && !MONEY.includes(sel.value) && !askedForReview()
+    && (isAdminRole() || isSuperAdmin() || CR_MAY_DO.includes(sel.value));
   const show = () => {
     el.querySelectorAll('.pp-f').forEach(f => { f.style.display = f.dataset.for === sel.value && !(f.id === id + 'fwWrap' && !document.getElementById(id + 'fee').checked) ? '' : 'none'; });
     const note = document.getElementById(id + 'note'), go = document.getElementById(id + 'go');
-    if(note) note.textContent = atOnce()
+    // Nothing chosen yet: say nothing about what will happen, because
+    // nothing is going to.
+    if(note) note.textContent = !sel.value
+      ? 'Pick what should be done. Nothing is sent until you do.'
+      : atOnce()
       ? 'Nothing here moves money, so you can do it now. It is written up the same way: who did it, why, and on the request.'
-      : (isAdminRole() || isSuperAdmin()) ? 'This moves money, so it stops for a super admin to sign off. Nothing is paid until they do.'
+      : MONEY.includes(sel.value) && (isAdminRole() || isSuperAdmin()) ? 'This moves money, so it stops for a super admin to sign off. Nothing is paid until they do.'
       : 'Sent to a reviewer with a summary of the conversation; nothing happens until it is approved.';
-    if(go) go.textContent = atOnce() ? 'Do it now' : 'Send for approval';
+    if(go) go.textContent = !sel.value ? 'Send for approval' : atOnce() ? 'Do it now' : 'Send for approval';
     const reason = el.querySelector('label.lk-wide:last-of-type');
   };
   sel.addEventListener('change', show); show();
+  // Ticking "send this to a reviewer first" flips the button from "Do it
+  // now" to "Send for approval", so the control and the promise agree.
+  el.addEventListener('change', (e) => { if(e.target && e.target.id === id + 'fr') show(); });
   // Picking a ground writes a first draft of what the person is told; it is
   // only ever a draft — the box is edited before it is sent.
   {
@@ -6642,7 +6686,9 @@ function mountPropose(el, ctx){
   }
   document.getElementById(id + 'go').addEventListener('click', async () => {
     const m = document.getElementById(id + 'm'); m.className = 'lk-msg'; m.textContent = '';
-    const kind = sel.value, v = (x) => { const e = document.getElementById(id + x); return e ? e.value.trim() : ''; }, c = (x) => { const e = document.getElementById(id + x); return !!(e && e.checked); };
+    const kind = sel.value;
+    if(!kind){ m.className = 'lk-msg is-err'; m.textContent = 'Choose what should be done first.'; return; }
+    const v = (x) => { const e = document.getElementById(id + x); return e ? e.value.trim() : ''; }, c = (x) => { const e = document.getElementById(id + x); return !!(e && e.checked); };
     const params = { orderId: ctx.orderId || null, guestId: ctx.guestId || null, listingId: ctx.listingId || (v('li') ? Number(v('li')) : null) };
     if(kind === 'cancel_refund') Object.assign(params, { refundPercent: Number(v('pct')), refundFee: c('fee'), feeReason: c('fee') ? v('fw') : '', countAgainstHost: c('host') });
     if(kind === 'partial_refund') Object.assign(params, { amount: Number(v('amt')), hostPays: c('hp') });
@@ -6655,6 +6701,7 @@ function mountPropose(el, ctx){
       if(v('ah').length < 15){ m.className = 'lk-msg is-err'; m.textContent = 'Write what the host is being asked \u2014 they see it word for word.'; return; }
       params.message = v('ah');
     }
+    if(kind === 'free_host_payouts') params.sendForReview = c('fr');
     if(kind === 'hold_host_payouts'){
       if(v('hw').length < 15){ m.className = 'lk-msg is-err'; m.textContent = 'Write what was found \u2014 the host reads it, and it is the record of why their money is kept back.'; return; }
       params.message = v('hw'); params.scope = v('hs') || 'next';
