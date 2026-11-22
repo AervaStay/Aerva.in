@@ -77,18 +77,23 @@ async function email(to, subject, html) {
 //                  that hosts it, bought as one: ALWAYS changed together. A
 //                  change asked for from either half is made on the pair.
 // For a pair the booking returned is the experience row, with .stayRow.
-// The service fee after a change: never below what was charged. (Part of
-// the booking may have been paid with Aerva credit, orders.fee_credit_used:
-// the row keeps its full price, so the difference is worked out as usual.)
+// The service fee after a change: the fee for the booking as it is now
+// (owner, 22 Nov 2026: "Refund that night's fee"). A change that drops
+// nights or guests refunds the fee on what was dropped; one that adds pays
+// the fee on what was added. Priced at the rates the booking was sold at
+// (priceStay's `at`), so a later change of Aerva's fee rate never moves it.
+// Leaving early after check-in is separate: nothing comes back (keepPaid).
+// (Part of the booking may have been paid with Aerva credit,
+// orders.fee_credit_used: the row keeps its full price, so the difference
+// is worked out as usual.)
 function feeAfterChange(newFee, row) {
-  const paid = Math.round(Number(row && row.guest_service_fee) || 0);
-  return Math.max(0, Math.round(Number(newFee) || 0), paid);
+  return Math.max(0, Math.round(Number(newFee) || 0));
 }
 
 // A change the guest asked for never returns the part of the price paid by
 // coupon (only a host's cancellation does). The price cut is split like the
 // price was paid: the coupon's share of it is not refunded; the rest (and
-// any GST difference) is. Aerva's service fee stays as charged. Returns ₹.
+// any GST difference, and the service fee on what was dropped) is. Returns ₹.
 // The free cancellation add-on (_pricing.js) on a changed stay. It stays
 // with the booking: a change of dates keeps it (its 48-hour window is
 // always worked out from the arrival, so it moves with the new check-in);
@@ -307,7 +312,7 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
       if (sp.error) throw userError(sp.error.replace(/^Stay 1: /, ''));
       st = sp.detail;
     }
-    // Aerva's service fee is never refunded: a cheaper change keeps the fee already paid.
+    // Aerva's service fee follows the changed booking (feeAfterChange).
     x.guestServiceFee = feeAfterChange(x.guestServiceFee, o);
     if (st && o.stayRow) st.guestServiceFee = feeAfterChange(st.guestServiceFee, o.stayRow);
     // Whole rupees, as stored (a listing's deposit may have paise).
@@ -350,7 +355,7 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
       if (sib.length) q.depositAmount = 0;
     } catch (e) { /* priced as usual */ }
   }
-  // Aerva's service fee is never refunded: a cheaper change keeps the fee already paid.
+  // Aerva's service fee follows the changed booking (feeAfterChange).
   q.guestServiceFee = feeAfterChange(q.guestServiceFee, o);
   addOnAfterChange(q, o);
   // Whole rupees, as stored (a listing's deposit may have paise).
@@ -450,7 +455,7 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
   // A change the guest asked for never returns the part of the price paid by
   // coupon (only a host's cancellation does). The price cut is split like the
   // price was paid: the coupon's share of it is not refunded; the rest (and
-  // any GST difference) is. Aerva's service fee stays as charged.
+  // any GST difference, and the service fee on what was dropped) is.
   const couponLostPart = await couponShareOfCut(sql, o, q, refundOwedFull, ids);
   const refundOwed = refundOwedFull - couponLostPart;
   const kindBase = `change-${change.id}`;

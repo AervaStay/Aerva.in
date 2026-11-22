@@ -63,7 +63,7 @@ const PAYOUT_FOR = {
 const REFUND_STATE = {
   new: 'Starting', creating: 'Starting', pending: 'With Razorpay', processed: 'Refunded', failed: 'Failed'
 };
-const PAYOUT_STATE = { due: 'Not sent yet', sent: 'Sent', failed: 'Failed' };
+const PAYOUT_STATE = { due: 'Not sent yet', sent: 'Sent', failed: 'Failed', cancelled: 'Cancelled — not owed' };
 
 // Why a payout has not gone out yet, in the order that matters
 // (owner, 12 Nov 2026: "provide reason why not sent"). Read only.

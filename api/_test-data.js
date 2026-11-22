@@ -192,7 +192,7 @@ async function preview(sql) {
       isHost: !!(g.host_id || d.hosts.some(h => Number(h.guest_id) === Number(g.id))), bookings: bookingsOf('guest_id', Number(g.id)),
       origin: src.guest.get(Number(g.id)).site ? 'site' : 'backend', why: src.guest.get(Number(g.id)).why,
       keep: c.keep.guests.has(Number(g.id)) })),
-    bookings: d.orders.map(o => ({ id: Number(o.id), listing: (d.listings.find(l => Number(l.id) === Number(o.listing_id)) || {}).property_name || o.suite_name || null,
+    bookings: d.orders.map(o => ({ id: Number(o.id), listingId: Number(o.listing_id) || null, guestId: Number(o.guest_id) || null, listing: (d.listings.find(l => Number(l.id) === Number(o.listing_id)) || {}).property_name || o.suite_name || null,
       guest: o.guest_email, arrival: o.arrival, departure: o.departure, total: Number(o.total) || 0, status: o.status,
       realMoney: realOrder(o), origin: src.order.get(Number(o.id)).site ? 'site' : 'backend', why: src.order.get(Number(o.id)).why,
       keep: c.keep.orders.has(Number(o.id)) })),

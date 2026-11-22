@@ -164,7 +164,7 @@ async function guestDetail(sql, id) {
            to_jsonb(guests)->'id_verification' AS id_verification
     FROM guests WHERE id = ${Number(id) || 0}`)[0];
   if (!g) throw userError('Account not found.', 404);
-  const [bookings, listings, tickets, history, host] = await Promise.all([
+  const [bookings, listings, tickets, history, host, cohostProfile] = await Promise.all([
     soft(sql`SELECT o.id, to_jsonb(o)->>'confirmation_code' AS code, o.suite_name, o.listing_id, o.guest_id, o.guest_email,
            o.arrival, o.departure, o.guests, o.status, o.total, o.created_at, o.razorpay_order_id, o.razorpay_payment_id,
            COALESCE(o.order_type, 'stay') AS order_type,
@@ -173,9 +173,19 @@ async function guestDetail(sql, id) {
     soft(sql`SELECT id, ref, subject, status, created_at FROM support_tickets WHERE guest_id = ${g.id} ORDER BY id DESC LIMIT 10`),
     soft(sql`SELECT created_at, action, actor_type, success, metadata FROM audit_log
              WHERE target_type = 'guest' AND target_id = ${g.id} AND action <> 'admin_lookup_viewed' ORDER BY created_at DESC LIMIT 20`),
-    g.host_id ? soft(sql`SELECT id, email, phone, to_jsonb(hosts)->>'hosting_status' AS hosting_status, pan_status, bank_status, aadhaar_status FROM hosts WHERE id = ${g.host_id}`) : []
+    g.host_id ? soft(sql`SELECT id, email, phone, to_jsonb(hosts)->>'hosting_status' AS hosting_status, pan_status, bank_status, aadhaar_status,
+                                to_jsonb(hosts)->>'bank_changed_at' AS bank_changed_at FROM hosts WHERE id = ${g.host_id}`) : [],
+    soft(sql`SELECT status, to_jsonb(p)->>'bank_changed_at' AS bank_changed_at FROM cohost_payout_profiles p WHERE guest_id = ${g.id}`)
   ]);
-  return { guest: g, host: host[0] || null, bookings, listings, tickets, history };
+  // Payouts held after a change of bank details (_bank-check.js): shown
+  // with when it ends, so a representative can release it early once they
+  // have confirmed the change with the payee (owner, 22 Nov 2026).
+  const bank = require('./_bank-check');
+  const holdOf = (at) => at && bank.inChangeHold(at) ? { changedAt: at, until: new Date(new Date(at).getTime() + bank.HOLD_HOURS_AFTER_CHANGE * 3600e3).toISOString() } : null;
+  const bankHolds = [];
+  if (host[0] && holdOf(host[0].bank_changed_at)) bankHolds.push({ who: 'host', label: 'Host payouts', ...holdOf(host[0].bank_changed_at) });
+  if (cohostProfile[0] && holdOf(cohostProfile[0].bank_changed_at)) bankHolds.push({ who: 'cohost', label: 'Co-host payouts', ...holdOf(cohostProfile[0].bank_changed_at) });
+  return { guest: g, host: host[0] || null, bookings, listings, tickets, history, bankHolds };
 }
 
 async function listingDetail(sql, id) {

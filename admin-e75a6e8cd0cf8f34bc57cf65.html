@@ -719,7 +719,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-11-12d"></script>
+<script src="aerva-policies.js?v=2026-11-22a"></script>
 </head>
 <body>
 
@@ -2688,7 +2688,7 @@
   let tdsData = null;
   function currentFy(){ const d = new Date(Date.now() + 5.5 * 3600e3); return d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1; }
   function fyText(fy){ return fy + '-' + String((fy + 1) % 100).padStart(2, '0'); }
-  const inrT = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const inrT = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
   const dayT = (d) => d ? new Date(d.length === 10 ? d + 'T00:00:00' : d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const TDS_REASON = { pan: 'PAN', no_pan: 'No PAN (5%)', inoperative_pan: 'PAN inoperative (5%)', below_threshold: 'Under ₹5 lakh: none', threshold_crossed: 'Crossed ₹5 lakh (with catch-up)' };
   async function loadTdsReport(){
@@ -2865,9 +2865,10 @@
       const stuck = r => r.status === 'new' && r.createdAt && (Date.now() - new Date(r.createdAt).getTime()) > 10 * 60 * 1000;
       document.getElementById('refundsList').innerHTML = rfs.length ? rfs.map(r => `
         <div class="listing" style="padding:12px 16px; margin-bottom:8px; font-size:14px;${r.status === 'failed' || stuck(r) ? ' border-left:3px solid #a3402f;' : ''}">
-          <strong>${escAdmin(r.listing || '')}</strong> · booking #${Number(r.orderId)} · ${escAdmin(refundKindLabel(r.kind))} · ${escAdmin(r.currency)} ${Number(r.amount).toLocaleString('en-IN')}
+          <strong>${escAdmin(r.listing || '')}</strong> · booking #${Number(r.orderId)} · ${escAdmin(refundKindLabel(r.kind))} · ${escAdmin(r.currency)} ${Number(r.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
           <div style="margin-top:4px; ${r.status === 'failed' || stuck(r) ? 'color:#a3402f;' : 'opacity:0.75;'}">${r.status === 'failed' ? 'Failed: ' + escAdmin(r.failure || 'not refunded') + ' · attempts ' + Number(r.attempts) : stuck(r) ? 'Not started: interrupted before reaching Razorpay (since ' + payDate(r.createdAt) + ')' : 'In progress: waiting for Razorpay to confirm'}</div>
           ${r.bookingStands && (r.status === 'failed' || stuck(r)) ? '<div style="margin-top:4px; font-size:13px;">The booking was not cancelled and still stands, so this is not retried here: cancel it again from Lookup or Approvals once the cause is fixed.</div>' : ''}
+          ${r.status === 'failed' && !r.bookingStands && /balance/i.test(String(r.failure || '')) ? '<div style="margin-top:4px; font-size:13px;">Razorpay’s balance was too low. Aerva tries this again <strong>every hour by itself</strong> until it goes, and emails the super admins when it does. Top up the balance; you can also press Retry once it is topped up.</div>' : ''}
           ${/* Rule 1 (owner, 14 Nov 2026): only a super admin moves money,
                 and a retry sends a real refund. Shown to nobody else, so
                 the refusal is never a surprise. */''}
@@ -5142,8 +5143,7 @@ window.loadReconcile = async function(){
     <button type="button" class="lk-btn" onclick="loadReconcile()">Check</button></div><div id="rcOut"><p class="lk-sub">Checking…</p></div></div>`;
   try{
     const q = new URLSearchParams({ reconcile: '1' }); if(f) q.set('from', f); if(to) q.set('to', to);
-    const res = await fetch(API_BASE + '/api/get-listings?' + q, { headers: authHeaders() });
-    const d = await res.json(); if(!res.ok) throw new Error(d.error || 'Could not check.');
+    const d = await lkGet(q.toString());
     const T = d.totals || {};
     const line = (a, b) => `<tr><td style="padding:3px 14px 3px 0;">${a}</td><td style="text-align:right;">${b}</td></tr>`;
     document.getElementById('rcOut').innerHTML = `
@@ -5400,6 +5400,22 @@ async function lkRefund(id, max){
 }
 
 // ---- One account ----
+// Release the 48-hour payout hold after a bank change (owner, 22 Nov 2026:
+// a representative may, as well as a super admin). The reason is recorded.
+window.lkReleaseHold = async function(guestId, who){
+  const msg = document.getElementById('lkHoldMsg_' + who);
+  const reason = ((document.getElementById('lkHold_' + who) || {}).value || '').trim();
+  if(reason.length < 10){ msg.textContent = 'Say how you confirmed the change with them.'; return; }
+  if(!confirm('Release the hold? Payouts can go to the new bank account straight away.')) return;
+  msg.textContent = 'Releasing…';
+  try{
+    const res = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()), body: JSON.stringify({ releaseBankHold: { guestId, who, reason } }) });
+    const d = await res.json();
+    if(!res.ok) throw new Error(d.error || 'Could not release the hold.');
+    msg.textContent = 'Released. Payouts can go now; the reason is in the audit log.';
+    setTimeout(() => lkOpen('guest', guestId), 1200);
+  }catch(e){ msg.textContent = e.message; }
+};
 function lkGuestHtml(d){
   const g = d.guest; const st = g.deleted_at ? 'deleted' : (g.account_status || 'active');
   const bookings = d.bookings || [];
@@ -5434,6 +5450,12 @@ function lkGuestHtml(d){
         <label class="lk-check"><input type="checkbox" id="lkRaiseCall"> They want a call back</label>
         <button type="button" class="lk-btn" onclick="lkRaise(${Number(g.id)})">Raise request</button>
       </div><p class="lk-msg" id="lkRaiseMsg"></p></div></div>`}
+    ${(d.bankHolds || []).map(h => `<div class="lk-actions"><h3>${lkEsc(h.label)} on hold</h3>
+      <p>Their bank details were changed ${lkWhen(h.changedAt)}, so payouts wait until <strong>${lkWhen(h.until)}</strong>. The wait is there in case someone else changed the account. To release it early, first confirm the change with them yourself, on the phone number or email already on their account, not one given in the request.</p>
+      <div class="lk-act"><div class="lk-form">
+        <label class="lk-wide">How you confirmed it (recorded)<textarea id="lkHold_${lkEsc(h.who)}" maxlength="500" placeholder="e.g. Called the host on their registered number at 3:10 PM; they confirmed they changed the account to HDFC ••5678."></textarea></label>
+        <button type="button" class="lk-btn" onclick="lkReleaseHold(${Number(g.id)}, '${lkEsc(h.who)}')">Release the hold now</button>
+      </div><p class="lk-msg" id="lkHoldMsg_${lkEsc(h.who)}"></p></div></div>`).join('')}
     ${lkGroupCommitmentsHtml(d.groupCommitments || [])}
     <div id="lkPropose"></div>
     <div id="lkRecords"></div>
@@ -5625,13 +5647,72 @@ async function dsLoadPreview(){
   box.innerHTML = `
     <p style="font-size:13px;">${pay.liveKeys ? `Checked ${lkEsc(pay.checked)} payments with Razorpay: <b>${lkEsc(pay.real)} real-money</b>${pay.unsure ? ` (${lkEsc(pay.unsure)} could not be checked and are treated as real)` : ''} — those bookings are always kept.` : 'This environment uses Razorpay test keys, so no payment here counts as real money.'}
       <b>Ticked = kept.</b> Ticked by default: what was made through the site — bookings under ₹10 (or paid with real money), accounts that actually signed in, listings submitted through the form. Not ticked: everything else (back-end test data, example.com addresses) and every listing named <b>[Test]</b> with its bookings. Anything a kept item needs (its host, guest, listing) is kept too. Check the list and change any tick before clearing.</p>
-    <h4 style="margin:12px 0 4px;">Listings</h4>
+    <div class="ds-quick" style="border:1px solid var(--line, #e3d9cb); border-radius:10px; padding:10px 12px; margin:10px 0; font-size:13px;">
+      <b>Quick choices</b> <span style="opacity:0.7;">(ticked = kept; bookings paid with real money are always kept)</span><br>
+      <span style="display:inline-flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <button type="button" class="lk-btn is-ghost" onclick="dsQuick('keepAll')">Tick all (remove nothing)</button>
+        <button type="button" class="lk-btn is-ghost" onclick="dsQuick('removeAll')">Untick all (remove everything allowed)</button>
+        <button type="button" class="lk-btn is-ghost" onclick="dsQuick('bookings')">Remove only bookings</button>
+        <button type="button" class="lk-btn is-ghost" onclick="dsQuick('listings')">Remove only listings</button>
+        <button type="button" class="lk-btn is-ghost" onclick="dsQuick('accounts')">Remove only accounts</button>
+        <button type="button" class="lk-btn is-ghost" onclick="dsLoadPreview()">Back to the suggested ticks</button>
+      </span>
+      <p id="dsWill" style="margin:8px 0 0;"></p>
+    </div>
+    <h4 style="margin:12px 0 4px;">Listings <span style="font-weight:400; font-size:12px;"><a href="#" onclick="dsSection('listings', true); return false;">tick all</a> · <a href="#" onclick="dsSection('listings', false); return false;">untick all</a></span></h4>
     <table class="lk-table" style="width:100%;"><tbody>${p.listings.map(x => row('listings', x, `<b>${lkEsc(x.name || '—')}</b> · ${lkEsc(x.city || '')}`, `${lkEsc(x.status || '')} · host ${lkEsc(x.host || '—')} · ${x.bookings} bookings${x.realBookings ? `, ${x.realBookings} real-money` : ''}`, x.realBookings > 0)).join('') || '<tr><td>None</td></tr>'}</tbody></table>
-    <h4 style="margin:12px 0 4px;">Accounts</h4>
+    <h4 style="margin:12px 0 4px;">Accounts <span style="font-weight:400; font-size:12px;"><a href="#" onclick="dsSection('guests', true); return false;">tick all</a> · <a href="#" onclick="dsSection('guests', false); return false;">untick all</a></span></h4>
     <table class="lk-table" style="width:100%;"><tbody>${p.accounts.map(x => row('guests', x, `<b>${lkEsc(x.name || '—')}</b> ${x.isHost ? '<span class="role-badge">Host</span>' : ''}`, `${lkEsc(x.email || '')} · ${lkEsc(x.phone || '')} · ${x.bookings} bookings`, false)).join('') || '<tr><td>None</td></tr>'}</tbody></table>
-    <h4 style="margin:12px 0 4px;">Bookings</h4>
+    <h4 style="margin:12px 0 4px;">Bookings <span style="font-weight:400; font-size:12px;"><a href="#" onclick="dsSection('orders', true); return false;">tick all</a> · <a href="#" onclick="dsSection('orders', false); return false;">untick all</a></span></h4>
     <table class="lk-table" style="width:100%;"><tbody>${p.bookings.map(x => row('orders', x, `${lkEsc(x.listing || '—')} · ${lkEsc(x.guest || '')}`, `${lkEsc(String(x.arrival || '').slice(0, 10))} → ${lkEsc(String(x.departure || '').slice(0, 10))} · ₹${lkEsc(x.total)} · ${lkEsc(x.status || '')}${x.realMoney ? ' · <b>real money</b>' : ''}`, x.realMoney)).join('') || '<tr><td>None</td></tr>'}</tbody></table>
     <p style="margin-top:12px;"><button type="button" class="process-btn" onclick="dsStart('clear_dummy')">Clear dummy data…</button></p>`;
+  box.querySelectorAll('input[data-ds-keep]').forEach(i => i.addEventListener('change', dsSettleSoon));
+  dsSettleSoon();
+}
+// Quick choices (owner, 22 Nov 2026). Ticked = kept. Locked boxes (paid
+// with real money) never change. After any change the server says what
+// will really go: a kept booking keeps its guest and listing, a kept
+// listing its host — those come back ticked, marked "needed".
+const dsBoxes = (kind) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${kind}"]`)].filter(i => !i.disabled);
+function dsSet(kind, on, only){ dsBoxes(kind).forEach(i => { if(!only || only(i)) i.checked = on; }); }
+window.dsSection = function(kind, on){ dsSet(kind, on); dsSettleSoon(); };
+window.dsQuick = function(what){
+  if(what === 'keepAll'){ ['listings', 'guests', 'orders'].forEach(k => dsSet(k, true)); }
+  else if(what === 'removeAll'){ ['listings', 'guests', 'orders'].forEach(k => dsSet(k, false)); }
+  else if(what === 'bookings'){ dsSet('listings', true); dsSet('guests', true); dsSet('orders', false); }
+  else if(what === 'listings'){
+    // A listing goes with its bookings; everything else stays.
+    dsSet('guests', true); dsSet('listings', false);
+    const goneListings = new Set(dsBoxes('listings').filter(i => !i.checked).map(i => Number(i.value)));
+    const byId = new Map((dsPreview.bookings || []).map(b => [Number(b.id), b]));
+    dsSet('orders', true); dsSet('orders', false, (i) => goneListings.has(Number((byId.get(Number(i.value)) || {}).listingId)));
+  }
+  else if(what === 'accounts'){
+    // Accounts only: every listing and booking stays, so an account still
+    // needed by one of them stays too (the server keeps it).
+    dsSet('listings', true); dsSet('orders', true); dsSet('guests', false);
+  }
+  dsSettleSoon();
+};
+let dsSettleTimer = null;
+function dsSettleSoon(){ clearTimeout(dsSettleTimer); dsSettleTimer = setTimeout(dsSettle, 300); }
+async function dsSettle(){
+  const will = document.getElementById('dsWill'); if(!will) return;
+  will.textContent = 'Working out what this removes…';
+  try{
+    const k = await lkPost({ dataSafetySettle: { keep: dsKeep() } });
+    const kept = { guests: new Set(k.guests), listings: new Set(k.listings), orders: new Set(k.orders) };
+    // Anything the server keeps because a kept row needs it is shown ticked.
+    let needed = 0;
+    ['guests', 'listings', 'orders'].forEach(kind => dsBoxes(kind).forEach(i => {
+      const keepIt = kept[kind].has(Number(i.value));
+      if(keepIt && !i.checked){ i.checked = true; i.title = 'Kept: something that stays needs it'; needed++; }
+    }));
+    const r = k.remove || {};
+    const n = (v, one, many) => `${Number(v) || 0} ${Number(v) === 1 ? one : many}`;
+    will.innerHTML = `<b>Will remove:</b> ${n(r.accounts, 'account', 'accounts')}, ${n(r.listings, 'listing', 'listings')}, ${n(r.bookings, 'booking', 'bookings')}`
+      + (needed ? ` · <span style="color:#8a6c39;">${needed} ticked back because something that stays needs ${needed === 1 ? 'it' : 'them'}</span>` : '');
+  }catch(e){ will.textContent = e.message; }
 }
 function dsKeep(){
   const pick = (k) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${k}"]`)].filter(i => i.checked).map(i => Number(i.value));
@@ -6746,7 +6827,7 @@ function mountPropose(el, ctx){
       <label class="lk-wide pp-f" data-for="decline">What the person is told (they see this word for word — edit it to the case)<textarea id="${id}dm" maxlength="1500" placeholder="For example: we checked with the host and the room matched the listing, so there is nothing to refund here."></textarea></label>
       <span class="pp-f" data-for="decline"><label>How the person behaved (for the case record)<select id="${id}dc"><option value="neutral">Neutral</option><option value="cooperative">Cooperative</option><option value="difficult">Difficult</option><option value="abusive">Abusive or threatening</option><option value="not_involved">Not involved</option></select></label></span>
       ${ctx.orderId ? `<span class="pp-f" data-for="decline"><label>How the other side behaved<select id="${id}doc"><option value="neutral">Neutral</option><option value="cooperative">Cooperative</option><option value="difficult">Difficult</option><option value="abusive">Abusive or threatening</option><option value="not_involved">Not involved</option></select></label></span>` : ''}
-      <label class="lk-wide">Reason — what you found and why this is right (the reviewer decides on it)<textarea id="${id}r" maxlength="1500"></textarea></label>
+      <label class="lk-wide" id="${id}rWrap">Reason — what you found and why this is right (the reviewer decides on it)<textarea id="${id}r" maxlength="1500"></textarea></label>
       <button type="button" class="lk-btn" id="${id}go">Send for approval</button>
     </div><p class="lk-msg" id="${id}m"></p></div>`;
   const sel = document.getElementById(id + 'k');
@@ -6766,6 +6847,9 @@ function mountPropose(el, ctx){
     && (isAdminRole() || isSuperAdmin() || CR_MAY_DO.includes(sel.value));
   const show = () => {
     el.querySelectorAll('.pp-f').forEach(f => { f.style.display = f.dataset.for === sel.value && !(f.id === id + 'fwWrap' && !document.getElementById(id + 'fee').checked) ? '' : 'none'; });
+    // Sending to a super admin asks one question, not two (owner, 22 Nov
+    // 2026): "Why a super admin has to decide this" is also the reason.
+    const rw = document.getElementById(id + 'rWrap'); if(rw) rw.style.display = sel.value === 'escalate_admin' ? 'none' : '';
     const note = document.getElementById(id + 'note'), go = document.getElementById(id + 'go');
     // Nothing chosen yet: say nothing about what will happen, because
     // nothing is going to.
@@ -6820,6 +6904,8 @@ function mountPropose(el, ctx){
       if(v('ea').length < 15){ m.className = 'lk-msg is-err'; m.textContent = 'Write why a super admin has to decide this.'; return; }
       params.message = v('ea');
     }
+    // One box for a super admin: its answer is the reason too.
+    const reason = kind === 'escalate_admin' ? v('ea') : v('r');
     if(kind === 'decline'){
       if(v('dm').length < 20){ m.className = 'lk-msg is-err'; m.textContent = 'Write what the person will be told, in a sentence or two.'; return; }
       params.message = v('dm');
@@ -6829,10 +6915,10 @@ function mountPropose(el, ctx){
       if(ctx.orderId) params.otherConduct = v('doc') || 'neutral';
       params.ground = v('dg') || 'other';
     }
-    if(v('r').length < 10){ m.className = 'lk-msg is-err'; m.textContent = 'Explain the reason in a sentence or two.'; return; }
+    if(reason.length < 10){ m.className = 'lk-msg is-err'; m.textContent = 'Explain the reason in a sentence or two.'; return; }
     const btn = document.getElementById(id + 'go'); btn.disabled = true; btn.textContent = 'Sending…';
     try{
-      const out = await lkPost({ proposeAction: { kind, params, reason: v('r'), ticketId: ctx.ticketId || null } });
+      const out = await lkPost({ proposeAction: { kind, params, reason, ticketId: ctx.ticketId || null } });
       const a = out.action || {};
       m.className = 'lk-msg is-ok';
       m.textContent = a.applied || a.status === 'done'

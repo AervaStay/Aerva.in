@@ -404,7 +404,7 @@
   // Every preview on this form is now a small copy, made one photo at a
   // time; the original file is only read again when it is uploaded.
   const smallPreviews = new WeakMap();   // File -> small data URL
-  const originalUrls = new WeakMap();    // File -> object URL of the original (until the small copy is ready)
+  const originalUrls = new WeakMap();    // File -> placeholder shown until the small copy is ready (never the original)
   let previewQueue = Promise.resolve();
   function smallCopy(file, maxSide, quality){
     const draw = (source, w, h, done) => {
@@ -429,20 +429,39 @@
       .then(bmp => new Promise((resolve) => { try{ draw(bmp, bmp.width, bmp.height, resolve); }catch(e){ resolve(null); } if(bmp.close) bmp.close(); }))
       .catch(viaImage);
   }
+  // ONE small copy per photo, made one photo at a time, shared by the
+  // preview and the photo sorting (owner, 22 Nov 2026: on an iPhone the
+  // page still reloaded while sorting). Before, each picture first showed
+  // the ORIGINAL — 12 MP, about 48 MB of memory once decoded — until its
+  // small copy was ready, so 30 photos on screen at once were well over
+  // what Safari allows a page; and sorting made a second copy of each,
+  // two at a time, alongside. Now a picture shows a light placeholder
+  // until its small copy exists, and the original is never put on screen.
+  const smallMaking = new WeakMap();     // File -> Promise<small data URL | null>
+  let placeholderNo = 0;
+  function smallFor(file){
+    if(smallPreviews.has(file)) return Promise.resolve(smallPreviews.get(file));
+    if(!smallMaking.has(file)){
+      const p = previewQueue = previewQueue.then(() => smallCopy(file, 640, 0.72)).then((data) => {
+        if(data){
+          smallPreviews.set(file, data);
+          const ph = originalUrls.get(file);
+          if(ph) document.querySelectorAll('img').forEach(img => { if(img.src === ph) img.src = data; });
+          originalUrls.delete(file);
+        }
+        return data || null;
+      }).catch(() => null);
+      smallMaking.set(file, p);
+    }
+    return smallMaking.get(file);
+  }
   function photoPreviewUrl(file){
     if(smallPreviews.has(file)) return smallPreviews.get(file);
     if(!originalUrls.has(file)){
-      const url = URL.createObjectURL(file);
-      originalUrls.set(file, url);
-      // One at a time, in the background; then every picture showing the
-      // original switches to the small copy and the original is let go.
-      previewQueue = previewQueue.then(() => smallCopy(file, 480, 0.7)).then((data) => {
-        if(!data) return;
-        smallPreviews.set(file, data);
-        document.querySelectorAll('img').forEach(img => { if(img.src === url) img.src = data; });
-        originalUrls.delete(file);
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-      }).catch(() => {});
+      // A placeholder unique to this photo (so it can be found and swapped
+      // for the small copy), costing nothing to show.
+      originalUrls.set(file, 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><!--${++placeholderNo}--><rect width="4" height="3" fill="#efe7da"/></svg>`));
+      smallFor(file);
     }
     return originalUrls.get(file);
   }
@@ -485,7 +504,72 @@
       else safeStorage.remove(LIST_AUTOSAVE_KEY);
     }catch(e){ /* storage full or blocked: nothing kept */ }
   }
-  function listAutosaveClear(){ try{ safeStorage.remove(LIST_AUTOSAVE_KEY); }catch(e){} }
+  function listAutosaveClear(){ try{ safeStorage.remove(LIST_AUTOSAVE_KEY); }catch(e){} listPhotosForget(); }
+
+  // ---- Photos survive a reload too (owner, 22 Nov 2026) ----
+  // An iPhone throws a page away when it needs the memory, and the page
+  // comes back empty. What was typed was already kept (above); the photos
+  // now are too: the picked files and the section each is in, in this
+  // browser's own storage (IndexedDB holds files; localStorage cannot), per
+  // account, for 7 days, cleared with the text. Nothing is uploaded early.
+  const LIST_PHOTO_DB = 'aerva_list_photos';
+  function listPhotoDb(){
+    return new Promise((resolve, reject) => {
+      if(!window.indexedDB) return reject(new Error('no IndexedDB'));
+      const r = indexedDB.open(LIST_PHOTO_DB, 1);
+      r.onupgradeneeded = () => { try{ r.result.createObjectStore('form'); }catch(e){} };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  function listPhotoDbDo(mode, fn){
+    return listPhotoDb().then(db => new Promise((resolve, reject) => {
+      const tx = db.transaction('form', mode); const st = tx.objectStore('form');
+      const req = fn(st);
+      tx.oncomplete = () => { db.close(); resolve(req && req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    }));
+  }
+  function listPhotosForget(){ return listPhotoDbDo('readwrite', st => st.delete('photos')).catch(() => {}); }
+  let listPhotosTimer = null, listPhotosRestoring = false;
+  function listPhotosSaveSoon(){
+    if(listPhotosRestoring || listAutosaveOff || listAutosaveNotThisForm() || !listAutosaveOwner()) return;
+    clearTimeout(listPhotosTimer);
+    listPhotosTimer = setTimeout(() => {
+      try{
+        const files = new Set(photoSort.files || []);   // the order they were added in, first
+        (exteriorPhotoManager.getFiles ? exteriorPhotoManager.getFiles() : []).forEach(f => files.add(f));
+        roomSpaceRows.forEach(r => ['photos', 'washroomPhotos', 'livingRoomPhotos', 'balconyPhotos'].forEach(b => (r[b] || []).forEach(p => { if(p && p.file) files.add(p.file); })));
+        (photoSort.files || []).forEach(f => files.add(f));
+        const items = [...files].map(f => ({ file: f, place: photoPlace(f), sorted: photoSort.files.includes(f), guess: photoSort.guesses.has(f) }));
+        if(!items.length){ listPhotosForget(); return; }
+        listPhotoDbDo('readwrite', st => st.put({ owner: listAutosaveOwner(), at: Date.now(), items }, 'photos')).catch(() => {});
+      }catch(e){ /* best effort: the form works without it */ }
+    }, 800);
+  }
+  // Puts the kept photos back where they were. Returns how many.
+  async function listPhotosRestore(){
+    let saved = null;
+    try{ saved = await listPhotoDbDo('readonly', st => st.get('photos')); }catch(e){ return 0; }
+    if(!saved || !Array.isArray(saved.items) || saved.owner !== listAutosaveOwner() || Date.now() - Number(saved.at || 0) > 7 * 864e5){ if(saved) listPhotosForget(); return 0; }
+    listPhotosRestoring = true;
+    let n = 0;
+    try{
+      for(const it of saved.items){
+        if(!(it && it.file instanceof Blob)) continue;
+        const f = it.file;
+        if(it.sorted && !photoSort.files.includes(f)) photoSort.files.push(f);
+        if(it.place && it.place !== 'none' && putPhotoIn(f, it.place)){ if(it.guess) photoSort.guesses.add(f); }
+        else if(!it.sorted) photoSort.files.push(f);   // a section that is gone: shown under "Not placed yet"
+        n++;
+      }
+      // Where each was taken is read again (it is not kept with the file).
+      if(window.AervaPhotoLocation) window.AervaPhotoLocation.screen(saved.items.map(x => x.file).filter(Boolean)).catch(() => {});
+      renderRoomSpaces();
+      if(exteriorPhotoManager.renderPreviews) exteriorPhotoManager.renderPreviews();
+    }finally{ listPhotosRestoring = false; }
+    return n;
+  }
   function listAutosaveRestore(){
     // A cloned listing or a resumed draft fills the form itself.
     if(listAutosaveNotThisForm()) return;
@@ -529,18 +613,22 @@
       }
     }catch(e){ /* the rest is still restored */ }
     listAutosaveOff = false;
-    if(restored){
+    listPhotosRestore().then((photos) => {
+    if(restored || photos){
       const note = document.createElement('p');
       note.setAttribute('role', 'status');
       note.style.cssText = 'background:#f4eadc; border-radius:8px; padding:10px 12px; font-size:13.5px; margin:0 0 14px;';
-      note.textContent = 'We brought back what you had typed. Photos could not be kept — please add them again. ';
+      note.textContent = photos
+        ? `We brought back what you had typed and your ${photos} photo${photos === 1 ? '' : 's'}. `
+        : 'We brought back what you had typed. Photos could not be kept — please add them again. ';
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = 'Start with an empty form';
       b.style.cssText = 'background:none; border:none; color:#8a6c39; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;';
-      b.addEventListener('click', () => { listAutosaveClear(); location.reload(); });
+      b.addEventListener('click', () => { listAutosaveOff = true; try{ safeStorage.remove(LIST_AUTOSAVE_KEY); }catch(e){} listPhotosForget().then(() => location.reload()); });
       note.appendChild(b);
       listingForm.insertBefore(note, listingForm.firstChild);
     }
+    });
   }
   ['input', 'change'].forEach(evt => listingForm.addEventListener(evt, () => { clearTimeout(listAutosaveTimer); listAutosaveTimer = setTimeout(listAutosaveNow, 600); }));
   window.addEventListener('pagehide', listAutosaveNow);
@@ -1690,6 +1778,7 @@
         previewContainer.appendChild(item);
       });
       if(typeof renderPhotoSortPanel === 'function') renderPhotoSortPanel();
+      if(typeof listPhotosSaveSoon === 'function') listPhotosSaveSoon();
     }
 
     inputEl.addEventListener('change', async () => {
@@ -2090,6 +2179,7 @@
 
     container.innerHTML = bedroomEditorHtml + fixedHtml;
     if(typeof renderPhotoSortPanel === 'function') renderPhotoSortPanel();
+    if(typeof listPhotosSaveSoon === 'function') listPhotosSaveSoon();
 
     // ---- Tab switching ----
     container.querySelectorAll('[data-tab-key]').forEach(tab => {
@@ -2274,19 +2364,14 @@
   }
 
   // Small copy for sorting only (the original File is what gets uploaded).
+  // The same small copy the preview shows (smallFor), so each photo is
+  // decoded once, and only one at a time.
   function sortThumb(file){
-    return smallCopy(file, 640, 0.72).then((data) => {
-      if(!data) return null;
-      if(!smallPreviews.has(file)) smallPreviews.set(file, data);
-      return data.split(',')[1];
-    });
+    return smallFor(file).then((data) => data ? data.split(',')[1] : null);
   }
-  // A few at a time, never all 40 at once (see "Light photo previews").
   async function sortThumbsFor(files){
-    const out = new Array(files.length);
-    let next = 0;
-    const worker = async () => { while(next < files.length){ const i = next++; out[i] = await sortThumb(files[i]).catch(() => null); } };
-    await Promise.all([worker(), worker()]);
+    const out = [];
+    for(const f of files) out.push(await sortThumb(f).catch(() => null));
     return out;
   }
 
@@ -17630,7 +17715,7 @@ async function openChangeBooking(orderId, listingName, chose){
       ${line('New total', '<strong>' + inr(d.newTotal) + '</strong>')}
       <div class="sum-row" style="font-weight:600; font-size:18px; padding-top:10px;"><span>${diffText}</span><span></span></div>
       ${early}
-      <p class="pay-note" style="text-align:left;">Your host is asked first. ${d.difference > 0 ? 'Once they accept, you pay the difference to confirm.' : d.difference < 0 ? (kept > 0 ? `Once they accept, the difference is refunded to your original payment, except ${inr(kept)} that was paid by coupon — a coupon is returned only when the host cancels. Aerva\u2019s service fee stays as charged.` : 'Once they accept, the difference is refunded to your original payment. Aerva\u2019s service fee stays as charged.') : ''} Until then your booking stays as it is.</p>
+      <p class="pay-note" style="text-align:left;">Your host is asked first. ${d.difference > 0 ? 'Once they accept, you pay the difference to confirm.' : d.difference < 0 ? (kept > 0 ? `Once they accept, the difference is refunded to your original payment, except ${inr(kept)} that was paid by coupon — a coupon is returned only when the host cancels.` : 'Once they accept, the difference is refunded to your original payment, including Aerva\u2019s service fee on what you drop.') : ''} Until then your booking stays as it is.</p>
       ${d.summary ? '<button type="button" class="btn solid" id="chSend" style="width:100%; margin-top:10px;">Send change request to host</button>' : ''}`;
     const send = out.querySelector('#chSend');
     if(send) send.addEventListener('click', async () => {

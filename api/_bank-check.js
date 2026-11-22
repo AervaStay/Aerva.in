@@ -561,6 +561,34 @@ function inChangeHold(changedAt) {
   return !!changedAt && (Date.now() - new Date(changedAt).getTime()) < HOLD_HOURS_AFTER_CHANGE * 3600e3;
 }
 
+// Release the 48-hour hold early (owner, 22 Nov 2026: a representative or a
+// super admin, after confirming the change with the payee themselves). The
+// hold is worked out from bank_changed_at everywhere (automatic payouts,
+// Mark paid, the payee's own screens), so releasing it moves that time back
+// to just before the hold, and every one of them agrees at once. When the
+// details really changed, who released the hold and why are kept in the
+// audit log. The bank check itself is untouched: an account not yet
+// verified is still not paid.
+async function releaseHold(sql, { hostId = null, cohostGuestId = null, reason, by }) {
+  const why = String(reason || '').trim();
+  if (why.length < 10) throw Object.assign(new Error('Say how the change was confirmed with them (at least 10 characters), e.g. "Called the host on their registered number; they confirmed the new account."'), { isUserFacing: true, status: 400 });
+  const back = `${HOLD_HOURS_AFTER_CHANGE} hours 1 minute`;
+  const row = hostId
+    ? (await sql`SELECT to_jsonb(h)->>'bank_changed_at' AS at FROM hosts h WHERE id = ${Number(hostId)}`)[0]
+    : (await sql`SELECT to_jsonb(p)->>'bank_changed_at' AS at FROM cohost_payout_profiles p WHERE guest_id = ${Number(cohostGuestId)}`)[0];
+  if (!row) throw Object.assign(new Error('No payout details found.'), { isUserFacing: true, status: 404 });
+  if (!inChangeHold(row.at)) throw Object.assign(new Error('There is no hold on these payouts now.'), { isUserFacing: true, status: 409 });
+  const done = hostId
+    ? await sql`UPDATE hosts SET bank_changed_at = now() - ${back}::interval WHERE id = ${Number(hostId)} AND bank_changed_at = ${row.at}::timestamptz RETURNING id`
+    : await sql`UPDATE cohost_payout_profiles SET bank_changed_at = now() - ${back}::interval WHERE guest_id = ${Number(cohostGuestId)} AND bank_changed_at = ${row.at}::timestamptz RETURNING guest_id`;
+  if (!done.length) throw Object.assign(new Error('The payout details changed again just now. Refresh and check before releasing.'), { isUserFacing: true, status: 409 });
+  const { logAudit } = require('./_audit-log');
+  await logAudit(sql, { action: 'bank_hold_released', success: true, actorType: 'admin', actorIdentifier: by || null,
+    targetType: hostId ? 'host' : 'guest', targetId: Number(hostId || cohostGuestId),
+    metadata: { bankChangedAt: row.at, holdWouldHaveEnded: new Date(new Date(row.at).getTime() + HOLD_HOURS_AFTER_CHANGE * 3600e3).toISOString(), reason: why.slice(0, 500) } });
+  return { released: true, bankChangedAt: row.at };
+}
+
 // What the payee and the admin see about the check.
 //
 //   overallStatus   the account's own status ('verified' / 'approved' /
@@ -647,5 +675,5 @@ module.exports = {
   tellAdminDecision,
   lookupIfsc, IFSC_NOT_FOUND, sameName, payeeBankMatch,
   nameCharsProblem, nameTokens, nameMatch, holderMatch, accountKind, companyPanProblem, validGstin, gstinPan, tradeGstinProblem, PERSONAL_PAN, panLetter, holderNames, looksJoint, panNameProblem, panInUseElsewhere,
-  bankDetailsChanged, payoutDetailsChanged, payoutItems, payoutNotifications, startCheck, settleCheck, pollChecks, inChangeHold, describeCheck, HOLD_HOURS_AFTER_CHANGE
+  bankDetailsChanged, payoutDetailsChanged, payoutItems, payoutNotifications, startCheck, settleCheck, pollChecks, inChangeHold, describeCheck, HOLD_HOURS_AFTER_CHANGE, releaseHold
 };

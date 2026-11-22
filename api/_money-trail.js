@@ -31,7 +31,7 @@
 //     was paid for earlier (by a host), the credit came from an earlier booking.
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-const rs = (n) => '₹' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const rs = (n) => { const v = Math.round((Number(n) || 0) * 100) / 100; return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
 const sum = (list, f) => r2(list.reduce((t, x) => t + (Number(f(x)) || 0), 0));
 const soft = async (q, fallback = []) => { try { return await q; } catch (e) { return fallback; } };
 
@@ -118,7 +118,7 @@ async function trail(sql, orderId) {
                                            p.tds_rate, p.tds_reason, p.net, p.status, p.failure_reason, p.razorpayx_payout_id, p.reference, p.sent_at, p.created_at,
                                            to_jsonb(p)->>'arriving_by' AS arriving_by, h.name AS host_name, gu.name AS cohost_name
                                     FROM payouts p LEFT JOIN hosts h ON h.id = p.host_id LEFT JOIN guests gu ON gu.id = p.payee_guest_id
-                                    WHERE p.order_id = ${o.id} ORDER BY p.id`);
+                                    WHERE p.order_id = ${o.id} AND p.status <> 'cancelled' ORDER BY p.id`);  // a payout cancelled with its booking was never owed
   const payouts = payoutRows.map(p => {
     // What this payout row says the payee earns (before TDS): a host's row
     // carries the booking price, less commission and co-host shares.
