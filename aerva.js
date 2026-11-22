@@ -9052,10 +9052,17 @@
       );
     }
     const inboxHasBothRoles = inboxConversations.some(c => c.my_role === 'host') && inboxConversations.some(c => c.my_role !== 'host');
+    // Archived: no message for two years (server-side, never stored). Kept
+    // below the rest, folded; a new message brings a thread straight back.
+    const activeItems = items.filter(c => !c.archived), archivedItems = items.filter(c => c.archived);
     html += `<div class="inbox-sec"><span class="inbox-sec-lab">Your hosts</span></div>`;
-    html += items.length
-      ? items.map(c => convCardHtml(c, inboxHasBothRoles)).join('')
-      : `<p class="inbox-sec-empty">${inboxConversations.length ? 'No conversations match.' : 'No conversations with hosts or guests yet — these open on their own once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
+    html += activeItems.length
+      ? activeItems.map(c => convCardHtml(c, inboxHasBothRoles)).join('')
+      : `<p class="inbox-sec-empty">${inboxConversations.length ? (archivedItems.length ? 'Nothing recent — older conversations are under Archived.' : 'No conversations match.') : 'No conversations with hosts or guests yet — these open on their own once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
+    if(archivedItems.length){
+      html += `<details class="inbox-archived"${inboxSearchTerm ? ' open' : ''}><summary class="inbox-sec-lab" style="cursor:pointer; padding:10px 22px;">Archived · ${archivedItems.length} (no messages for two years)</summary>`
+        + archivedItems.map(c => convCardHtml(c, inboxHasBothRoles)).join('') + `</details>`;
+    }
 
     listEl.innerHTML = html;
     listEl.querySelectorAll('[data-req-filter]').forEach(b => b.addEventListener('click', () => {
@@ -9359,9 +9366,16 @@
     // Suggestions only before the first question, and never on a closed one.
     const chips = document.getElementById('supportChips');
     const asked = d.messages.some(m => m.from === 'you');
-    chips.innerHTML = shut || asked || d.mode !== 'ai' ? '' : ['Where is my refund?', 'How do I cancel a booking?', 'Can I change my dates?', 'When is my host payout?']
-      .map(x => `<button type="button" class="sup-chip">${escapeMessageHtml(x)}</button>`).join('');
-    chips.querySelectorAll('.sup-chip').forEach(c => c.addEventListener('click', () => { document.getElementById('supportInput').value = c.textContent; sendSupportMessage(); }));
+    // Suggested from the person's own bookings (server), plus "Something
+    // else", which just puts them in the box to type (23 Nov 2026).
+    const sugg = Array.isArray(d.suggestions) && d.suggestions.length ? d.suggestions : ['Where is my refund?', 'How do I cancel a booking?', 'Can I change my dates?', 'When is my host payout?'];
+    chips.innerHTML = shut || asked || d.mode !== 'ai' ? '' : sugg.map(x => `<button type="button" class="sup-chip">${escapeMessageHtml(x)}</button>`).join('')
+      + '<button type="button" class="sup-chip" data-other="1">Something else</button>';
+    chips.querySelectorAll('.sup-chip').forEach(c => c.addEventListener('click', () => {
+      const box = document.getElementById('supportInput');
+      if(c.dataset.other){ chips.innerHTML = ''; box.focus(); return; }
+      box.value = c.textContent; sendSupportMessage();
+    }));
     document.getElementById('supportInput').placeholder = d.mode === 'human' ? 'Write to the agent…' : d.mode === 'feedback' ? 'Write here to reopen it, or answer below…' : 'Ask about a booking, payment, refund or hosting…';
     renderSupportFeedback();
   }
@@ -9494,9 +9508,15 @@
     });
   })();
 
+  // A new request started from a closed one names it ("Follows on from
+  // SR-…", 23 Nov 2026), so whoever picks it up sees the history.
+  let supportFollowsOn = null;
   ['inboxRaiseBtn', 'supportShutBtn'].forEach(id => {
     const b = document.getElementById(id);
-    if(b) b.addEventListener('click', () => openSupportChat('new'));
+    if(b) b.addEventListener('click', () => {
+      supportFollowsOn = id === 'supportShutBtn' && supportState && supportState.ticket && supportState.ticket.id ? supportState.ticket.id : null;
+      openSupportChat('new');
+    });
   });
 
   // "Speak to an agent": live chat, a call, or a call back.
@@ -9524,9 +9544,11 @@
       try{
         const body = { mode: 'supportChatHandoff', how, phone: phoneNum || '' };
         if(about) body.about = about;
+        if(supportFollowsOn) body.followsOn = supportFollowsOn;
         const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
           body: JSON.stringify(body) });
         const out = await r.json().catch(() => ({}));
+        if(r.ok) supportFollowsOn = null;
         // EVERY REQUEST CARRIES ITS BOOKING (owner, 22 Nov 2026). The
         // server refuses the hand-over until it knows which stay this is
         // about, and sends the list to choose from with the refusal — so

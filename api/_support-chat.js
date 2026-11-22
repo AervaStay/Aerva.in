@@ -125,7 +125,19 @@ async function personContext(sql, guestId) {
       + `${b.cancel_request ? `, cancellation request ${b.cancel_request}` : ''}${b.cancelled_why ? `, cancelled: ${b.cancelled_why}` : ''}`
       + `${Number(b.refunded) ? `, refunded so far ${inr(b.refunded)}` : ''}${b.refund_states && /failed/.test(b.refund_states) ? ' (a refund attempt failed — hand over)' : ''}`).join('\n')
       : 'They have no recent bookings as a guest.',
-    listings.length ? 'Their listings as host:\n' + listings.map(l => `- Listing ${l.id}: ${l.property_name}, ${l.city || ''} — ${l.kind}, ${l.status}`).join('\n') : '',
+    // The count and its split are stated outright, and every listing has a
+    // name, so the reply cannot say "three listings" and name two (21 Nov
+    // 2026: a removed listing and an unnamed draft were counted but never
+    // named). Only live ones are "on Aerva".
+    listings.length ? (() => {
+      const LIVE = ['approved', 'active', 'live'];
+      const live = listings.filter(l => LIVE.includes(String(l.status))).length;
+      const byState = {}; listings.forEach(l => { byState[l.status] = (byState[l.status] || 0) + 1; });
+      return `Their listings as host — ${listings.length} in all, ${live} live on Aerva`
+        + (listings.length > live ? ` (the others: ${Object.entries(byState).filter(([k]) => !LIVE.includes(k)).map(([k, v]) => `${v} ${k}`).join(', ')})` : '')
+        + '. When you mention a number, say which listings it means:\n'
+        + listings.map(l => `- Listing ${l.id}: ${l.property_name || '(draft, no name yet)'}, ${l.city || 'city not set'} — ${l.kind}, ${LIVE.includes(String(l.status)) ? 'live' : l.status}`).join('\n');
+    })() : '',
     hosting.length ? 'Upcoming and recent bookings at their listings:\n' + hosting.map(b => `- Booking ${b.id}${b.code ? ' (' + b.code + ')' : ''}: ${b.suite_name}, ${day(b.arrival)} to ${day(b.departure)}, ${b.status}, host payout ${inr(b.payout_amount)}`).join('\n') : '',
     requests.length ? 'Their support requests:\n' + requests.map(r => `- ${r.ref}: ${r.subject} — ${support.STATUS_LABELS[r.status] || r.status}`).join('\n') : ''
   ].filter(Boolean);
@@ -290,6 +302,39 @@ const previewOf = (body) => String(body || '').replace(HANDOFF_RE, '').replace(/
 // One conversation. chatId is a ticket id, or 'new' for the draft that has
 // not been raised yet. Without one, the newest chat opens — which is what
 // a person tapping "Aerva Support" expects.
+// SUGGESTED OPTIONS (support rework spec §7, 23 Nov 2026): when a new
+// request starts, the person picks from questions about THEIR OWN bookings
+// rather than typing into a blank box; "Something else" leaves the box to
+// them. Worked out from their bookings and listings — no model call, so it
+// costs nothing and never invents a booking.
+async function suggestedOptions(sql, guestId) {
+  const out = [];
+  const add = (x) => { if (x && !out.includes(x) && out.length < 4) out.push(x); };
+  try {
+    const me = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0] || {};
+    const rows = await sql`
+      SELECT o.id, o.suite_name, o.status, o.arrival, o.departure, to_jsonb(o)->>'deposit_status' AS deposit_status,
+             EXISTS (SELECT 1 FROM refunds r WHERE r.order_id = o.id AND r.status IN ('new', 'creating', 'pending', 'failed')) AS refund_moving,
+             EXISTS (SELECT 1 FROM cancellation_requests c WHERE c.order_id = o.id AND c.status = 'pending') AS cancel_pending
+        FROM orders o WHERE o.guest_id = ${guestId} AND (o.departure >= current_date - 30 OR o.created_at > now() - interval '30 days')
+       ORDER BY o.arrival DESC LIMIT 8`;
+    const name = (o) => String(o.suite_name || 'my booking').slice(0, 40);
+    rows.filter(o => o.refund_moving).forEach(o => add(`Where is my refund for ${name(o)}?`));
+    rows.filter(o => o.cancel_pending).forEach(o => add(`My cancellation request for ${name(o)} has no answer yet`));
+    rows.filter(o => ['held', 'refunding'].includes(o.deposit_status) && new Date(o.departure) < new Date()).forEach(o => add(`When do I get my deposit back for ${name(o)}?`));
+    const next = rows.filter(o => o.status === 'paid' && new Date(o.arrival) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.arrival) - new Date(b.arrival))[0];
+    if (next) { add(`Change the dates of my stay at ${name(next)}`); add(`Cancel my stay at ${name(next)}`); }
+    if (me.host_id) {
+      const due = (await sql`SELECT o.suite_name FROM payouts p JOIN orders o ON o.id = p.order_id WHERE p.host_id = ${me.host_id} AND p.status IN ('due', 'processing', 'failed') ORDER BY p.id DESC LIMIT 1`.catch(() => []))[0];
+      if (due) add(`When is my payout for ${String(due.suite_name || 'my booking').slice(0, 40)}?`);
+      else add('When is my next host payout?');
+    }
+  } catch (err) { console.error('support suggestions unavailable (non-fatal):', err.message); }
+  // Always something to pick, even for a brand-new account.
+  ['How do I cancel a booking?', 'Can I change my dates?', 'Where is my refund?'].forEach(add);
+  return out;
+}
+
 async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) {
   const tickets = await chatTickets(sql, guestId);
   const current = chatId && chatId !== 'new'
@@ -337,6 +382,7 @@ async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) 
     // one and not to whichever request happens to be newest.
     chatId: current ? String(current.id) : 'new',
     ticket: current ? {
+      id: Number(current.id),
       ref: current.ref,
       subject: subjectOf(current),
       about: aboutOf(current),
@@ -361,6 +407,8 @@ async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) 
       warnDays: support.AUTO_CLOSE_WARN_DAYS,
       autoCloseAt: current.status === 'resolved' && current.resolved_at ? new Date(new Date(current.resolved_at).getTime() + support.FEEDBACK_HOURS * 3600e3).toISOString() : null
     } : null,
+    // Only for a new conversation (nothing asked yet, no request).
+    suggestions: !current && !items.some(m => m.from === 'you') ? await suggestedOptions(sql, guestId) : [],
     messages: items
   };
 }
@@ -490,7 +538,7 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
 // "Speak to an agent": a request with the conversation attached.
 // how: 'chat' (live chat here) or 'callback' (we phone them; phone = the
 // number to call, or the one on their account).
-async function handoff(sql, guestId, { note = '', how = 'chat', phone = '', about = undefined } = {}) {
+async function handoff(sql, guestId, { note = '', how = 'chat', phone = '', about = undefined, followsOn = null } = {}) {
   const tickets = await chatTickets(sql, guestId);
   // ONE REQUEST PER ISSUE, SO MORE THAN ONE AT A TIME (owner, 22 Nov 2026).
   //
@@ -575,7 +623,7 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '', abou
   const t = (d) => new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
   const transcript = rows.map(r => `[${t(r.created_at)}] ${r.role === 'user' ? 'Guest' : 'Assistant'}: ${String(r.body).replace(HANDOFF_RE, '').trim()}`).join('\n')
     + (extra ? `\n[${t(new Date())}] Guest: ${extra}` : '');
-  const ticket = await support.createChatRequest(sql, { guestId, category, orderId, listingId, callbackPhone, subject: (firstUser ? firstUser.body : extra).split('\n')[0], transcript });
+  const ticket = await support.createChatRequest(sql, { guestId, category, orderId, listingId, callbackPhone, subject: (firstUser ? firstUser.body : extra).split('\n')[0], transcript, followsOn });
   if (extra) await sql`INSERT INTO support_chat_messages (guest_id, role, body) VALUES (${guestId}, 'user', ${extra})`;
   // SEPARATE CHAT PER ISSUE (owner, 22 Nov 2026: "do separate chat for
   // separate issues").

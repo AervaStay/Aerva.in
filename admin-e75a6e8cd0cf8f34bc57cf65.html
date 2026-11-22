@@ -719,7 +719,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-11-22a"></script>
+<script src="aerva-policies.js?v=2026-11-23a"></script>
 </head>
 <body>
 
@@ -3806,7 +3806,7 @@
       signedOut ? `<div><strong>Can’t sign in</strong> <span class="sup-flag sup-late">Account access</span><br>Account email given: ${escAdmin(t.account_email || '')}<br>Notices go to: <strong>${escAdmin(t.contact_email || t.account_email || '')}</strong> <span class="tds-sub">(they read your replies and answer on their private request page)</span><br>Matching account: ${t.guest_id ? '#' + Number(t.guest_id) + ' ' + escAdmin(t.person_name || '') + ' (' + escAdmin(t.person_email || '') + ')' : 'none'}<br><span class="tds-sub">Not signed in — confirm who they are by phone before acting on the account.</span>${t.callback_phone ? `<br><strong style="color:#a3402f;">Call them: <a href="tel:${escAdmin(String(t.callback_phone).replace(/[^\d+]/g, ''))}">${escAdmin(t.callback_phone)}</a></strong>` : ''}</div>` : '',
       signedOut ? '' : `<div><strong>Person</strong><br>${escAdmin(t.person_name || 'Deleted account')}<br>${escAdmin(t.person_email || '')}${t.person_phone ? '<br>' + escAdmin(t.person_phone) : ''}${t.channel === 'chat' ? '<br><span class="sup-flag sup-wa">Chat</span> <span class="tds-sub">Your replies appear in their Aerva Support chat in Messages (and by email).</span>' : ''}${t.callback_phone ? `<br><strong style="color:#a3402f;">Call them back: <a href="tel:${escAdmin(String(t.callback_phone).replace(/[^\d+]/g, ''))}">${escAdmin(t.callback_phone)}</a></strong>` : ''}</div>`,
       t.timings ? `<div><strong>Timeline</strong><br>First reply: ${t.timings.firstResponseMinutes != null ? escAdmin(supDur(t.timings.firstResponseMinutes)) : `<span style="color:${new Date(t.timings.firstResponseDueAt) < new Date() ? '#a3402f' : 'inherit'};">due by ${escAdmin(supDate(t.timings.firstResponseDueAt))}</span>`}<br>Resolved: ${t.timings.resolvedMinutes != null ? 'after ' + escAdmin(supDur(t.timings.resolvedMinutes)) : '—'}</div>` : '',
-      `<div><strong>Request</strong><br>${escAdmin(t.categoryLabel)} · as ${escAdmin(t.role)}<br>Status: ${escAdmin(labels[t.status] || t.status)}<br>Raised ${escAdmin(supDate(t.created_at))}${t.first_response_at ? '<br>First reply ' + escAdmin(supDate(t.first_response_at)) : '<br><span style="color:#a3402f;">No reply yet</span>'}</div>`,
+      `<div><strong>Request</strong><br>${escAdmin(t.categoryLabel)} · as ${escAdmin(t.role)}<br>Status: ${escAdmin(labels[t.status] || t.status)}<br>Raised ${escAdmin(supDate(t.created_at))}${t.first_response_at ? '<br>First reply ' + escAdmin(supDate(t.first_response_at)) : '<br><span style="color:#a3402f;">No reply yet</span>'}${t.follows_on_ref ? `<br><b>Follows on from <a href="#" onclick="lkOpenTicketRef('${escAdmin(t.follows_on_ref)}'); return false;">${escAdmin(t.follows_on_ref)}</a></b>` : ''}${t.followed_by_refs ? `<br>Followed by ${escAdmin(t.followed_by_refs)}` : ''}</div>`,
       t.order_id ? `<div><strong>Booking #${Number(t.order_id)}</strong>${t.confirmation_code ? ' · ' + escAdmin(t.confirmation_code) : ''}<br>${escAdmin(t.suite_name || '')}<br>${escAdmin(day(t.arrival))} → ${escAdmin(day(t.departure))}<br>${escAdmin(t.booking_status || '')}${t.total != null ? ' · ₹' + Number(t.total).toLocaleString('en-IN') : ''}${supMoneyLine(t)}${t.booking_guest_id != null && Number(t.booking_guest_id) !== Number(t.guest_id) ? '<br><em>Raised by the host of this booking</em>' : ''}</div>` : '',
       t.property_name ? `<div><strong>Listing${t.listing_id ? ' #' + Number(t.listing_id) : ''}</strong><br>${escAdmin(t.property_name)}<br>${escAdmin(t.listing_status || '')}</div>` : '',
       supBookingsHtml(d)
@@ -5643,7 +5643,10 @@ async function dsLoadPreview(){
   }
   const pay = p.payments || {};
   const tag = (x) => { const c = x.origin === 'site' ? 'background:#e7f3ea; color:#2f6b3a;' : 'background:#fbecea; color:#a3402f;'; return ` <span class="role-badge" style="${c}" title="How Aerva tells">${lkEsc(x.why || x.origin)}</span>`; };
-  const row = (kind, x, label, extra, locked) => `<tr><td><input type="checkbox" data-ds-keep="${kind}" value="${x.id}" ${x.keep ? 'checked' : ''} ${locked ? 'disabled title="Paid with real money — always kept"' : ''}></td><td>#${lkEsc(x.id)}</td><td>${label}${tag(x)}</td><td style="font-size:12.5px; opacity:0.8;">${extra}</td></tr>`;
+  // Ticks only (owner, 23 Nov 2026: "just enable and disable"): ticked =
+  // kept, unticked = removed. A row that has to stay is ticked and greyed
+  // out, with the reason on hover (dsSettle).
+  const row = (kind, x, label, extra, locked) => `<tr><td><input type="checkbox" data-ds-keep="${kind}" value="${x.id}" ${x.keep ? 'checked' : ''} ${locked ? 'disabled data-ds-locked="1" title="Kept: paid with real money"' : ''}></td><td>#${lkEsc(x.id)}</td><td>${label}${tag(x)}</td><td style="font-size:12.5px; opacity:0.8;">${extra}</td></tr>`;
   box.innerHTML = `
     <p style="font-size:13px;">${pay.liveKeys ? `Checked ${lkEsc(pay.checked)} payments with Razorpay: <b>${lkEsc(pay.real)} real-money</b>${pay.unsure ? ` (${lkEsc(pay.unsure)} could not be checked and are treated as real)` : ''} — those bookings are always kept.` : 'This environment uses Razorpay test keys, so no payment here counts as real money.'}
       <b>Ticked = kept.</b> Ticked by default: what was made through the site — bookings under ₹10 (or paid with real money), accounts that actually signed in, listings submitted through the form. Not ticked: everything else (back-end test data, example.com addresses) and every listing named <b>[Test]</b> with its bookings. Anything a kept item needs (its host, guest, listing) is kept too. Check the list and change any tick before clearing.</p>
@@ -5677,6 +5680,8 @@ const dsBoxes = (kind) => [...document.querySelectorAll(`#dsPreview input[data-d
 function dsSet(kind, on, only){ dsBoxes(kind).forEach(i => { if(!only || only(i)) i.checked = on; }); }
 window.dsSection = function(kind, on){ dsSet(kind, on); dsSettleSoon(); };
 window.dsQuick = function(what){
+  // Start from your own choices: free every greyed tick first.
+  document.querySelectorAll('#dsPreview input[data-ds-forced]').forEach(i => { delete i.dataset.dsForced; i.disabled = false; i.checked = false; i.title = ''; });
   if(what === 'keepAll'){ ['listings', 'guests', 'orders'].forEach(k => dsSet(k, true)); }
   else if(what === 'removeAll'){ ['listings', 'guests', 'orders'].forEach(k => dsSet(k, false)); }
   else if(what === 'bookings'){ dsSet('listings', true); dsSet('guests', true); dsSet('orders', false); }
@@ -5702,20 +5707,28 @@ async function dsSettle(){
   try{
     const k = await lkPost({ dataSafetySettle: { keep: dsKeep() } });
     const kept = { guests: new Set(k.guests), listings: new Set(k.listings), orders: new Set(k.orders) };
-    // Anything the server keeps because a kept row needs it is shown ticked.
+    const why = k.why || {};
+    // The ticks show the outcome. A row that has to stay because something
+    // kept needs it is ticked and greyed out (reason on hover); it is freed
+    // again as soon as nothing needs it.
     let needed = 0;
-    ['guests', 'listings', 'orders'].forEach(kind => dsBoxes(kind).forEach(i => {
-      const keepIt = kept[kind].has(Number(i.value));
-      if(keepIt && !i.checked){ i.checked = true; i.title = 'Kept: something that stays needs it'; needed++; }
+    ['guests', 'listings', 'orders'].forEach(kind => document.querySelectorAll(`#dsPreview input[data-ds-keep="${kind}"]`).forEach(i => {
+      if(i.dataset.dsLocked) return;
+      const id = Number(i.value), keepIt = kept[kind].has(id);
+      if(i.dataset.dsForced && !keepIt){ delete i.dataset.dsForced; i.disabled = false; i.checked = false; i.title = ''; }
+      if(keepIt && !i.checked && !i.dataset.dsForced){ i.dataset.dsForced = '1'; i.checked = true; i.disabled = true; }
+      if(i.dataset.dsForced){ i.title = 'Kept: ' + ((why[kind] && why[kind][id]) || 'something that stays needs it'); needed++; }
     }));
     const r = k.remove || {};
     const n = (v, one, many) => `${Number(v) || 0} ${Number(v) === 1 ? one : many}`;
     will.innerHTML = `<b>Will remove:</b> ${n(r.accounts, 'account', 'accounts')}, ${n(r.listings, 'listing', 'listings')}, ${n(r.bookings, 'booking', 'bookings')}`
-      + (needed ? ` · <span style="color:#8a6c39;">${needed} ticked back because something that stays needs ${needed === 1 ? 'it' : 'them'}</span>` : '');
+      + (needed ? ` · <span style="opacity:0.75;">greyed ticks are kept because something that stays needs them (hover for why)</span>` : '');
   }catch(e){ will.textContent = e.message; }
 }
 function dsKeep(){
-  const pick = (k) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${k}"]`)].filter(i => i.checked).map(i => Number(i.value));
+  // Greyed (needed) ticks are not your choice: they are left out, so they
+  // go again once nothing that stays needs them.
+  const pick = (k) => [...document.querySelectorAll(`#dsPreview input[data-ds-keep="${k}"]`)].filter(i => i.checked && !i.dataset.dsForced).map(i => Number(i.value));
   return { guests: pick('guests'), listings: pick('listings'), orders: pick('orders') };
 }
 async function dsStart(action, backupId){

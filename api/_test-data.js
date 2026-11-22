@@ -128,13 +128,18 @@ async function origins(sql, d) {
 function closure(d, keep) {
   const G = new Set(nums(keep.guests)), L = new Set(nums(keep.listings)), O = new Set(nums(keep.orders));
   const H = new Set(), C = new Set();
+  // WHY each row is kept when it was not ticked (owner, 22 Nov 2026: "I
+  // unticked listings and accounts, still it shows…"): the first reason
+  // found is recorded and shown beside the row.
+  const why = { guests: new Map(), listings: new Map(), orders: new Map(), hosts: new Map() };
+  const put = (set, kind, id, reason) => { id = Number(id); if (!id) return; if (!set.has(id) && !why[kind].has(id)) why[kind].set(id, reason); set.add(id); };
   const isReal = (p) => p && d.pay.real.has(p);
   // Real money is always kept.
-  d.orders.forEach(o => { if (isReal(o.razorpay_payment_id)) O.add(Number(o.id)); });
-  d.changes.forEach(c => { if (isReal(c.razorpay_payment_id) && c.order_id) O.add(Number(c.order_id)); if (isReal(c.razorpay_payment_id) && c.guest_id) G.add(Number(c.guest_id)); });
+  d.orders.forEach(o => { if (isReal(o.razorpay_payment_id)) put(O, 'orders', o.id, 'paid with real money'); });
+  d.changes.forEach(c => { if (!isReal(c.razorpay_payment_id)) return; put(O, 'orders', c.order_id, 'a change to it was paid with real money'); put(G, 'guests', c.guest_id, `paid for a change to booking #${c.order_id} with real money`); });
   d.coupons.forEach(c => { if (isReal(c.razorpay_payment_id)) C.add(Number(c.id)); });
-  d.penalties.forEach(p => { if (!isReal(p.razorpay_payment_id)) return; if (p.order_id) O.add(Number(p.order_id)); if (p.host_id) H.add(Number(p.host_id)); if (p.payer_guest_id) G.add(Number(p.payer_guest_id)); if (p.coupon_id) C.add(Number(p.coupon_id)); });
-  d.credits.forEach(c => { if (!isReal(c.razorpay_payment_id)) return; if (c.guest_id) G.add(Number(c.guest_id)); if (c.source_order_id) O.add(Number(c.source_order_id)); });
+  d.penalties.forEach(p => { if (!isReal(p.razorpay_payment_id)) return; put(O, 'orders', p.order_id, 'a host deduction on it was paid with real money'); if (p.host_id) H.add(Number(p.host_id)); put(G, 'guests', p.payer_guest_id, 'paid a host deduction with real money'); if (p.coupon_id) C.add(Number(p.coupon_id)); });
+  d.credits.forEach(c => { if (!isReal(c.razorpay_payment_id)) return; put(G, 'guests', c.guest_id, 'holds Aerva credit from real money'); put(O, 'orders', c.source_order_id, 'Aerva credit from real money came from it'); });
   const hostOf = new Map(d.hosts.map(h => [Number(h.id), h]));
   const hostByGuest = new Map(d.hosts.filter(h => h.guest_id).map(h => [Number(h.guest_id), Number(h.id)]));
   const listingById = new Map(d.listings.map(l => [Number(l.id), l]));
@@ -144,17 +149,18 @@ function closure(d, keep) {
   let size = -1;
   while (size !== G.size + L.size + O.size + H.size + C.size) {
     size = G.size + L.size + O.size + H.size + C.size;
-    O.forEach(id => { const o = orderById.get(id); if (!o) return; if (o.listing_id) L.add(Number(o.listing_id)); if (o.guest_id) G.add(Number(o.guest_id)); if (o.coupon_id) C.add(Number(o.coupon_id)); });
+    O.forEach(id => { const o = orderById.get(id); if (!o) return; put(L, 'listings', o.listing_id, `has booking #${id}, which stays`); put(G, 'guests', o.guest_id, `guest on booking #${id}, which stays`); if (o.coupon_id) C.add(Number(o.coupon_id)); });
     d.coupons.forEach(c => { if (O.has(Number(c.redeemed_order_id)) || O.has(Number(c.source_order_id))) C.add(Number(c.id)); });
-    C.forEach(id => { const c = couponById.get(id); if (!c) return; if (c.guest_id) G.add(Number(c.guest_id)); if (c.paid_by_guest_id) G.add(Number(c.paid_by_guest_id)); if (c.issuing_host_id) H.add(Number(c.issuing_host_id)); });
-    L.forEach(id => { const l = listingById.get(id); if (l && l.host_id) H.add(Number(l.host_id)); });
-    H.forEach(id => { const h = hostOf.get(id); if (h && h.guest_id) G.add(Number(h.guest_id)); });
+    C.forEach(id => { const c = couponById.get(id); if (!c) return; put(G, 'guests', c.guest_id, 'holds a coupon that stays'); put(G, 'guests', c.paid_by_guest_id, 'paid for a coupon that stays'); if (c.issuing_host_id) put(H, 'hosts', c.issuing_host_id, 'issued a coupon that stays'); });
+    L.forEach(id => { const l = listingById.get(id); if (l && l.host_id) put(H, 'hosts', l.host_id, `hosts listing #${id}${l.property_name ? ' ' + l.property_name : ''}, which stays`); });
+    H.forEach(id => { const h = hostOf.get(id); if (h && h.guest_id) put(G, 'guests', h.guest_id, why.hosts.get(id) || 'their host profile stays'); });
     G.forEach(id => { const g = guestById.get(id); if (g && g.host_id) H.add(Number(g.host_id)); if (hostByGuest.has(id)) H.add(hostByGuest.get(id)); });
   }
   // Only rows that exist.
   const keepIn = (set, rows) => new Set([...set].filter(id => rows.some(r => Number(r.id) === id)));
   const kG = keepIn(G, d.guests), kL = keepIn(L, d.listings), kO = keepIn(O, d.orders), kH = keepIn(H, d.hosts), kC = keepIn(C, d.coupons);
   return {
+    why,
     keep: { guests: kG, listings: kL, orders: kO, hosts: kH, coupons: kC },
     del: {
       guests: d.guests.map(r => Number(r.id)).filter(id => !kG.has(id)),
@@ -205,7 +211,9 @@ async function settle(sql, keep) {
   const d = await load(sql);
   const c = closure(d, keep || {});
   const sorted = (set) => [...set].sort((a, b) => a - b);
+  const reasons = (kind) => Object.fromEntries([...c.why[kind]].filter(([id]) => c.keep[kind].has(id)));
   return { guests: sorted(c.keep.guests), listings: sorted(c.keep.listings), orders: sorted(c.keep.orders),
+    why: { guests: reasons('guests'), listings: reasons('listings'), orders: reasons('orders') },
     remove: { accounts: c.del.guests.length, hosts: c.del.hosts.length, listings: c.del.listings.length, bookings: c.del.orders.length } };
 }
 

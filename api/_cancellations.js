@@ -177,7 +177,17 @@ async function loadRows(sql, orderId) {
   }
   // Days before check-in, counted to the check-in MOMENT on the property's
   // clock (e.g. tomorrow 1:00 PM), not to midnight (_booking-rules.js).
-  rows.forEach(r => { r.days_before = daysBeforeCheckIn(r.arrival, r.listing_timezone, r.listing_check_in_time); });
+  // Published rule: "a stay counts as started from 12 AM (the property's
+  // time) on its check-in date. From then it cannot be cancelled" — even
+  // before the check-in time (found 23 Nov 2026: a request could still be
+  // sent on the check-in morning). The brackets before that day are still
+  // counted to the check-in time.
+  rows.forEach(r => {
+    const zone = String(r.listing_timezone || '').trim() || 'Asia/Kolkata';
+    let today; try { today = new Date().toLocaleDateString('en-CA', { timeZone: zone }); } catch (e) { today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); }
+    const arrival = r.arrival instanceof Date ? r.arrival.toISOString().slice(0, 10) : String(r.arrival).slice(0, 10);
+    r.days_before = today >= arrival ? -1 : daysBeforeCheckIn(r.arrival, r.listing_timezone, r.listing_check_in_time);
+  });
   const main = rows.find(r => Number(r.id) === Number(orderId));
   return { main, rows };
 }

@@ -779,6 +779,11 @@ module.exports = async (req, res) => {
         // never a mangled concatenation.
         // Enquiry threads (no booking yet): the dates and party asked about.
         const inquiries = await inquiryDetails(sql, conversations.filter(c => !c.order_id).map(c => c.id));
+        // TWO-YEAR ARCHIVE (spec Part B, owner 21 Nov 2026): a thread whose
+        // last message is over two years old is archived. Worked out here,
+        // never stored, so a new message on it makes it active again at once.
+        const ARCHIVE_MS = 730 * 864e5;
+        conversations.forEach(c => { const last = c.last_message_at || c.created_at; c.archived = !!(last && Date.now() - new Date(last).getTime() > ARCHIVE_MS); });
         conversations.forEach(c => {
           if (!c.order_id && inquiries[c.id]) {
             c.inquiry = { arrival: toDateStr(inquiries[c.id].arrival), departure: toDateStr(inquiries[c.id].departure), guests: inquiries[c.id].guests, askedAt: inquiries[c.id].askedAt };
@@ -1507,7 +1512,8 @@ module.exports = async (req, res) => {
           // carries the list to choose from.
           return res.status(200).json(await supportChat.handoff(sql, guestId, { note: b.note, how: b.how === 'callback' ? 'callback' : 'chat',
             phone: typeof b.phone === 'string' ? b.phone : '',
-            about: b.about && typeof b.about === 'object' ? b.about : undefined }));
+            about: b.about && typeof b.about === 'object' ? b.about : undefined,
+            followsOn: Number(b.followsOn) > 0 ? Number(b.followsOn) : null }));
         } catch (err) {
           if (!err.isUserFacing) console.error(mode + ' failed:', err);
           // startNewRequest travels with the refusal, so the page can offer
