@@ -766,7 +766,13 @@ async function adminGet(sql, id) {
     SELECT t.*, g.name AS person_name, g.email AS person_email, g.phone AS person_phone,
            o.suite_name, o.arrival, o.departure, o.status AS booking_status, o.confirmation_code, o.total, o.guest_id AS booking_guest_id,
            to_jsonb(o)->>'deposit_amount' AS deposit_amount, to_jsonb(o)->>'deposit_status' AS deposit_status, o.payout_amount, to_jsonb(o)->>'guest_service_fee' AS guest_service_fee,
-           l.property_name, l.status AS listing_status
+           l.property_name, l.status AS listing_status,
+           -- The states the new "propose an action" entries are offered
+           -- on (owner, 22 Nov 2026). Read here so the page never offers
+           -- an action the server would then refuse.
+           (to_jsonb(o)->>'payout_rest_held_at') IS NOT NULL AS payout_rest_held,
+           EXISTS (SELECT 1 FROM listing_guest_blocks bk WHERE bk.listing_id = COALESCE(t.listing_id, o.listing_id) AND bk.guest_id = o.guest_id) AS guest_blocked_here,
+           (SELECT (to_jsonb(hh)->>'payouts_held_at') IS NOT NULL FROM hosts hh WHERE hh.id = l.host_id) AS host_payouts_held
     FROM support_tickets t LEFT JOIN guests g ON g.id = t.guest_id
     LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN listings l ON l.id = COALESCE(t.listing_id, o.listing_id)
     WHERE t.id = ${Number(id) || 0}`)[0];

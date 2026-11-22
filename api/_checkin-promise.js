@@ -1216,7 +1216,11 @@ async function unblockListing(sql, { listingId, adminLabel = 'admin', note = '' 
 // HOST VIEW (host-listings.js ?checkinPromise=1): balance owed to Aerva,
 // payouts on hold and why, reports open on their listings.
 async function hostView(sql, hostId) {
-  const out = { owed: 0, owedItems: [], held: [], reports: [], blocked: [] };
+  const out = { owed: 0, owedItems: [], held: [], reports: [], blocked: [], hostHold: null };
+  // A hold set on the host after a finding (owner, 22 Nov 2026). Read
+  // before the readiness gate, because it is the most serious thing this
+  // page can say and it does not depend on the check-in tables existing.
+  try { out.hostHold = await require('./_payouts').hostPayoutHold(sql, hostId); } catch (err) { out.hostHold = null; }
   if (!(await ready(sql))) return out;
   const b = (await balances(sql, hostId))[0];
   if (b) { out.owed = Number(b.owed); out.owedItems = b.list || []; }

@@ -320,6 +320,13 @@ async function createPayoutRows(sql, orderId) {
   // guest has confirmed real yet (held until check-out). Created once the
   // hold ends — then with the host's balance owed to Aerva deducted.
   if (await require('./_checkin-promise').holdFor(sql, orderId)) return created;
+  // The host's own hold, set after a finding went against them. Checked
+  // here, where rows are made, so no payout of theirs is created on any
+  // listing while it stands (owner, 22 Nov 2026).
+  const hostRow = (await sql`SELECT l.host_id FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${orderId}`.catch(() => []))[0];
+  const heldHostId = hostRow && hostRow.host_id;
+  const ownerHold = heldHostId ? await hostPayoutHold(sql, heldHostId) : null;
+  if (ownerHold) { await countHostHoldUse(sql, heldHostId, ownerHold); return created; }
   for (const plan of await planPayouts(sql, orderId, { splitOverpaid: true })) {
     let r;
     try {
@@ -431,6 +438,43 @@ async function cohostPayee(sql, guestId) {
 //     (kind 'adjustment-<n>'), sent like any other.
 // Compared on the amount due before TDS (TDS deducted earlier stays
 // deducted). Never throws.
+// A HOST WHOSE PAYOUTS ARE HELD AFTER A FINDING (owner, 22 Nov 2026).
+//
+// Separate from the per-booking holds in _checkin-promise.js, which exist
+// while something is being decided. This one is the decision itself: a
+// finding went against the host, and Aerva chose to stop paying them.
+//
+//   'all'  — every payout, every listing, until an admin lifts it.
+//   'next' — this one and the one after it, then payouts resume on their
+//            own; remaining counts down as each is skipped.
+//
+// Read through to_jsonb so a deployment that has not run the migration
+// behaves exactly as before rather than failing every payout.
+async function hostPayoutHold(sql, hostId) {
+  const id = Number(hostId) || 0;
+  if (!id) return null;
+  try {
+    const h = (await sql`SELECT to_jsonb(hosts) AS j FROM hosts WHERE id = ${id}`)[0];
+    const j = (h && h.j) || {};
+    if (!j.payouts_held_at) return null;
+    const scope = j.payouts_held_scope === 'next' ? 'next' : 'all';
+    const remaining = j.payouts_held_remaining == null ? null : Number(j.payouts_held_remaining);
+    // A 'next' hold that has counted down is spent: it stops holding, and
+    // nobody has to remember to lift it.
+    if (scope === 'next' && !(remaining > 0)) return null;
+    return { scope, remaining, reason: j.payouts_held_reason || '', since: j.payouts_held_at, by: j.payouts_held_by || '' };
+  } catch (err) { return null; }
+}
+
+// Called when a payout was not created because of the hold above. A 'next'
+// hold is finite, so skipping one spends one.
+async function countHostHoldUse(sql, hostId, hold) {
+  if (!hold || hold.scope !== 'next') return;
+  try {
+    await sql`UPDATE hosts SET payouts_held_remaining = GREATEST(0, COALESCE(payouts_held_remaining, 0) - 1)
+                WHERE id = ${Number(hostId) || 0} AND payouts_held_at IS NOT NULL`;
+  } catch (err) { /* best effort: a hold that over-counts is lifted by hand */ }
+}
 const payeeKey = (type, guestId) => `${type}:${Number(guestId) || 0}`;
 // opts.release: the rest of a payout held while a guest's request was open
 // (runAutoPayouts) is paid now — as kind 'rest-<n>'. Without it, nothing
@@ -810,5 +854,5 @@ async function runAutoPayouts(sql, { deadlineMs = 7000, razorpay = null } = {}) 
 }
 
 module.exports = { loadPayoutSummary, payoutEmailHtml, sendPayoutEmail, recentPayoutNotifications, inr,
-  planPayouts, createPayoutRows, refreshTds, markPayoutSent, runAutoPayouts, attemptPayout, settleAfterPayout, pollRazorpayX, razorpayxReady, PAYOUT_HOUR, RETRY_HOURS,
+  planPayouts, createPayoutRows, refreshTds, hostPayoutHold, markPayoutSent, runAutoPayouts, attemptPayout, settleAfterPayout, pollRazorpayX, razorpayxReady, PAYOUT_HOUR, RETRY_HOURS,
   createDepositCompensationPayout, cohostPayee };
