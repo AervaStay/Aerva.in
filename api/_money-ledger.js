@@ -249,24 +249,30 @@ async function ledger(sql, opts = {}) {
   if (want !== 'out' && moneyInFits) await part('coupon payments', async () => {
     const got = await sql`
       SELECT c.id, c.amount::numeric AS amount, c.razorpay_payment_id AS pid, c.razorpay_order_id AS rz_order, c.created_at AS at, c.status,
-             c.source_order_id AS order_id, o.confirmation_code AS code, o.suite_name AS listing, h.name AS host_name, h.email AS host_email
+             c.source_order_id AS order_id, o.confirmation_code AS code, o.suite_name AS listing, h.name AS host_name, h.email AS host_email,
+             c.paid_by_guest_id AS cohost_id, cg.name AS cohost_name, cg.email AS cohost_email
         FROM coupons c LEFT JOIN orders o ON o.id = c.source_order_id LEFT JOIN hosts h ON h.id = c.issuing_host_id
+        LEFT JOIN guests cg ON cg.id = c.paid_by_guest_id AND NOT EXISTS (SELECT 1 FROM guests hg WHERE hg.id = c.paid_by_guest_id AND hg.host_id = c.issuing_host_id)
        WHERE c.razorpay_payment_id IS NOT NULL
          AND (${from}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
          AND (${to}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
          AND (${before}::timestamptz IS NULL OR c.created_at < ${before}::timestamptz)
          AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
+              OR lower(coalesce(cg.email, '')) LIKE ${like} OR lower(coalesce(cg.name, '')) LIKE ${like}
               OR lower(c.razorpay_payment_id) LIKE ${like} OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(o.confirmation_code, '')) LIKE ${like})
        ORDER BY c.created_at DESC
        LIMIT ${take}`;
-    return got.map(r => ({
-      at: r.at, direction: 'in', what: 'Host paid for the guest’s cancellation coupon',
-      who: r.host_name || r.host_email || 'Host', whoEmail: r.host_email || '', whoIs: 'Host',
+    // Paid by a co-host (paid_by_guest_id is a co-host's account, not the
+    // host's own): labelled as the co-host's payment (owner, 22 Nov 2026).
+    return got.map(r => { const co = !!(r.cohost_name || r.cohost_email); return {
+      at: r.at, direction: 'in', what: co ? 'Co-host paid for the guest’s cancellation coupon' : 'Host paid for the guest’s cancellation coupon',
+      who: co ? (r.cohost_name || r.cohost_email) : (r.host_name || r.host_email || 'Host'), whoEmail: co ? (r.cohost_email || '') : (r.host_email || ''), whoIs: co ? 'Co-host' : 'Host',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
       amount: inr(r.amount), status: 'Received', why: '',
       paymentId: r.pid || '', refundId: '', payoutId: '', rzOrder: r.rz_order || '',
-      note: r.status === 'redeemed' ? 'The guest has used the coupon' : r.status === 'active' ? 'The guest has not used the coupon yet' : ''
-    }));
+      note: [co ? `for host ${r.host_name || r.host_email || ''}`.trim() : '',
+             r.status === 'redeemed' ? 'The guest has used the coupon' : r.status === 'active' ? 'The guest has not used the coupon yet' : ''].filter(Boolean).join(' · ')
+    }; });
   });
 
   // ---- Money out: refunds against a booking ----
@@ -424,11 +430,11 @@ async function totals(sql, { from, to, like }) {
          AND (${like}::text IS NULL OR lower(o2.guest_email) LIKE ${like} OR lower(ch.razorpay_payment_id) LIKE ${like})
     ) t`);
   const couponsPaid = await one(() => sql`
-    SELECT COALESCE(sum(c.amount), 0) AS n FROM coupons c LEFT JOIN hosts h ON h.id = c.issuing_host_id
+    SELECT COALESCE(sum(c.amount), 0) AS n FROM coupons c LEFT JOIN hosts h ON h.id = c.issuing_host_id LEFT JOIN guests cg ON cg.id = c.paid_by_guest_id
      WHERE c.razorpay_payment_id IS NOT NULL
        AND (${from}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
        AND (${to}::text IS NULL OR (c.created_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
-       AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(c.razorpay_payment_id) LIKE ${like})`);
+       AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(cg.email, '')) LIKE ${like} OR lower(c.razorpay_payment_id) LIKE ${like})`);
   const refunded = await one(() => sql`
     SELECT COALESCE(sum(r.amount), 0) / 100 AS n FROM refunds r JOIN orders o ON o.id = r.order_id
      WHERE r.status IN ('new', 'creating', 'pending', 'processed')
@@ -458,6 +464,16 @@ async function totals(sql, { from, to, like }) {
        AND (${to}::text IS NULL OR (COALESCE(p.sent_at, p.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
        AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
             OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(p.razorpayx_payout_id, '')) LIKE ${like})`);
+  // Group payments with no booking behind them yet (the group is still
+  // collecting, or fell through and is being refunded): held for the payers
+  // until the group is confirmed or they are refunded (tested 22 Nov 2026).
+  const groupWaiting = await one(() => sql`
+    SELECT COALESCE(sum(c.amount - CASE WHEN c.refund_status IS NOT NULL AND c.refund_status <> 'failed' THEN COALESCE(c.refund_amount, 0) / 100.0 ELSE 0 END), 0) AS n
+      FROM group_claims c JOIN group_bookings g ON g.id = c.group_id
+     WHERE c.status = 'paid' AND c.razorpay_payment_id IS NOT NULL AND g.order_id IS NULL
+       AND (${from}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+       AND (${to}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+       AND (${like}::text IS NULL OR lower(coalesce(c.email, '')) LIKE ${like} OR lower(c.razorpay_payment_id) LIKE ${like})`);
   const tdsHeld = await one(() => sql`
     SELECT COALESCE(sum(p.tds), 0) AS n FROM payouts p LEFT JOIN orders o ON o.id = p.order_id LEFT JOIN hosts h ON h.id = p.host_id
      WHERE p.status = 'sent'
@@ -484,6 +500,7 @@ async function totals(sql, { from, to, like }) {
                guestsCredit: inr(T.creditMade - T.credit),
                // A host-paid coupon sits with Aerva until the guest books with it.
                guestsCoupons: inr(Math.max(0, couponsPaid - T.coupon)),
+               groupsNotConfirmed: inr(groupWaiting),
                aervaCommission: T.aervaCommission, aervaServiceFee: T.aervaFee, aervaEarned: inr(T.aervaCommission + T.aervaFee),
                bookingsToLookAt: rc.toLook.length, bookings: rc.bookings };
     }

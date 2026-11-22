@@ -60,7 +60,24 @@ function liveKeyInUse() {
 // Every email in the codebase goes through fetch, so the
 // rail is one wrapper around it, installed once per function instance.
 if (IS_UAT && typeof globalThis.fetch === 'function' && !globalThis.__aervaUatFetch) {
-  const realFetch = globalThis.fetch;
+  // The request that actually goes out. NOT simply the fetch found here
+  // (22 Nov 2026: UAT stopped with "Maximum call stack size exceeded"). If
+  // something else has wrapped fetch and its wrapper calls globalThis.fetch,
+  // which is this one, each calls the other forever and every database call
+  // fails. So: undici's own fetch when it is there (it never goes back
+  // through globalThis.fetch), and in any case a call that comes back in
+  // while one is going out goes straight to the fetch Node started with.
+  const foundFetch = globalThis.fetch;
+  let netFetch = null;
+  try { netFetch = require('undici').fetch; } catch (e) { /* not installed: guard below */ }
+  const { AsyncLocalStorage } = require('async_hooks');
+  const goingOut = new AsyncLocalStorage();
+  const nodeFetch = globalThis.__aervaNodeFetch || foundFetch;
+  const realFetch = (input, init) => {
+    if (netFetch) return netFetch(input, init);
+    if (goingOut.getStore()) return nodeFetch(input, init);
+    return goingOut.run(true, () => foundFetch(input, init));
+  };
   const siteUrl = String(process.env.UAT_SITE_URL || '').replace(/\/$/, '');
   globalThis.__aervaUatFetch = true;
   globalThis.fetch = async function uatFetch(input, init) {
