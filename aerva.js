@@ -6249,6 +6249,114 @@
     document.getElementById('mapRoomList').addEventListener('click', handleCardGridClick);
   })();
 
+  // ---- NOW SHOWING: one home at a time (design D, "Cinema") ----
+  // Owner, 23 Nov 2026: "map ones look good. lets try D as well". Up to 10
+  // homes with a photo, best first (rating × reviews, then likes, then the
+  // newest), full width with a filmstrip; it moves on every 7 seconds, not
+  // while it is off screen, the tab is hidden or the guest prefers less
+  // motion. The new photo fades in over the old one (no flicker, as the
+  // photo band). Plain home page only, like the Map Room.
+  const SP_MAX = 10, SP_EVERY_MS = 7000;
+  let spState = { ids: '', idx: 0, timer: null, visible: true, busy: false };
+  const spPhoto = (l) => [l.cover_photo_url].concat(Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls : [], Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls : []).filter(Boolean)[0] || null;
+  // A line from the host: the first sentence of their own description.
+  const spLineOf = (l) => {
+    const t = String(l.description || '').replace(/\s+/g, ' ').trim();
+    if(t.length < 20) return '';
+    const first = (t.match(/^.{20,160}?[.!?](\s|$)/) || [t.slice(0, 140) + (t.length > 140 ? '…' : '')])[0].trim();
+    return first;
+  };
+  function renderSpotlight(){
+    const sec = document.getElementById('spotlight'), promise = document.getElementById('spPromise');
+    if(!sec) return;
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    const homes = approvedListings.filter(l => spPhoto(l) && passesStayFilters(l))
+      .sort((a, b) => ((Number(b.rating) || 0) * Math.min(Number(b.review_count) || 0, 20)) - ((Number(a.rating) || 0) * Math.min(Number(a.review_count) || 0, 20))
+        || (Number(b.like_count) || 0) - (Number(a.like_count) || 0)
+        || String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, SP_MAX);
+    const show = !searching && currentCategoryFilter !== 'experiences' && homes.length > 0;
+    sec.hidden = !show; if(promise) promise.hidden = !show;
+    if(!show){ clearInterval(spState.timer); spState.timer = null; return; }
+    if(spState.idx >= homes.length) spState.idx = 0;
+    const ids = homes.map(l => l.id).join(',');
+    if(ids !== spState.ids){
+      spState.ids = ids; spState.idx = 0;
+      const stage = document.getElementById('spStage'), strip = document.getElementById('spStrip');
+      stage.innerHTML = homes.map((l, i) => `<img src="${escapeMessageHtml(spPhoto(l))}" alt="" decoding="async" ${i === 0 ? 'fetchpriority="high" class="is-active"' : 'loading="lazy"'}>`).join('');
+      strip.innerHTML = homes.map((l, i) => `<button type="button" class="sp-thumb${i === 0 ? ' is-on' : ''}" data-sp="${i}" aria-label="Show ${escapeMessageHtml(l.property_name || 'home')}" aria-pressed="${i === 0}"><img src="${escapeMessageHtml(spPhoto(l))}" alt="" loading="lazy"></button>`).join('');
+      // A thumbnail that will not load takes its slide with it.
+      stage.querySelectorAll('img').forEach((im, i) => im.addEventListener('error', () => { const t = strip.querySelector(`[data-sp="${i}"]`); if(t) t.hidden = true; im.dataset.broken = '1'; }));
+      spState.homes = homes;
+    } else {
+      spState.homes = homes;
+    }
+    spShowText();
+    if(!spState.timer) spStartTimer();     // re-drawing the page does not restart the clock
+  }
+  function spShowText(){
+    const l = spState.homes[spState.idx];
+    if(!l) return;
+    document.getElementById('spKicker').textContent = `Now showing · ${spState.idx + 1} of ${spState.homes.length}`;
+    document.getElementById('spName').textContent = l.property_name || '';
+    const line = spLineOf(l);
+    const lineEl = document.getElementById('spLine');
+    lineEl.textContent = line ? `“${line}”` : ''; lineEl.hidden = !line;
+    const n = Number(l.review_count) || 0;
+    document.getElementById('spFacts').innerHTML = [escapeMessageHtml(formatCityArea(l)), escapeMessageHtml(l.property_type || ''),
+      (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? 'Sleeps ' + Math.max(...m.map(Number)) : ''; })(),
+      l.nightly_rate ? `from <strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : '',
+      n && l.rating != null ? `★ ${Number(l.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ');
+    const isFav = getFavoriteIds().includes(String(l.id));
+    const heart = document.getElementById('spHeart');
+    heart.innerHTML = `<button type="button" class="fav-heart sp-heart${isFav ? ' is-fav' : ''}" data-fav-id="${l.id}" aria-label="Save this home" aria-pressed="${isFav}"><svg viewBox="0 0 24 24"><path d="M12 21s-7.2-4.6-9.8-8.8C.6 8.8 1.8 5 5.2 4c2-.6 3.9.1 5.1 1.7l1.7 2.2 1.7-2.2C15 4.1 16.9 3.4 18.8 4c3.4 1 4.6 4.8 3 8.2C19.2 16.4 12 21 12 21z"/></svg></button>`;
+    const hb = heart.querySelector('button');
+    hb.addEventListener('click', (e) => { e.stopPropagation(); toggleFavoriteId(l.id, hb); });
+    document.getElementById('spSee').dataset.id = l.id;
+    document.querySelectorAll('#spStrip .sp-thumb').forEach((t, i) => { t.classList.toggle('is-on', i === spState.idx); t.setAttribute('aria-pressed', i === spState.idx); });
+  }
+  async function spGo(next){
+    const imgs = document.querySelectorAll('#spStage img');
+    if(spState.busy || next === spState.idx || !imgs[next] || imgs[next].dataset.broken) return;
+    spState.busy = true;
+    const prev = imgs[spState.idx], im = imgs[next];
+    im.loading = 'eager';
+    if(!(im.complete && im.naturalWidth)) await new Promise(r => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); setTimeout(r, 6000); });
+    if(!im.naturalWidth){ spState.busy = false; return; }
+    try{ await im.decode(); }catch(e){}
+    imgs.forEach(x => { if(x !== prev) x.classList.remove('is-leaving'); });
+    prev.classList.remove('is-active'); prev.classList.add('is-leaving');
+    im.classList.add('is-active');
+    spState.idx = next;
+    spShowText();
+    setTimeout(() => { prev.classList.remove('is-leaving'); spState.busy = false; }, 2300);
+    const after = imgs[(next + 1) % imgs.length];
+    if(after && after !== im && !after.dataset.broken){ after.loading = 'eager'; setTimeout(() => { if(after.decode) after.decode().catch(() => {}); }, 600); }
+  }
+  function spStartTimer(){
+    clearInterval(spState.timer);
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(still || (spState.homes || []).length < 2) return;
+    spState.timer = setInterval(() => {
+      if(document.hidden || !spState.visible || spState.busy) return;
+      const n = spState.homes.length;
+      let k = (spState.idx + 1) % n;
+      const imgs = document.querySelectorAll('#spStage img');
+      for(let t = 0; t < n && imgs[k] && imgs[k].dataset.broken; t++) k = (k + 1) % n;
+      spGo(k);
+    }, SP_EVERY_MS);
+  }
+  (function wireSpotlight(){
+    const sec = document.getElementById('spotlight');
+    if(!sec) return;
+    document.getElementById('spStrip').addEventListener('click', (e) => {
+      const t = e.target.closest('[data-sp]'); if(!t) return;
+      spGo(Number(t.dataset.sp)); spStartTimer();             // a choice restarts the clock
+    });
+    document.getElementById('spSee').addEventListener('click', (e) => { const id = e.currentTarget.dataset.id; if(id) openListingDetail(id); });
+    if('IntersectionObserver' in window) new IntersectionObserver(es => es.forEach(en => { spState.visible = en.isIntersecting; })).observe(sec);
+  })();
+
   // RECENTLY VIEWED (owner, 23 Nov 2026: "I want recently viewed like
   // this" — Airbnb's app). One row of small square cards that scrolls
   // sideways: photo with the heart, then the place, beds and rating. Up to
@@ -6646,6 +6754,7 @@
     // just changed (search, filter switch, currency, etc).
     renderFavoritesRow();
     try{ renderMapRoom(); }catch(e){ console.error('map room', e); }
+    try{ renderSpotlight(); }catch(e){ console.error('spotlight', e); }
     renderRecentlyViewedRow();
     renderNearbyRow();
     renderResortsRow();
@@ -16251,7 +16360,11 @@
     // stays fully shown underneath ("is-leaving") while the new one fades in
     // on top, and only then is it put away. A photo is changed to only once
     // it has loaded and been decoded; one that fails is skipped.
-    const FADE_MS = 1300;
+    // Softer (owner, 23 Nov 2026: "soften the slider wallpapers changes, it
+    // is not smooth"): a 2.2 s fade with a gentle ease (aerva.css), and the
+    // photo after the next one is decoded ahead, so a large photo never
+    // stutters as it comes in.
+    const FADE_MS = 2300;
     let busy = false, leavingTimer = null;
     function ready(img){
       if(img.complete && img.naturalWidth) return (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => true);
@@ -16277,7 +16390,12 @@
       if(dotsEl){ dotsEl.children[idx].classList.remove('is-active'); dotsEl.children[newIdx].classList.add('is-active'); }
       idx = newIdx;
       leavingTimer = setTimeout(() => { prev.classList.remove('is-leaving'); busy = false; }, FADE_MS);
+      // Get the one after ready now, quietly.
+      const after = imgs[(newIdx + 1) % imgs.length];
+      if(after && after !== next) setTimeout(() => { ready(after); }, 600);
     }
+    // And the second photo, while the first is showing.
+    if(imgs[1]) setTimeout(() => { ready(imgs[1]); }, 1500);
 
     if(dotsEl){
       dotsEl.innerHTML = photos.map((_, i) =>
@@ -16290,12 +16408,12 @@
 
     // The next one that loaded; one that failed is skipped. Not while the
     // tab is hidden, so coming back never starts with a burst of changes.
-    setInterval(() => {
+    setInterval(() => {                // every 6.5 s: 2.2 s of fade, then the photo at rest
       if(document.hidden || busy) return;
       let n = (idx + 1) % imgs.length;
       for(let k = 0; k < imgs.length - 1 && imgs[n].complete && !imgs[n].naturalWidth; k++) n = (n + 1) % imgs.length;
       goToSlide(n);
-    }, 5000);
+    }, 6500);
   }
 
   async function initSite(){
