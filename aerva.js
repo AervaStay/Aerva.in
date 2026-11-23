@@ -6077,57 +6077,89 @@
     return !!e && passesBadgeFilter(e, 'experience');
   }
 
+  // RECENTLY VIEWED (owner, 23 Nov 2026: "I want recently viewed like
+  // this" — Airbnb's app). One row of small square cards that scrolls
+  // sideways: photo with the heart, then the place, beds and rating. Up to
+  // RECENTLY_VIEWED_MAX of them, newest first, and an arrow beside the
+  // heading that moves the row along.
+  //
+  // They are no longer taken out of the main list below: Recently viewed is
+  // a shortcut back, like Airbnb's, not where those homes now live. (When
+  // it held three full cards it took them out so nothing showed twice.)
+  function buildRecentCard(item){
+    const d = item.data, isStay = item.type === 'stay';
+    const photos = [d.cover_photo_url].concat(Array.isArray(d.interior_photo_urls) ? d.interior_photo_urls : [], Array.isArray(d.exterior_photo_urls) ? d.exterior_photo_urls : []).filter(Boolean);
+    const initial = String(d.property_name || '?').trim().charAt(0).toUpperCase();
+    const card = document.createElement('div');
+    card.className = 'suite-card rv-card';
+    if(isStay) card.dataset.listingId = d.id; else card.dataset.experienceId = d.id;
+    const beds = isStay && Number(d.bedrooms) >= 1 ? `${Number(d.bedrooms)} bed${Number(d.bedrooms) === 1 ? '' : 's'}`
+      : (isStay ? (d.property_type || '') : 'Experience');
+    const n = Number(d.review_count) || 0;
+    const rating = n && d.rating != null ? `<span class="rv-star">★</span>${Number(d.rating).toFixed(2).replace(/0$/, '')}` : 'New';
+    const isFav = isStay && getFavoriteIds().includes(String(d.id));
+    const taken = searchArrivalDate && searchDepartureDate && d.is_available === false;
+    card.innerHTML = `
+      <div class="rv-photo">
+        ${photos.length ? `<img src="${escapeMessageHtml(photos[0])}" alt="${escapeMessageHtml(d.property_name || '')}" loading="lazy"
+            onerror="this.replaceWith(Object.assign(document.createElement('div'), {className:'suite-photo-placeholder', innerHTML:'<span>${initial}</span>'}))">`
+          : `<div class="suite-photo-placeholder"><span>${initial}</span></div>`}
+        ${isStay ? `<button type="button" class="fav-heart${isFav ? ' is-fav' : ''}" data-fav-id="${d.id}" aria-label="Save this home" aria-pressed="${isFav}">
+          <svg viewBox="0 0 24 24"><path d="M12 21s-7.2-4.6-9.8-8.8C.6 8.8 1.8 5 5.2 4c2-.6 3.9.1 5.1 1.7l1.7 2.2 1.7-2.2C15 4.1 16.9 3.4 18.8 4c3.4 1 4.6 4.8 3 8.2C19.2 16.4 12 21 12 21z"/></svg>
+        </button>` : ''}
+      </div>
+      <div class="rv-title">${escapeMessageHtml(d.property_name || formatCityArea(d) || '')}</div>
+      <div class="rv-meta">${escapeMessageHtml(formatCityArea(d) || '')}</div>
+      <div class="rv-meta">${escapeMessageHtml(beds)}${beds ? ' · ' : ''}${rating}</div>
+      ${taken ? '<div class="rv-taken">Not available for your dates</div>' : ''}`;
+    const fav = card.querySelector('.fav-heart');
+    if(fav) fav.addEventListener('click', (e) => { e.stopPropagation(); toggleFavoriteId(d.id, fav); });
+    return card;
+  }
+
   function renderRecentlyViewedRow(){
     const row = document.getElementById('recentlyViewedRow');
     const container = document.getElementById('recentlyViewedContainer');
-    if(!row || !container){ recentlyViewedShownIds = new Set(); return; }
-    const entries = getRecentlyViewedEntries();
-
+    // Nothing here is taken out of the main list any more (see above).
+    recentlyViewedShownIds = new Set();
+    if(!row || !container) return;
     const cards = [];
-    entries.forEach(entry => {
-      // A previously-viewed listing/experience may since have been
-      // removed, unapproved, or blocked — skip it silently rather than
-      // showing a broken or stale card.
-      // Filtered here, before the 3-card cap, so a filtered-out listing
-      // doesn't consume one of the three slots and leave the row looking
-      // emptier than it should.
-      if(entry.type === 'stay' && favoritesShownIds.has('stay:' + entry.id)) return; // already in My favourite
+    getRecentlyViewedEntries().forEach(entry => {
+      // A removed, unapproved or blocked one is skipped quietly; the
+      // search filters still apply, as on every other row.
       if(entry.type === 'stay' && listingsById[entry.id] && passesStayFilters(listingsById[entry.id])) cards.push({ type: 'stay', data: listingsById[entry.id] });
       else if(entry.type === 'experience' && experiencesById[entry.id] && passesExperienceFilters(experiencesById[entry.id])) cards.push({ type: 'experience', data: experiencesById[entry.id] });
     });
-    // Capped at the 3 most recent — entries are already newest-first (see
-    // getRecentlyViewedEntries), sliced after filtering out stale ones so
-    // a removed/unapproved listing further back in history doesn't leave
-    // fewer than 3 showing when more valid ones actually exist.
-    cards.length = Math.min(cards.length, 3);
-
-    // Exposed so applyFiltersAndRender() excludes from the main grid
-    // ONLY the listings actually shown here — up to 20 are remembered in
-    // localStorage (see RECENTLY_VIEWED_MAX) for history purposes, but
-    // this row only ever displays 3 of them. Excluding all 20 from the
-    // main grid used to make anything past the 3 most recent vanish from
-    // the homepage entirely: not shown here (only 3 fit) and not shown
-    // in Available Listings (excluded). This keeps the two in sync.
-    recentlyViewedShownIds = new Set(cards.map(c => (c.type === 'stay' ? 'stay:' : 'experience:') + c.data.id));
-
-    if(cards.length === 0){
-      row.style.display = 'none';
-      return;
-    }
+    if(cards.length === 0){ row.style.display = 'none'; return; }
     row.style.display = 'block';
     container.innerHTML = '';
-    cards.forEach((item, i) => {
-      // No per-card "Recently Viewed" badge here — the row heading right
-      // above already says that, and repeating it on every single card
-      // was redundant clutter, not useful information.
-      const card = item.type === 'stay' ? buildSuiteCard(item.data, i) : buildExperienceCard(item.data, i);
-      // Seen before, but taken for the dates now searched: it stays here
-      // (the guest is looking for it) with the same "not available" tag
-      // and "Check Availability" label as the Unavailable row, so it is
-      // never mistaken for bookable. It is then left out of that row.
-      if(searchArrivalDate && searchDepartureDate && item.data.is_available === false) addUnavailableCardDressing(card);
-      container.appendChild(card);
-    });
+    cards.forEach(item => container.appendChild(buildRecentCard(item)));
+    wireRecentArrow();
+  }
+
+  // The arrow beside "Recently viewed": moves the row along by what is in
+  // view, and back to the start at the end. Hidden when everything fits.
+  function wireRecentArrow(){
+    const btn = document.getElementById('recentlyViewedMore');
+    const track = document.getElementById('recentlyViewedContainer');
+    if(!btn || !track) return;
+    const sync = () => {
+      const more = track.scrollWidth > track.clientWidth + 4;
+      btn.hidden = !more;
+      const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+      btn.classList.toggle('is-back', more && atEnd);
+      btn.setAttribute('aria-label', more && atEnd ? 'Back to the start' : 'See more recently viewed');
+    };
+    if(!btn.dataset.wired){
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', () => {
+        const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+        track.scrollTo({ left: atEnd ? 0 : track.scrollLeft + track.clientWidth * 0.85, behavior: 'smooth' });
+      });
+      track.addEventListener('scroll', () => requestAnimationFrame(sync), { passive: true });
+      window.addEventListener('resize', sync);
+    }
+    requestAnimationFrame(sync);
   }
 
   // ---- My favourite ----
@@ -6138,11 +6170,17 @@
   // stay in the row with the "not available" tag. Shown here, they are left
   // out of Recently viewed and the main list below so nothing appears twice.
   let favoritesShownIds = new Set();
+  // Owner, 23 Nov 2026: "favourites to be just shown with the heart". The
+  // "My favourite" row is retired: a saved home shows a filled heart
+  // wherever it appears, and all of them are under Menu → Wishlist. The
+  // row's code is kept below in case it is wanted back (FAVOURITES_ROW).
+  const FAVOURITES_ROW = false;
   function renderFavoritesRow(){
     favoritesShownIds = new Set();
     const row = document.getElementById('favoritesRow');
     const container = document.getElementById('favoritesContainer');
     if(!row || !container) return;
+    if(!FAVOURITES_ROW){ row.style.display = 'none'; return; }
     const place = (document.getElementById('searchCity').value || '').split(',')[0].trim();
     const nearMe = !!(searchStatusCounts && searchStatusCounts.suffix === 'near you');
     const favs = new Set(getFavoriteIds().map(String));

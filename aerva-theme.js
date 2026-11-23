@@ -33,7 +33,7 @@
   // Areas that are already dark by design and sit on photos keep their own
   // look: the home page's photo band, the see-through header over it, and
   // the charcoal footer. Flipping them would put dark text on a photo.
-  var KEEP = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.theme-keep';
+  var KEEP = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.fav-heart,.theme-keep';
   // The Aerva mark and small drawn icons are part of the page, not photos:
   // they are left out, so they follow the page (the dark mark becomes light
   // on black) and the page's own logo effects (white over the photo band,
