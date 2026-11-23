@@ -6275,8 +6275,22 @@
         || (Number(b.like_count) || 0) - (Number(a.like_count) || 0)
         || String(b.created_at || '').localeCompare(String(a.created_at || '')))
       .slice(0, SP_MAX);
+    // Homes not loaded yet: decide nothing (the page starts with the slim
+    // bar, and must not flip to the photo band and back while loading).
+    if(!approvedListings.length && !searching) return;
     const show = !searching && currentCategoryFilter !== 'experiences' && homes.length > 0;
+    const wasShown = !sec.hidden;
     sec.hidden = !show; if(promise) promise.hidden = !show;
+    // THE COMBINED PAGE (owner, 23 Nov 2026): "Now showing" opens it, and
+    // the photo band below becomes a slim search bar. Without it (a search,
+    // Experiences, no photos) the band is the photo band again.
+    const bgWrap = document.getElementById('filterBgWrap');
+    const wasCompact = !!(bgWrap && bgWrap.classList.contains('is-compact'));
+    if(bgWrap) bgWrap.classList.toggle('is-compact', show);
+    if(!show && bgSlideshowState === 'waiting') startFilterBgSlideshow();
+    // The occasion's effect goes where the big photo is: drawn again
+    // whenever that moves (spotlight shown or hidden, band slim or not).
+    if((show !== wasShown || show !== wasCompact) && window.AervaOccasionFx && window.AERVA_OCCASION){ try{ window.AervaOccasionFx.draw(window.AERVA_OCCASION); }catch(e){} }
     if(!show){ clearInterval(spState.timer); spState.timer = null; return; }
     if(spState.idx >= homes.length) spState.idx = 0;
     const ids = homes.map(l => l.id).join(',');
@@ -6355,6 +6369,115 @@
     });
     document.getElementById('spSee').addEventListener('click', (e) => { const id = e.currentTarget.dataset.id; if(id) openListingDetail(id); });
     if('IntersectionObserver' in window) new IntersectionObserver(es => es.forEach(en => { spState.visible = en.isIntersecting; })).observe(sec);
+  })();
+
+  // ---- LONG WEEKENDS COMING UP (design C, in the combined page) ----
+  // The holidays in aerva-occasions.js (with Admin → Occasions' corrections)
+  // that make a long weekend in the next four months, nearest first, up to
+  // four: a Friday or Monday holiday is Fri–Sun or Sat–Mon; a Thursday or
+  // Tuesday one is a four-day weekend with one day off; one on a Saturday or
+  // Sunday is that weekend. How many homes are still free is asked only
+  // when the strip comes into view, once per visit. A tap searches the dates.
+  const LW_DAYS_AHEAD = 120, LW_MAX = 4;
+  let lwState = { key: '', counts: {}, asked: false };
+  function longWeekendsAhead(){
+    if(!window.AervaOccasions) return [];
+    let over = {};
+    try{ over = JSON.parse(localStorage.getItem('aerva_occasions') || '{}') || {}; }catch(e){}
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const iso = (d) => toLocalDateStr(d);
+    const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const out = [], seen = new Set();
+    for(const base of window.AervaOccasions.OCCASIONS){
+      const o = Object.assign({}, base, over[base.id] || {});
+      if(o.off) continue;
+      for(const y of [today.getFullYear(), today.getFullYear() + 1]){
+        const on = window.AervaOccasions.dateFor(o, y);
+        if(!on) continue;
+        const d = new Date(on + 'T00:00:00');
+        const days = Math.round((d - today) / 864e5);
+        if(days < 3 || days > LW_DAYS_AHEAD) continue;
+        const dow = d.getDay();                                   // 0 Sun … 6 Sat
+        let from, to, note = '';
+        if(dow === 5){ from = d; to = add(d, 2); }                // Fri: Fri–Sun
+        else if(dow === 1){ from = add(d, -2); to = d; }          // Mon: Sat–Mon
+        else if(dow === 4){ from = d; to = add(d, 3); note = 'Take Friday off'; }    // Thu–Sun
+        else if(dow === 2){ from = add(d, -3); to = d; note = 'Take Monday off'; }   // Sat–Tue
+        else if(dow === 6){ from = add(d, -1); to = add(d, 1); }  // Sat: Fri–Sun
+        else if(dow === 0){ from = add(d, -1); to = add(d, 1); }  // Sun: Sat–Mon
+        else continue;                                            // a Wednesday makes no long weekend
+        const key = iso(from) + '_' + iso(to);
+        if(seen.has(key)) continue;
+        seen.add(key);
+        out.push({ id: o.id, name: o.name, from, to, arrival: iso(from), departure: iso(to), note, days });
+      }
+    }
+    return out.sort((a, b) => a.from - b.from).slice(0, LW_MAX);
+  }
+  function lwRange(w){
+    const f = (d, opts) => d.toLocaleDateString('en-IN', opts);
+    const sameMonth = w.from.getMonth() === w.to.getMonth();
+    return `${f(w.from, { weekday: 'short' })} ${w.from.getDate()}${sameMonth ? '' : ' ' + f(w.from, { month: 'short' })} – ${f(w.to, { weekday: 'short' })} ${w.to.getDate()} ${f(w.to, { month: 'short' })}`;
+  }
+  function renderLongWeekends(){
+    const sec = document.getElementById('longWeekends');
+    if(!sec) return;
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    const list = (searching || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
+    sec.hidden = !list.length;
+    if(!list.length) return;
+    const key = list.map(w => w.arrival).join(',');
+    const grid = document.getElementById('lwGrid');
+    grid.innerHTML = list.map(w => {
+      const c = lwState.counts[w.arrival + '_' + w.departure];
+      const free = c == null ? (lwState.asked ? '' : 'Checking homes…') : c === 0 ? 'Fully booked' : `${c} home${c === 1 ? '' : 's'} still free`;
+      return `<button type="button" class="lw-card" data-lw-a="${w.arrival}" data-lw-d="${w.departure}">
+        <span class="lw-name">${escapeMessageHtml(w.name)}</span>
+        <span class="lw-dates">${escapeMessageHtml(lwRange(w))}</span>
+        ${w.note ? `<span class="lw-note">${escapeMessageHtml(w.note)}</span>` : ''}
+        <span class="lw-free${c === 0 ? ' is-full' : ''}">${free}</span>
+        <span class="lw-go">See homes →</span></button>`;
+    }).join('');
+    if(key !== lwState.key){ lwState.key = key; lwState.asked = false; }
+    // Asked once the strip is seen, not on every page load.
+    if(!lwState.asked && 'IntersectionObserver' in window){
+      const io = new IntersectionObserver(async (es) => {
+        if(!es.some(e => e.isIntersecting)) return;
+        io.disconnect();
+        if(lwState.asked) return;
+        lwState.asked = true;
+        await Promise.all(list.map(async w => {
+          const k = w.arrival + '_' + w.departure;
+          try{
+            const cached = sessionStorage.getItem('aerva_lw_' + k);
+            if(cached != null){ lwState.counts[k] = Number(cached); return; }
+          }catch(e){}
+          try{
+            const r = await fetch(SUITES_API_BASE + '/api/get-listings?arrival=' + w.arrival + '&departure=' + w.departure);
+            const d = await r.json();
+            const n = visibleOnly(d.listings || []).filter(l => (l.listing_type || 'stay') === 'stay' && l.is_available !== false).length;
+            lwState.counts[k] = n;
+            try{ sessionStorage.setItem('aerva_lw_' + k, String(n)); }catch(e){}
+          }catch(e){ /* left as "Checking homes…" → hidden below */ lwState.counts[k] = null; }
+        }));
+        renderLongWeekends();
+      }, { rootMargin: '200px' });
+      io.observe(sec);
+    }
+  }
+  (function wireLongWeekends(){
+    const grid = document.getElementById('lwGrid');
+    if(!grid) return;
+    grid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lw-a]');
+      if(!b) return;
+      searchArrivalDate = b.dataset.lwA; searchDepartureDate = b.dataset.lwD;
+      try{ updateDateRangeBtn(); }catch(err){}
+      try{ renderCalendar(); }catch(err){}
+      performSearch();
+      const bar = document.getElementById('searchBar');
+      if(bar) bar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   })();
 
   // RECENTLY VIEWED (owner, 23 Nov 2026: "I want recently viewed like
@@ -6755,6 +6878,7 @@
     renderFavoritesRow();
     try{ renderMapRoom(); }catch(e){ console.error('map room', e); }
     try{ renderSpotlight(); }catch(e){ console.error('spotlight', e); }
+    try{ renderLongWeekends(); }catch(e){ console.error('long weekends', e); }
     renderRecentlyViewedRow();
     renderNearbyRow();
     renderResortsRow();
@@ -16282,9 +16406,18 @@
     `).join('');
   }
 
+  // While "Now showing" opens the page the band is a slim search bar with
+  // no photos, so its photos are not even fetched (two sets of large photos
+  // on a phone for nothing). renderSpotlight() starts it if the band comes
+  // back, after a search.
+  let bgSlideshowState = 'idle';
   async function startFilterBgSlideshow(){
     const slidesEl = document.getElementById('filterBgSlides');
     if(!slidesEl) return;
+    const bgWrap = document.getElementById('filterBgWrap');
+    if(bgWrap && bgWrap.classList.contains('is-compact')){ bgSlideshowState = 'waiting'; return; }
+    if(bgSlideshowState === 'running') return;
+    bgSlideshowState = 'running';
 
     // The admin's chosen photos win if any are set (see admin.html and
     // get-pending-listings.js's POST mode); otherwise prefers approved

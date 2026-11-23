@@ -4383,3 +4383,49 @@ body{ background: var(--page); transition: background-color .6s ease; }
 @media (prefers-reduced-motion: reduce){
   .filter-bg-slides img, .sp-stage img{ transition:none; animation:none !important; }
 }
+
+/* ---------- THE COMBINED HOME PAGE (23 Nov 2026) ----------
+   D opens it ("Now showing", full screen under the header), then a slim
+   search bar, then B (the Map Room), then C (long weekends), then the
+   promise. Owner: "lets try this" (D + B + C). After a search the page is
+   the usual search page again (the photo band comes back). */
+.spotlight:first-of-type{ margin-top:0; }
+#spotlight{ margin-top:0; height:min(100vh, 940px); min-height:600px; }
+#spotlight .sp-copy{ bottom:160px; }
+/* The photo band as a slim search bar on the light page */
+.filter-bg-wrap.is-compact{ min-height:0; padding:44px 0 8px; background:none; display:block; }
+.filter-bg-wrap.is-compact .filter-bg-slides,
+.filter-bg-wrap.is-compact .filter-bg-overlay,
+.filter-bg-wrap.is-compact .filter-bg-dots,
+.filter-bg-wrap.is-compact .hero-eyebrow-line,
+.filter-bg-wrap.is-compact .hero-headline,
+.filter-bg-wrap.is-compact .hero-subhead,
+.filter-bg-wrap.is-compact .live-proof{ display:none !important; }
+.hero-compact-title{ display:none; }
+.filter-bg-wrap.is-compact .hero-compact-title{ display:block; margin:0 0 16px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(24px, 3vw, 32px); color:#1c1a17; }
+.filter-bg-wrap.is-compact .search-bar{ box-shadow:0 8px 30px rgba(28,26,23,0.08); border:1px solid #ece4d7; }
+/* Long weekends */
+.lw{ padding-top:56px; }
+.lw[hidden]{ display:none; }
+.lw-head{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px 16px; margin-bottom:22px; }
+.lw-head h2{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(28px, 3.4vw, 40px); color:#1c1a17; }
+.lw-head span{ font-size:14px; color:#6b5a3a; }
+.lw-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:16px; }
+.lw-card{ text-align:left; display:flex; flex-direction:column; gap:6px; padding:22px; border-radius:18px; border:1px solid #ece4d7; background:#fbf8f3; cursor:pointer; font-family:'Jost', sans-serif; color:#1c1a17; transition:border-color .15s ease, transform .15s ease, box-shadow .15s ease; min-height:44px; }
+.lw-card:hover{ border-color:#a9884f; transform:translateY(-2px); box-shadow:0 10px 24px rgba(28,26,23,0.08); }
+.lw-name{ font-size:12px; letter-spacing:0.16em; text-transform:uppercase; color:#8a6c39; }
+.lw-dates{ font-family:'Bodoni Moda', Georgia, serif; font-size:24px; line-height:1.2; }
+.lw-note{ font-size:13px; color:#6b5a3a; }
+.lw-free{ font-size:15px; margin-top:2px; }
+.lw-free:empty{ display:none; }
+.lw-free.is-full{ color:#8a2b2b; }
+.lw-go{ margin-top:6px; font-size:14px; color:#8a6c39; }
+@media (max-width:760px){
+  #spotlight{ height:86vh; min-height:560px; }
+  #spotlight .sp-copy{ bottom:120px; }
+  .filter-bg-wrap.is-compact{ padding-top:32px; }
+  .lw-grid{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+  .lw-card{ padding:16px; }
+  .lw-dates{ font-size:19px; }
+}
+.sp-copy .occasion-greeting{ align-self:flex-start; margin-bottom:4px; }
