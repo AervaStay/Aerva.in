@@ -4238,3 +4238,31 @@ body{ background: var(--page); transition: background-color .6s ease; }
   .rv-card{ flex-basis:42vw; }
   .rv-track{ gap:14px; }
 }
+
+/* ---------- PHOTO BAND SLIDES: no flicker (23 Nov 2026) ----------
+   The new photo fades in ON TOP of the old one, which stays fully shown
+   underneath until the fade ends (aerva.js goToSlide, "is-leaving"). Before,
+   both faded at once and the band dipped dark half way through. */
+.filter-bg-slides img{ z-index:0; transition:opacity 1.2s ease; backface-visibility:hidden; transform:translateZ(0); }
+.filter-bg-slides img.is-leaving{ opacity:1; z-index:1; transition:none; }
+.filter-bg-slides img.is-active{ opacity:1; z-index:2; }
+@media (prefers-reduced-motion: reduce){ .filter-bg-slides img{ transition:none; } }
+
+/* ---------- NEARBY: things to do with details (23 Nov 2026) ----------
+   A photo, what the place is and two lines about it (Wikipedia), hours and
+   entry (OpenStreetMap), and a short introduction to the city (Wikivoyage). */
+.nb-intro{ background:#f7f3ec; border-radius:12px; padding:14px 16px; margin:4px 0 12px; font-size:14px; line-height:1.55; }
+.nb-intro-title{ font-weight:600; margin-bottom:4px; }
+.nb-intro p{ margin:0 0 6px; }
+.nb-intro a, .nb-links a{ color:var(--gold-text); }
+.nb-things{ list-style:none; margin:0; padding:0; }
+.nb-thing{ display:flex; gap:14px; padding:12px 0; border-bottom:1px solid #eee; }
+.nb-photo{ flex:0 0 76px; width:76px; height:76px; border-radius:10px; object-fit:cover; background:#efe8dd; }
+.nb-photo-empty{ display:block; }
+.nb-text{ min-width:0; flex:1; }
+.nb-name{ font-weight:600; font-size:15px; }
+.nb-blurb{ font-size:13.5px; margin-top:1px; }
+.nb-facts{ font-size:13px; opacity:0.72; margin-top:2px; }
+.nb-about{ font-size:13.5px; line-height:1.5; margin:6px 0 0; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.nb-links{ display:flex; gap:16px; margin-top:6px; font-size:13.5px; }
+@media (max-width:520px){ .nb-photo{ flex-basis:60px; width:60px; height:60px; } }
