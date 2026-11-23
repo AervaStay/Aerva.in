@@ -6077,6 +6077,178 @@
     return !!e && passesBadgeFilter(e, 'experience');
   }
 
+  // ---- THE MAP ROOM: "How far will you go this weekend?" ----
+  // Design B from the canvas "Aerva home page: four directions" (owner,
+  // 23 Nov 2026: "lets try with B"). Start from a city (or the guest's
+  // location), pick 1 hour / 2 hours / 3 hours / further, and see the live
+  // homes on a map with rings, and in a list nearest first.
+  //
+  // DRIVE TIME IS AN ESTIMATE, and says so: straight-line distance × 1.4
+  // for the road, at 45 km/h on average (ghats, towns, traffic). Free, no
+  // key, no call per guest. Shown as "About 1 h 20 m drive".
+  //
+  // Only on the plain home page: once a guest searches a place or dates,
+  // the normal results take over and this hides.
+  const MR_ROAD = 1.4, MR_KMH = 45;
+  const mrMinutes = (km) => Math.round(km * MR_ROAD / MR_KMH * 60);
+  const mrRadiusKm = (hours) => hours * MR_KMH / MR_ROAD;            // straight-line km for a drive of N hours
+  const mrDrive = (min) => {
+    const m = Math.max(10, Math.round(min / 5) * 5);             // to the nearest 5 minutes
+    if(m < 60) return `About ${m} min drive`;
+    const h = Math.floor(m / 60), r = m % 60;
+    return `About ${h} h${r ? ' ' + r + ' m' : ''} drive`;
+  };
+  let mrState = { from: null, band: null, map: null, layer: null, rings: null, userChose: false };
+
+  // Where guests set off from: the big cities weekend trips start in, and
+  // the guest's own location when known. (Not where the homes are: nobody
+  // sets off from Alibaug to see what is near Alibaug.)
+  const MR_CITIES = [
+    { name: 'Mumbai', lat: 19.076, lng: 72.8777 }, { name: 'Pune', lat: 18.5204, lng: 73.8567 },
+    { name: 'Bengaluru', lat: 12.9716, lng: 77.5946 }, { name: 'Hyderabad', lat: 17.385, lng: 78.4867 },
+    { name: 'Delhi', lat: 28.6139, lng: 77.209 }, { name: 'Ahmedabad', lat: 23.0225, lng: 72.5714 },
+    { name: 'Chennai', lat: 13.0827, lng: 80.2707 }, { name: 'Kolkata', lat: 22.5726, lng: 88.3639 }
+  ];
+  function mrOrigins(){
+    const homes = approvedListings.filter(l => isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && (Number(l.latitude) || Number(l.longitude)));
+    // Cities sorted by how many homes are within 3 hours of them, so the
+    // default is the one most guests would set off from for these homes.
+    const near = (c) => homes.filter(l => mrMinutes(haversineDistanceKm(c.lat, c.lng, Number(l.latitude), Number(l.longitude))) <= 180).length;
+    const list = MR_CITIES.map(c => ({ id: 'city:' + c.name, name: c.name, lat: c.lat, lng: c.lng, n: near(c) }))
+      .sort((a, b) => b.n - a.n);
+    if(!homes.length) return [];
+    if(guestLocation) list.unshift({ id: 'me', name: 'Your location', lat: Number(guestLocation.lat), lng: Number(guestLocation.lng) });
+    return list;
+  }
+
+  function renderMapRoom(){
+    const sec = document.getElementById('mapRoom');
+    if(!sec) return;
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    const origins = mrOrigins();
+    if(searching || currentCategoryFilter === 'experiences' || !origins.length || typeof L === 'undefined'){ sec.hidden = true; return; }
+    sec.hidden = false;
+
+    // Where from: the guest's choice, else their location, else the city
+    // with the most homes.
+    const sel = document.getElementById('mapRoomFrom');
+    if(!mrState.from || !origins.some(o => o.id === mrState.from)) mrState.from = (guestLocation && !mrState.userChose) ? 'me' : origins[0].id;
+    if(guestLocation && !mrState.userChose) mrState.from = 'me';
+    sel.innerHTML = origins.map(o => `<option value="${escapeMessageHtml(o.id)}"${o.id === mrState.from ? ' selected' : ''}>${escapeMessageHtml(o.name)}</option>`).join('');
+    const from = origins.find(o => o.id === mrState.from);
+
+    const homes = approvedListings.filter(passesStayFilters)
+      .map(l => ({ l, lat: Number(l.latitude), lng: Number(l.longitude) }))
+      .filter(h => isFinite(h.lat) && isFinite(h.lng) && (h.lat || h.lng))
+      .map(h => Object.assign(h, { min: mrMinutes(haversineDistanceKm(from.lat, from.lng, h.lat, h.lng)) }))
+      .sort((a, b) => a.min - b.min);
+    const inBand = (h, band) => band === 9 ? h.min > 180 : h.min <= band * 60;
+    // The default band: 2 hours, or the nearest one that has homes.
+    if(!mrState.band || !mrState.userBand){
+      mrState.band = [2, 1, 3, 9].find(b => homes.some(h => inBand(h, b))) || 2;
+      if([1, 2, 3].includes(mrState.band) && homes.some(h => inBand(h, 2))) mrState.band = homes.some(h => inBand(h, 1)) && !homes.some(h => h.min > 60 && h.min <= 120) ? 1 : 2;
+    }
+    document.querySelectorAll('#mapRoomChips [data-mr-band]').forEach(b => {
+      const on = Number(b.dataset.mrBand) === mrState.band;
+      b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on);
+    });
+    const shown = homes.filter(h => inBand(h, mrState.band));
+    const label = { 1: 'within an hour', 2: 'within 2 hours', 3: 'within 3 hours', 9: 'further away' }[mrState.band];
+    document.getElementById('mapRoomCount').textContent = shown.length
+      ? `${shown.length} home${shown.length === 1 ? '' : 's'} ${label}`
+      : `No homes ${label} yet`;
+
+    // The list: nearest first.
+    const list = document.getElementById('mapRoomList');
+    list.innerHTML = '';
+    shown.forEach((h, i) => {
+      const l = h.l;
+      const photos = [l.cover_photo_url].concat(Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls : [], Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls : []).filter(Boolean);
+      const initial = String(l.property_name || '?').trim().charAt(0).toUpperCase();
+      const n = Number(l.review_count) || 0;
+      const card = document.createElement('article');
+      card.className = 'suite-card mr-card';
+      card.dataset.listingId = l.id;
+      card.innerHTML = `<div class="mr-card-photo">${photos.length ? `<img src="${escapeMessageHtml(photos[0])}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="suite-photo-placeholder"><span>${initial}</span></div>`}</div>
+        <div class="mr-card-text">
+          <span class="mr-card-drive">${mrDrive(h.min)}</span>
+          <h4>${escapeMessageHtml(l.property_name || '')}</h4>
+          <span class="mr-card-place">${escapeMessageHtml([formatCityArea(l), Number(l.bedrooms) >= 1 ? `${Number(l.bedrooms)} bedroom${Number(l.bedrooms) === 1 ? '' : 's'}` : l.property_type].filter(Boolean).join(' · '))}</span>
+          <span class="mr-card-price">${l.nightly_rate ? `<strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : 'Price on request'}${n && l.rating != null ? ` · ★ ${Number(l.rating).toFixed(1)}` : ' · New'}</span>
+        </div>`;
+      card.addEventListener('mouseenter', () => mrHighlight(l.id, false));
+      list.appendChild(card);
+    });
+    if(!shown.length){
+      const nextBand = [1, 2, 3, 9].find(b => b !== mrState.band && homes.some(h => inBand(h, b)));
+      list.innerHTML = `<p class="mr-empty">Nothing ${label} of ${escapeMessageHtml(from.name)} yet.${nextBand ? ` <button type="button" class="mr-link" data-mr-band="${nextBand}">Try ${({ 1: 'an hour', 2: '2 hours', 3: '3 hours', 9: 'further' })[nextBand]}</button>` : ''}</p>`;
+    }
+
+    // The map.
+    const mapEl = document.getElementById('mapRoomMap');
+    if(!mrState.map){
+      mrState.map = L.map(mapEl, { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(mrState.map);
+      // A quieter, warmer map so the gold pins stand out (owner: on the
+      // site's own light background, not dark).
+      const pane = mrState.map.getPane('tilePane');
+      if(pane) pane.style.setProperty('filter', 'saturate(0.55) sepia(0.12) brightness(1.02)');
+    }
+    const map = mrState.map;
+    if(mrState.layer) mrState.layer.remove();
+    if(mrState.rings) mrState.rings.remove();
+    mrState.rings = L.layerGroup([1, 2, 3].map(hrs => L.circle([from.lat, from.lng], {
+      radius: mrRadiusKm(hrs) * 1000, color: '#a9884f', weight: 1.2, dashArray: '6 6', fill: hrs === Math.min(mrState.band, 3), fillOpacity: 0.07, interactive: false
+    }))).addTo(map);
+    const youIcon = L.divIcon({ className: 'mr-you', html: '<span></span><em>' + escapeMessageHtml(from.id === 'me' ? 'You' : from.name) + '</em>', iconSize: [16, 16], iconAnchor: [8, 8] });
+    const markers = [L.marker([from.lat, from.lng], { icon: youIcon, interactive: false, keyboard: false })];
+    shown.forEach((h, i) => {
+      const icon = L.divIcon({ className: 'mr-pin-wrap', html: `<button type="button" class="mr-pin" data-mr-pin="${h.l.id}">${h.l.nightly_rate ? escapeMessageHtml(fmtGuest(Number(h.l.nightly_rate))) : escapeMessageHtml(String(h.l.property_name || '').slice(0, 12))}</button>`, iconSize: null });
+      const m = L.marker([h.lat, h.lng], { icon, title: h.l.property_name || '', riseOnHover: true });
+      m.on('click', () => mrHighlight(h.l.id, true));
+      markers.push(m);
+    });
+    mrState.layer = L.layerGroup(markers).addTo(map);
+    // Fit the band, or the homes, whichever is wider.
+    const ringKm = mrRadiusKm(Math.min(mrState.band, 3));
+    const pts = shown.map(h => [h.lat, h.lng]).concat([[from.lat, from.lng]]);
+    const bounds = L.latLng(from.lat, from.lng).toBounds(ringKm * 2000);
+    pts.forEach(p => bounds.extend(p));
+    setTimeout(() => { map.invalidateSize(); map.fitBounds(bounds, { padding: [24, 24] }); }, 0);
+  }
+
+  // A pin or a card: both light up, and the card comes into view.
+  function mrHighlight(id, scroll){
+    document.querySelectorAll('#mapRoomList .mr-card').forEach(c => c.classList.toggle('is-on', String(c.dataset.listingId) === String(id)));
+    document.querySelectorAll('#mapRoomMap .mr-pin').forEach(p => p.classList.toggle('is-on', String(p.dataset.mrPin) === String(id)));
+    if(scroll){
+      const c = document.querySelector(`#mapRoomList .mr-card[data-listing-id="${String(id).replace(/[^0-9]/g, '')}"]`);
+      if(c) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+
+  (function wireMapRoom(){
+    const sec = document.getElementById('mapRoom');
+    if(!sec) return;
+    sec.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-mr-band]');
+      if(b){ mrState.band = Number(b.dataset.mrBand); mrState.userBand = true; renderMapRoom(); return; }
+    });
+    document.getElementById('mapRoomFrom').addEventListener('change', (e) => { mrState.from = e.target.value; mrState.userChose = e.target.value !== 'me'; mrState.userBand = false; renderMapRoom(); });
+    document.getElementById('mapRoomLocate').addEventListener('click', () => {
+      if(!navigator.geolocation){ alert('Your browser doesn\'t support location access.'); return; }
+      const btn = document.getElementById('mapRoomLocate');
+      btn.disabled = true; btn.textContent = 'Locating…';
+      navigator.geolocation.getCurrentPosition((pos) => {
+        guestLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        mrState.from = 'me'; mrState.userChose = false; mrState.userBand = false;
+        btn.disabled = false; btn.textContent = 'Use my location';
+        renderMapRoom();
+      }, () => { btn.disabled = false; btn.textContent = 'Use my location'; alert('Your location could not be found. Pick a city instead.'); }, { timeout: 10000 });
+    });
+    document.getElementById('mapRoomList').addEventListener('click', handleCardGridClick);
+  })();
+
   // RECENTLY VIEWED (owner, 23 Nov 2026: "I want recently viewed like
   // this" — Airbnb's app). One row of small square cards that scrolls
   // sideways: photo with the heart, then the place, beds and rating. Up to
@@ -6473,6 +6645,7 @@
     // independent of that and should always stay in sync with whatever
     // just changed (search, filter switch, currency, etc).
     renderFavoritesRow();
+    try{ renderMapRoom(); }catch(e){ console.error('map room', e); }
     renderRecentlyViewedRow();
     renderNearbyRow();
     renderResortsRow();
