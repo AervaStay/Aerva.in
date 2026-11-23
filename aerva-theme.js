@@ -33,7 +33,7 @@
   // Areas that are already dark by design and sit on photos keep their own
   // look: the home page's photo band, the see-through header over it, and
   // the charcoal footer. Flipping them would put dark text on a photo.
-  var KEEP = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.fav-heart,.spotlight,.theme-keep';
+  var KEEP = '.filter-bg-wrap:not(.is-compact),body.showing-hero header:not(.scrolled),footer,.fav-heart,.spotlight,.theme-keep';
   // The Aerva mark and small drawn icons are part of the page, not photos:
   // they are left out, so they follow the page (the dark mark becomes light
   // on black) and the page's own logo effects (white over the photo band,
@@ -116,7 +116,7 @@
   // Done in three passes (clear, read, write) so the browser works out the
   // page's styles once per pass, not once per element.
   var TX = 'data-tx', TB = 'data-tb';
-  var KEEP_TEXT = '.filter-bg-wrap,body.showing-hero header:not(.scrolled),footer,.spotlight,.theme-keep';
+  var KEEP_TEXT = '.filter-bg-wrap:not(.is-compact),body.showing-hero header:not(.scrolled),footer,.spotlight,.theme-keep';
   var GREY_MEANS = '[disabled],[aria-disabled="true"],[class*="disabled"],[class*="past"],[class*="booked"],' +
     '[class*="blocked"],[class*="unavailable"],[class*="taken"]';
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, TITLE: 1, HEAD: 1, NOSCRIPT: 1, TEMPLATE: 1, BR: 1, IMG: 1, VIDEO: 1, CANVAS: 1, IFRAME: 1 };

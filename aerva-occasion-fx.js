@@ -1,6 +1,6 @@
 // /aerva-occasion-fx.js
-// The occasion's effect in the home page photo band (#filterBgWrap) — and
-// nowhere else. Owner, 23 Nov 2026: "Think of it like whatsapp theme or
+// The occasion's effect in the home page's big photo — "Now showing" when it
+// opens the page, else the photo band (#filterBgWrap) — and nowhere else. Owner, 23 Nov 2026: "Think of it like whatsapp theme or
 // insta theme. I want to see some effects only where the wallpaper board
 // is." The eleven looks were approved on the design canvas "Aerva occasion
 // themes for the photo band" ("I like them all"), then: "give me options as
@@ -271,6 +271,15 @@
     }
   };
 
+  // Where the big photo is: "Now showing" when it opens the page (the
+  // combined home page, 23 Nov 2026), else the photo band.
+  function target() {
+    var sp = document.getElementById('spotlight');
+    if (sp && !sp.hidden) return sp;
+    var band = document.getElementById('filterBgWrap');
+    return band && !band.classList.contains('is-compact') ? band : null;
+  }
+
   function greetingChip(wrap, text) {
     var old = document.getElementById('occasionGreeting');
     if (old) old.remove();
@@ -284,10 +293,12 @@
   }
 
   function draw(occ) {
-    var wrap = document.getElementById('filterBgWrap');
-    if (!wrap) return;
     var old = document.getElementById(FX_ID);
     if (old) old.remove();
+    var oldChip = document.getElementById('occasionGreeting');
+    if (oldChip) oldChip.remove();
+    var wrap = target();
+    if (!wrap) return;
     if (!document.getElementById('ofxStyle')) {
       var st = el('style'); st.id = 'ofxStyle'; st.textContent = KEYFRAMES;
       document.head.appendChild(st);
@@ -302,7 +313,8 @@
     box.style.setProperty('--ofx-h', (wrap.clientHeight || 700) + 40 + 'px');
     try { EFFECTS[occ.effect](box, ctx); } catch (e) { return; }
     // Above the darkening layer, below the words and the search box.
-    var overlay = wrap.querySelector('.filter-bg-overlay');
+    var overlay = wrap.querySelector('.filter-bg-overlay, .sp-shade');
+    if (overlay) box.style.zIndex = getComputedStyle(overlay).zIndex || '1';
     if (overlay && overlay.nextSibling) wrap.insertBefore(box, overlay.nextSibling);
     else wrap.appendChild(box);
     // Paused while the band is out of view: nothing animates unseen.
