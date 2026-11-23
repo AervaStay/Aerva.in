@@ -15,12 +15,20 @@
 // enough to matter, this can be swapped for verifying the JWK signature
 // locally instead (fetch Google's public keys and check RS256 with
 // Node's own crypto).
+// THE CLIENTS A SIGN-IN MAY BE FOR (23 Nov 2026). The site's pages ask
+// Google for the "Aerva Website" client (guest-login.html, host-login.html),
+// so a token for it is always Aerva's own. GOOGLE_CLIENT_ID in Vercel can
+// add more (comma-separated). Values are trimmed: a pasted space or quote
+// marks made every sign-in fail on uat with "could not be verified".
+const SITE_GOOGLE_CLIENT_ID = '431078338314-ii1i2a1elktl6ijfkgmobhs3tsq3ujq7.apps.googleusercontent.com';
+function allowedGoogleClients() {
+  const fromEnv = String(process.env.GOOGLE_CLIENT_ID || '').split(',')
+    .map(v => v.trim().replace(/^["']+|["']+$/g, '').trim()).filter(Boolean);
+  return new Set([SITE_GOOGLE_CLIENT_ID, ...fromEnv]);
+}
+
 async function verifyGoogleIdToken(idToken) {
   if (!idToken || typeof idToken !== 'string') return { error: 'Missing Google credential.' };
-  if (!process.env.GOOGLE_CLIENT_ID) {
-    console.error('GOOGLE_CLIENT_ID not set — cannot verify Google sign-in.');
-    return { error: 'Google sign-in is not available right now.' };
-  }
   let res;
   try {
     res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
@@ -36,7 +44,7 @@ async function verifyGoogleIdToken(idToken) {
 
   // aud must be THIS app's client id — otherwise a token meant for a
   // completely different Google-sign-in-using app would be accepted here.
-  if (data.aud !== process.env.GOOGLE_CLIENT_ID) {
+  if (!allowedGoogleClients().has(data.aud)) {
     console.error('Google token aud mismatch:', data.aud);
     return { error: 'That Google sign-in could not be verified — please try again.' };
   }
@@ -62,10 +70,6 @@ async function verifyGoogleIdToken(idToken) {
 //   2. userinfo  — the person's Google id, email (verified?) and name.
 async function verifyGoogleAccessToken(accessToken) {
   if (!accessToken || typeof accessToken !== 'string' || accessToken.length > 4096) return { error: 'Missing Google credential.' };
-  if (!process.env.GOOGLE_CLIENT_ID) {
-    console.error('GOOGLE_CLIENT_ID not set — cannot verify Google sign-in.');
-    return { error: 'Google sign-in is not available right now.' };
-  }
   const fail = { error: 'That Google sign-in could not be verified — please try again.' };
   try {
     const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
@@ -73,7 +77,7 @@ async function verifyGoogleAccessToken(accessToken) {
     const info = await infoRes.json().catch(() => null);
     if (!info) return fail;
     const issuedTo = info.aud || info.azp;
-    if (issuedTo !== process.env.GOOGLE_CLIENT_ID) {
+    if (!allowedGoogleClients().has(issuedTo)) {
       console.error('Google access token issued to another app:', issuedTo);
       return fail;
     }
