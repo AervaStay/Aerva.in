@@ -159,8 +159,40 @@
         if (!best || distance < best.distance) best = { occasion: o, on, distance };
       }
     }
-    return best ? { id: best.occasion.id, name: best.occasion.name, greeting: best.occasion.greeting || null,
-                    on: best.on, accent: best.occasion.accent, wash: best.occasion.wash } : null;
+    return best ? describe(best.occasion, best.on) : null;
+  }
+
+  // THE PHOTO BAND EFFECT (owner, 23 Nov 2026). Each occasion has one by
+  // default; Admin → Occasions can pick another, make it subtle, change the
+  // greeting or hide it. aerva-occasion-fx.js draws them.
+  const EFFECTS = [
+    { id: 'newyear', name: 'Fireworks and gold confetti' },
+    { id: 'tricolour', name: 'Tricolour light and petals' },
+    { id: 'diwali', name: 'Hanging diyas and rising sparks' },
+    { id: 'holi', name: 'Colour clouds and gulal' },
+    { id: 'eid', name: 'Crescent moon, lanterns and stars' },
+    { id: 'christmas', name: 'Snowfall and fairy lights' },
+    { id: 'navratri', name: 'Marigold toran and mandala' },
+    { id: 'ganesh', name: 'Marigold petal shower' },
+    { id: 'harvest', name: 'Flower rangoli and petals' },
+    { id: 'charkha', name: 'A quiet turning charkha' },
+    { id: 'lamps', name: 'Lamps rising in warm light' },
+    { id: 'none', name: 'No effect (colours only)' }
+  ];
+  const DEFAULT_EFFECT = {
+    'new-year': 'newyear', 'republic-day': 'tricolour', 'independence-day': 'tricolour',
+    'gandhi-jayanti': 'charkha', 'christmas': 'christmas', 'diwali': 'diwali', 'holi': 'holi',
+    'eid-al-fitr': 'eid', 'eid-al-adha': 'eid', 'navratri': 'navratri', 'durga-puja': 'navratri',
+    'ganesh-chaturthi': 'ganesh', 'pongal': 'harvest', 'onam': 'harvest', 'baisakhi': 'harvest',
+    'guru-nanak-jayanti': 'lamps'
+  };
+  const effectOk = (e) => EFFECTS.some(x => x.id === e);
+  // What the page needs to dress for one occasion, overrides already merged.
+  function describe(o, on) {
+    const effect = effectOk(o.effect) ? o.effect : (DEFAULT_EFFECT[o.id] || 'none');
+    return { id: o.id, name: o.name, on: on || null, accent: o.accent, wash: o.wash,
+             greeting: o.greetingOff ? null : (o.greeting || null),
+             effect, strength: o.strength === 'subtle' ? 'subtle' : 'festive' };
   }
 
   // The two custom properties index.html already themes from. Returns ''
@@ -170,5 +202,5 @@
     return `:root{--occasion-accent:${occ.accent};--occasion-wash:${occ.wash || 'transparent'};}`;
   }
 
-  return { OCCASIONS, current, cssFor, dateFor, _todayIST: todayIST };
+  return { OCCASIONS, EFFECTS, DEFAULT_EFFECT, current, describe, cssFor, dateFor, _todayIST: todayIST };
 });

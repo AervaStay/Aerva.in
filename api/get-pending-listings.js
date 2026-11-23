@@ -122,6 +122,10 @@ function occasionOverrides(rows) {
     if (r.wash) o.wash = r.wash;
     if (r.before_days != null) o.before = r.before_days;
     if (r.after_days != null) o.after = r.after_days;
+    if (r.effect) o.effect = r.effect;
+    if (r.strength) o.strength = r.strength;
+    if (r.greeting) o.greeting = r.greeting;
+    if (r.greeting_off) o.greetingOff = true;
     out[r.id] = o;
   }
   return out;
@@ -1226,10 +1230,16 @@ module.exports = async (req, res) => {
           accent: (r && r.accent) || o.accent, wash: (r && r.wash) || o.wash,
           before: r && r.before_days != null ? r.before_days : (o.before || 0),
           after: r && r.after_days != null ? r.after_days : (o.after || 0),
+          // The photo band effect (aerva-occasion-fx.js). defaultEffect /
+          // defaultGreeting are what the code uses when nothing is set.
+          effect: (r && r.effect) || null, defaultEffect: OCC.DEFAULT_EFFECT[o.id] || 'none',
+          strength: (r && r.strength) || 'festive',
+          greeting: (r && r.greeting) || null, defaultGreeting: o.greeting || null,
+          greetingOff: !!(r && r.greeting_off),
           updatedAt: r ? r.updated_at : null, updatedBy: r ? r.updated_by : null
         };
       });
-      return res.status(200).json({ years, occasions: list, today: OCC.current(null, occasionOverrides(rows)) });
+      return res.status(200).json({ years, occasions: list, effects: OCC.EFFECTS, today: OCC.current(null, occasionOverrides(rows)) });
     } catch (err) {
       console.error('occasions failed:', err);
       return res.status(500).json({ error: 'Could not read the occasions.' });
@@ -1284,15 +1294,39 @@ module.exports = async (req, res) => {
         : (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 30 ? Number(v) : undefined);
       const before = win(b.before), after = win(b.after);
       if (before === undefined || after === undefined) return res.status(400).json({ error: 'The days either side must be a whole number from 0 to 30.' });
+      // The photo band effect. Empty = follow the code.
+      const effect = (b.effect === null || b.effect === undefined || b.effect === '' || b.effect === OCC.DEFAULT_EFFECT[known.id]) ? null : String(b.effect);
+      if (effect !== null && !OCC.EFFECTS.some(e => e.id === effect)) return res.status(400).json({ error: 'There is no effect with that name.' });
+      const strength = b.strength === 'subtle' ? 'subtle' : null;          // festive is the default
+      let greeting = b.greeting == null ? '' : String(b.greeting).replace(/\s+/g, ' ').trim();
+      if (greeting.length > 40) return res.status(400).json({ error: 'Keep the greeting to 40 characters.' });
+      if (/[<>]/.test(greeting)) return res.status(400).json({ error: 'The greeting cannot contain < or >.' });
+      if (!greeting || greeting === (known.greeting || '')) greeting = null;
+      const greetingOff = !!b.greetingOff;
+      const fxCols = effect !== null || strength !== null || greeting !== null || greetingOff;
 
-      await sql`
-        INSERT INTO occasion_overrides (id, dates, off, accent, wash, before_days, after_days, updated_at, updated_by)
-        VALUES (${known.id}, ${JSON.stringify(dates)}::jsonb, ${!!b.off}, ${accent}, ${wash}, ${before}, ${after}, now(), ${ADMIN_AUDIT.actorIdentifier || null})
-        ON CONFLICT (id) DO UPDATE SET dates = EXCLUDED.dates, off = EXCLUDED.off, accent = EXCLUDED.accent,
-          wash = EXCLUDED.wash, before_days = EXCLUDED.before_days, after_days = EXCLUDED.after_days,
-          updated_at = now(), updated_by = EXCLUDED.updated_by`;
+      try {
+        await sql`
+          INSERT INTO occasion_overrides (id, dates, off, accent, wash, before_days, after_days, effect, strength, greeting, greeting_off, updated_at, updated_by)
+          VALUES (${known.id}, ${JSON.stringify(dates)}::jsonb, ${!!b.off}, ${accent}, ${wash}, ${before}, ${after}, ${effect}, ${strength}, ${greeting}, ${greetingOff}, now(), ${ADMIN_AUDIT.actorIdentifier || null})
+          ON CONFLICT (id) DO UPDATE SET dates = EXCLUDED.dates, off = EXCLUDED.off, accent = EXCLUDED.accent,
+            wash = EXCLUDED.wash, before_days = EXCLUDED.before_days, after_days = EXCLUDED.after_days,
+            effect = EXCLUDED.effect, strength = EXCLUDED.strength, greeting = EXCLUDED.greeting, greeting_off = EXCLUDED.greeting_off,
+            updated_at = now(), updated_by = EXCLUDED.updated_by`;
+      } catch (e) {
+        // Before 2026-11-23-02 is applied the effect columns do not exist.
+        // Dates and colours still save; an effect choice says what to run.
+        if (!(e && e.code === '42703')) throw e;
+        if (fxCols) return res.status(503).json({ error: 'Apply the database update 2026-11-23-02-occasion-effects (Admin → Database updates) to save effect choices.' });
+        await sql`
+          INSERT INTO occasion_overrides (id, dates, off, accent, wash, before_days, after_days, updated_at, updated_by)
+          VALUES (${known.id}, ${JSON.stringify(dates)}::jsonb, ${!!b.off}, ${accent}, ${wash}, ${before}, ${after}, now(), ${ADMIN_AUDIT.actorIdentifier || null})
+          ON CONFLICT (id) DO UPDATE SET dates = EXCLUDED.dates, off = EXCLUDED.off, accent = EXCLUDED.accent,
+            wash = EXCLUDED.wash, before_days = EXCLUDED.before_days, after_days = EXCLUDED.after_days,
+            updated_at = now(), updated_by = EXCLUDED.updated_by`;
+      }
       await logAudit(sql, { action: 'occasion_saved', success: true, actorType: 'admin', ...ADMIN_AUDIT,
-        targetType: 'occasion', targetId: null, metadata: { id: known.id, dates, off: !!b.off } });
+        targetType: 'occasion', targetId: null, metadata: { id: known.id, dates, off: !!b.off, effect, strength, greeting, greetingOff } });
       return res.status(200).json({ saved: true, id: known.id });
     } catch (err) {
       if (err && (err.code === '42P01' || err.code === '42703')) {
