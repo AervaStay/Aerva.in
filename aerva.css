@@ -4324,3 +4324,62 @@ body{ background: var(--page); transition: background-color .6s ease; }
   .mr-card-photo{ flex-basis:104px; height:88px; }
 }
 .mr-card .mr-card-text h4{ line-height:1.35 !important; padding-bottom:3px; margin:0 !important; height:auto !important; }
+
+/* ---------- NOW SHOWING: one home at a time (design D, 23 Nov 2026) ----------
+   Full-width photo, the home's name over it, a filmstrip below; then the
+   promise on the page's own light background. aerva.js renderSpotlight().
+   aerva-theme.js keeps .spotlight as it is in the black theme (a photo). */
+.spotlight{ position:relative; height:min(86vh, 820px); min-height:560px; margin-top:56px; overflow:hidden; background:#0f0d0b; color:#f3ede3; }
+.spotlight[hidden], .sp-promise[hidden]{ display:none; }
+.sp-stage{ position:absolute; inset:0; }
+.sp-stage img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; z-index:0; transition:opacity 1.2s ease; }
+.sp-stage img.is-leaving{ opacity:1; z-index:1; transition:none; }
+.sp-stage img.is-active{ opacity:1; z-index:2; }
+.sp-shade{ position:absolute; inset:0; z-index:3; background:linear-gradient(rgba(15,13,11,0.35), rgba(15,13,11,0.05) 30%, rgba(15,13,11,0.25) 55%, rgba(15,13,11,0.9)); pointer-events:none; }
+.sp-copy{ position:absolute; left:0; right:0; bottom:150px; z-index:4; display:flex; flex-direction:column; gap:12px; }
+.sp-kicker{ font-size:12px; letter-spacing:0.24em; text-transform:uppercase; color:#e6cf9c; }
+.sp-name{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(40px, 7vw, 86px); line-height:1; color:#fff; text-shadow:0 2px 24px rgba(0,0,0,0.25); }
+.sp-line{ margin:0; max-width:720px; font-family:'Bodoni Moda', Georgia, serif; font-style:italic; font-size:clamp(17px, 2vw, 23px); line-height:1.4; color:#efe6d6; }
+.sp-facts{ font-size:15px; color:#e2d9c9; }
+.sp-facts strong{ color:#fff; }
+.sp-actions{ display:flex; align-items:center; gap:12px; margin-top:6px; }
+.sp-see{ display:inline-flex; align-items:center; gap:10px; min-height:52px; padding:0 26px; border-radius:999px; border:none; background:#f3ede3; color:#0f0d0b; font:500 15px 'Jost', sans-serif; cursor:pointer; transition:transform .15s ease, background .15s ease; }
+.sp-see:hover{ background:#fff; transform:translateY(-1px); }
+.sp-see svg{ width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.sp-actions .fav-heart{ position:static; width:52px; height:52px; border:1px solid rgba(243,237,227,0.6); border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
+.sp-strip{ position:absolute; left:0; right:0; bottom:28px; z-index:4; display:flex; gap:12px; overflow-x:auto; scrollbar-width:none; }
+.sp-strip::-webkit-scrollbar{ display:none; }
+.sp-thumb{ flex:0 0 150px; height:92px; padding:0; border-radius:10px; overflow:hidden; border:2px solid transparent; background:#2a2620; opacity:0.68; cursor:pointer; transition:opacity .2s ease, border-color .2s ease; }
+.sp-thumb img{ width:100%; height:100%; object-fit:cover; display:block; }
+.sp-thumb:hover{ opacity:0.9; }
+.sp-thumb.is-on{ opacity:1; border-color:#f3ede3; }
+.sp-promise{ padding:64px 0 20px; }
+.sp-promise-inner{ display:flex; flex-wrap:wrap; gap:48px; align-items:center; }
+.sp-seal{ flex:0 0 190px; height:190px; border-radius:50%; border:1.5px solid #a9884f; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; text-align:center; }
+.sp-seal span{ font-family:'Bodoni Moda', Georgia, serif; font-size:21px; line-height:1.25; color:#8a6c39; }
+.sp-seal small{ font-size:11.5px; letter-spacing:0.22em; color:#8a6c39; }
+.sp-promise-text{ flex:1 1 480px; }
+.sp-promise-text h3{ margin:0 0 12px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(28px, 3.4vw, 42px); line-height:1.12; color:#1c1a17; }
+.sp-promise-text p{ margin:0; font-size:16.5px; line-height:1.7; color:#3d362c; max-width:720px; }
+@media (max-width:760px){
+  .spotlight{ height:78vh; min-height:540px; margin-top:40px; }
+  .sp-copy{ bottom:126px; }
+  .sp-thumb{ flex-basis:104px; height:66px; }
+  .sp-seal{ flex-basis:150px; height:150px; }
+  .sp-seal span{ font-size:17px; }
+}
+@media (prefers-reduced-motion: reduce){ .sp-stage img{ transition:none; } }
+
+/* ---------- SOFTER PHOTO CHANGES (23 Nov 2026) ----------
+   Owner: "soften the slider wallpapers changes, it is not smooth". A longer,
+   gently eased fade, and a very slow zoom (about 6% over the time a photo
+   shows). The zoom carries on while a photo fades out, so nothing jumps.
+   Same for the "Now showing" photos. None of it with reduced motion. */
+@keyframes aerva-drift{ from{ transform:scale(1.001); } to{ transform:scale(1.06); } }
+.filter-bg-slides img, .sp-stage img{ transition:opacity 2.2s cubic-bezier(.45,0,.25,1); will-change:opacity; transform-origin:50% 45%; }
+.filter-bg-slides img.is-leaving, .sp-stage img.is-leaving{ transition:none; }
+.filter-bg-slides img.is-active, .filter-bg-slides img.is-leaving,
+.sp-stage img.is-active, .sp-stage img.is-leaving{ animation:aerva-drift 11s cubic-bezier(.3,0,.3,1) forwards; will-change:opacity, transform; }
+@media (prefers-reduced-motion: reduce){
+  .filter-bg-slides img, .sp-stage img{ transition:none; animation:none !important; }
+}
