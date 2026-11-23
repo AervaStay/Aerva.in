@@ -4429,3 +4429,45 @@ body{ background: var(--page); transition: background-color .6s ease; }
   .lw-dates{ font-size:19px; }
 }
 .sp-copy .occasion-greeting{ align-self:flex-start; margin-bottom:4px; }
+
+/* ---------- MAP ROOM: grouped pins, recenter, a home's details (24 Nov 2026) ---------- */
+.mr-pin.is-group{ background:#1c1a17; color:#fff; }
+.mr-pin.is-group:hover, .mr-pin.is-group.is-on{ background:#a9884f; color:#1c1a17; }
+.mr-recenter{ display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 12px; border:none; border-radius:999px; background:#fff; color:#1c1a17;
+  font:500 13px 'Jost', sans-serif; box-shadow:0 2px 8px rgba(28,26,23,0.2); cursor:pointer; }
+.mr-recenter:hover{ background:#f6f1e8; }
+.mr-recenter svg{ width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; }
+.mr-side-head[hidden], .mr-list[hidden], .mr-detail[hidden]{ display:none; }
+.mr-only{ margin:0 0 4px; font-size:14px; color:#4a4338; }
+.mr-detail{ overflow-y:auto; padding-right:4px; display:flex; flex-direction:column; gap:8px; }
+.mr-back{ align-self:flex-start; border:none; background:none; padding:6px 0; font:500 14px 'Jost', sans-serif; color:#8a6c39; cursor:pointer; min-height:36px; }
+.mr-d-photo{ height:190px; border-radius:16px; overflow:hidden; background:#efe8dd; flex:0 0 auto; }
+.mr-d-photo img{ width:100%; height:100%; object-fit:cover; display:block; }
+.mr-d-name{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:26px; line-height:1.2; color:#1c1a17; }
+.mr-d-facts{ margin:6px 0 0; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px 16px; }
+.mr-d-facts div{ display:flex; flex-direction:column; gap:1px; padding:10px 12px; border-radius:12px; background:#fbf8f3; border:1px solid #f0e8dc; }
+.mr-d-facts dt{ font-size:11.5px; letter-spacing:0.12em; text-transform:uppercase; color:#6b5a3a; }
+.mr-d-facts dd{ margin:0; font-size:14.5px; color:#1c1a17; }
+.mr-d-amen{ display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+.mr-d-amen span{ font-size:12.5px; padding:5px 10px; border-radius:999px; background:#f3eee6; color:#3d362c; }
+.mr-d-actions{ display:flex; gap:10px; flex-wrap:wrap; margin:6px 0 2px; }
+.mr-d-near h5{ margin:12px 0 6px; font-size:12px; letter-spacing:0.14em; text-transform:uppercase; color:#6b5a3a; font-weight:500; }
+.mr-near-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+.mr-near-list li{ display:flex; gap:12px; align-items:center; }
+.mr-near-list img, .mr-near-dot{ flex:0 0 52px; width:52px; height:52px; border-radius:10px; object-fit:cover; background:#efe8dd; }
+.mr-near-list div{ display:flex; flex-direction:column; min-width:0; }
+.mr-near-list strong{ font-size:14.5px; font-weight:600; }
+.mr-near-list span{ font-size:13px; color:#5e564a; }
+.mr-around{ list-style:none; margin:0; padding:0; font-size:14px; line-height:1.8; color:#3d362c; }
+.mr-d-muted{ font-size:14px; color:#6b5a3a; margin:0; }
+.mr-d-credit{ font-size:11.5px; color:#6b5a3a; margin:10px 0 0; }
+@media (max-width:760px){ .mr-detail{ overflow:visible; } }
+/* Cards keep their height and the list scrolls (with 8+ homes they shrank). */
+.mr-list .mr-card, .mr-detail > *{ flex:0 0 auto; }
+.mr-list, .mr-detail{ min-height:0; flex:1 1 auto; }
+/* Tiles are never trimmed (owner, 24 Nov 2026: "fix the tile UI. it
+   shouldn't be trimmed"): names and places wrap instead of ending in "…". */
+.mr-card h4, .mr-card-place, .mr-card .mr-card-text h4,
+.rv-title, .rv-meta{ white-space:normal !important; overflow:visible !important; text-overflow:clip !important; overflow-wrap:anywhere; }
+.mr-card{ align-items:flex-start; }
+.mr-card-photo{ align-self:stretch; min-height:104px; height:auto; }

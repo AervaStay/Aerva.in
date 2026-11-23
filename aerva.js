@@ -6185,42 +6185,218 @@
     }
 
     // The map.
-    const mapEl = document.getElementById('mapRoomMap');
-    if(!mrState.map){
-      mrState.map = L.map(mapEl, { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(mrState.map);
-      // A quieter, warmer map so the gold pins stand out (owner: on the
-      // site's own light background, not dark).
-      const pane = mrState.map.getPane('tilePane');
-      if(pane) pane.style.setProperty('filter', 'saturate(0.55) sepia(0.12) brightness(1.02)');
-    }
-    const map = mrState.map;
-    if(mrState.layer) mrState.layer.remove();
+    mrState.shown = shown; mrState.origin = from; mrState.label = label;
+    if(mrState.focus && !shown.some(h => String(h.l.id) === String(mrState.focus))) mrState.focus = null;
+    mrState.only = null;
+    const map = mrEnsureMap();
     if(mrState.rings) mrState.rings.remove();
+    if(mrState.you) mrState.you.remove();
     mrState.rings = L.layerGroup([1, 2, 3].map(hrs => L.circle([from.lat, from.lng], {
       radius: mrRadiusKm(hrs) * 1000, color: '#a9884f', weight: 1.2, dashArray: '6 6', fill: hrs === Math.min(mrState.band, 3), fillOpacity: 0.07, interactive: false
     }))).addTo(map);
     const youIcon = L.divIcon({ className: 'mr-you', html: '<span></span><em>' + escapeMessageHtml(from.id === 'me' ? 'You' : from.name) + '</em>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    const markers = [L.marker([from.lat, from.lng], { icon: youIcon, interactive: false, keyboard: false })];
-    shown.forEach((h, i) => {
-      const icon = L.divIcon({ className: 'mr-pin-wrap', html: `<button type="button" class="mr-pin" data-mr-pin="${h.l.id}">${h.l.nightly_rate ? escapeMessageHtml(fmtGuest(Number(h.l.nightly_rate))) : escapeMessageHtml(String(h.l.property_name || '').slice(0, 12))}</button>`, iconSize: null });
-      const m = L.marker([h.lat, h.lng], { icon, title: h.l.property_name || '', riseOnHover: true });
-      m.on('click', () => mrHighlight(h.l.id, true));
-      markers.push(m);
-    });
-    mrState.layer = L.layerGroup(markers).addTo(map);
-    // Fit the band, or the homes, whichever is wider.
+    mrState.you = L.marker([from.lat, from.lng], { icon: youIcon, interactive: false, keyboard: false }).addTo(map);
+    setTimeout(() => {
+      map.invalidateSize();
+      if(mrState.focus) mrFocus(mrState.focus, { keepView: true });     // a redraw keeps the view
+      else { mrShowList(); mrFit(); }
+    }, 0);
+  }
+
+  // ---- The map itself, made once ----
+  function mrEnsureMap(){
+    if(mrState.map) return mrState.map;
+    const map = mrState.map = L.map(document.getElementById('mapRoomMap'), { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(map);
+    // A quieter, warmer map so the gold pins stand out (owner: on the
+    // site's own light background, not dark).
+    const pane = map.getPane('tilePane');
+    if(pane) pane.style.setProperty('filter', 'saturate(0.55) sepia(0.12) brightness(1.02)');
+    // RECENTER (owner, 24 Nov 2026: "maps should be able recentered"):
+    // back to the home being looked at, or to everything in the band.
+    const Recenter = L.Control.extend({ options: { position: 'topright' }, onAdd(){
+      const b = L.DomUtil.create('button', 'mr-recenter');
+      b.type = 'button'; b.setAttribute('aria-label', 'Recenter the map');
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="8"/></svg><span>Recenter</span>';
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', () => mrRecenter());
+      return b;
+    } });
+    map.addControl(new Recenter());
+    // Pins are grouped by how close they are ON SCREEN, so the grouping
+    // changes as the map zooms.
+    map.on('zoomend', () => mrDrawPins());
+    return map;
+  }
+
+  function mrFit(){
+    const map = mrState.map, from = mrState.origin;
+    if(!map || !from) return;
     const ringKm = mrRadiusKm(Math.min(mrState.band, 3));
-    const pts = shown.map(h => [h.lat, h.lng]).concat([[from.lat, from.lng]]);
     const bounds = L.latLng(from.lat, from.lng).toBounds(ringKm * 2000);
-    pts.forEach(p => bounds.extend(p));
-    setTimeout(() => { map.invalidateSize(); map.fitBounds(bounds, { padding: [24, 24] }); }, 0);
+    (mrState.shown || []).forEach(h => bounds.extend([h.lat, h.lng]));
+    map.fitBounds(bounds, { padding: [24, 24] });
+    mrDrawPins();
+  }
+  function mrRecenter(){
+    if(mrState.focus){
+      const h = (mrState.shown || []).find(x => String(x.l.id) === String(mrState.focus));
+      if(h){ mrState.map.flyTo([h.lat, h.lng], Math.max(mrState.map.getZoom(), 12), { duration: 0.6 }); return; }
+    }
+    mrState.only = null;
+    mrShowList();
+    mrFit();
+  }
+
+  // PINS, GROUPED (owner, 24 Nov 2026: "I see only 3 but tiles have more
+  // than 6-7"). Several homes stand at the same spot (one building, one
+  // gate), so their pins lay exactly on top of each other. Homes closer than
+  // a pin's width on screen share one pin, "3 homes · from ₹4,500"; a click
+  // zooms in until they come apart, or lists them when they are at the very
+  // same spot.
+  function mrDrawPins(){
+    const map = mrState.map;
+    if(!map) return;
+    if(mrState.pins) mrState.pins.remove();
+    // By real distance at the current zoom: a pin is about 70 px wide and
+    // 34 px tall, so homes closer than that on screen share one pin.
+    const z = map.getZoom();
+    const groups = [];
+    (mrState.shown || []).forEach(h => {
+      const mpp = 40075016.686 * Math.cos(h.lat * Math.PI / 180) / Math.pow(2, z + 8);   // metres per screen pixel
+      const g = groups.find(g => {
+        const dx = Math.abs(g.lng - h.lng) * 111320 * Math.cos(h.lat * Math.PI / 180) / mpp;
+        const dy = Math.abs(g.lat - h.lat) * 110540 / mpp;
+        return dx < 70 && dy < 34;
+      });
+      if(g) g.items.push(h); else groups.push({ lat: h.lat, lng: h.lng, items: [h] });
+    });
+    const markers = groups.map(g => {
+      const items = g.items;
+      const lat = items.reduce((s, h) => s + h.lat, 0) / items.length, lng = items.reduce((s, h) => s + h.lng, 0) / items.length;
+      const ids = items.map(h => h.l.id).join(',');
+      const rates = items.map(h => Number(h.l.nightly_rate) || 0).filter(Boolean);
+      const label = items.length === 1
+        ? (items[0].l.nightly_rate ? fmtGuest(Number(items[0].l.nightly_rate)) : String(items[0].l.property_name || '').slice(0, 14))
+        : `${items.length} homes${rates.length ? ' · from ' + fmtGuest(Math.min(...rates)) : ''}`;
+      const on = mrState.focus && items.some(h => String(h.l.id) === String(mrState.focus));
+      const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
+        html: `<button type="button" class="mr-pin${items.length > 1 ? ' is-group' : ''}${on ? ' is-on' : ''}" data-mr-pins="${ids}" aria-label="${escapeMessageHtml(items.length === 1 ? (items[0].l.property_name || 'Home') : items.length + ' homes here')}">${escapeMessageHtml(label)}</button>` });
+      const m = L.marker([lat, lng], { icon, riseOnHover: true, zIndexOffset: items.length > 1 ? 200 : 0 });
+      m.on('click', () => {
+        if(items.length === 1){ mrFocus(items[0].l.id); return; }
+        const b = L.latLngBounds(items.map(h => [h.lat, h.lng]));
+        // Homes at one spot are listed (public locations are rounded to about
+        // a kilometre, so homes in one area share a spot); otherwise zoom in
+        // until they come apart (up to the map's closest zoom).
+        const sameSpot = b.getNorthEast().distanceTo(b.getSouthWest()) < 60;
+        if(sameSpot || map.getZoom() >= map.getMaxZoom()){ mrState.focus = null; mrState.only = items.map(h => String(h.l.id)); mrShowList(); }
+        else map.flyToBounds(b, { padding: [80, 80], maxZoom: map.getMaxZoom(), duration: 0.6 });
+      });
+      return m;
+    });
+    mrState.pins = L.layerGroup(markers).addTo(map);
+  }
+
+  // ---- The side: the list, or one home's details ----
+  function mrShowList(){
+    const list = document.getElementById('mapRoomList'), det = document.getElementById('mapRoomDetail');
+    if(mrState.nearLayer){ mrState.nearLayer.remove(); mrState.nearLayer = null; }
+    det.hidden = true; list.hidden = false;
+    document.querySelector('#mapRoom .mr-side-head').hidden = false;
+    const only = mrState.only;
+    list.querySelectorAll('.mr-card').forEach(c => { c.hidden = !!only && !only.includes(String(c.dataset.listingId)); c.classList.remove('is-on'); });
+    let note = list.querySelector('.mr-only');
+    if(only){
+      if(!note){ note = document.createElement('p'); note.className = 'mr-only'; list.prepend(note); }
+      // Public locations are rounded to about a kilometre (get-listings.js
+      // publicLocation): homes in one area share a spot until booked.
+      note.innerHTML = `${only.length} homes in this area. Exact locations are shared once you book. <button type="button" class="mr-link" data-mr-all>Show all ${escapeMessageHtml(mrState.label || '')}</button>`;
+    } else if(note) note.remove();
+  }
+
+  // THE DETAILS (owner, 24 Nov 2026: "clicking on tiles should show
+  // information such as things to do around. other important information
+  // that helps user picks the place").
+  const mrNearCache = {};
+  function mrFocus(id, opts){
+    const h = (mrState.shown || []).find(x => String(x.l.id) === String(id));
+    if(!h) return;
+    mrState.focus = String(id);
+    const l = h.l, map = mrState.map;
+    const list = document.getElementById('mapRoomList'), det = document.getElementById('mapRoomDetail');
+    list.hidden = true; det.hidden = false;
+    document.querySelector('#mapRoom .mr-side-head').hidden = true;
+    const esc = escapeMessageHtml;
+    const photos = [l.cover_photo_url].concat(Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls : [], Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls : []).filter(Boolean);
+    // "1:00 PM" stays as written; "13:00" becomes "1:00 PM".
+    const nice = (t) => { const v = String(t || '').trim(); if(/[ap]\.?m/i.test(v)) return v; const m = v.match(/^(\d{1,2}):(\d{2})/); if(!m) return v; const hh = Number(m[1]); return `${hh % 12 || 12}:${m[2]} ${hh < 12 ? 'AM' : 'PM'}`; };
+    const guests = (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? Math.max(...m.map(Number)) : 0; })();
+    const n = Number(l.review_count) || 0;
+    const facts = [
+      ['Price', l.nightly_rate ? `<strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : 'On request'],
+      guests ? ['Sleeps', String(guests)] : null,
+      Number(l.bedrooms) >= 1 ? ['Bedrooms', String(Number(l.bedrooms))] : null,
+      (l.check_in_time || l.check_out_time) ? ['Check-in / out', `${esc(nice(l.check_in_time) || '—')} / ${esc(nice(l.check_out_time) || '—')}`] : null,
+      ['Refund policy', String(l.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm' : 'Flexible'],
+      Number(l.security_deposit) > 0 ? ['Deposit', `${fmtGuest(Number(l.security_deposit))}, refundable`] : ['Deposit', 'None'],
+      ['Pets', l.pet_friendly === true ? 'Welcome' : 'Not allowed'],
+      ['Rating', n && l.rating != null ? `★ ${Number(l.rating).toFixed(1)} (${n})` : 'New to Aerva']
+    ].filter(Boolean);
+    const amen = (Array.isArray(l.amenities) ? l.amenities : []).map(a => typeof a === 'string' ? a : (a && (a.name || a.label)) || '').filter(Boolean).slice(0, 8);
+    det.innerHTML = `
+      <button type="button" class="mr-back" data-mr-back>← All homes ${esc(mrState.label || '')}</button>
+      <div class="mr-d-photo">${photos.length ? `<img src="${esc(photos[0])}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
+      <span class="mr-card-drive">${mrDrive(h.min)} from ${esc(mrState.origin && mrState.origin.id === 'me' ? 'you' : (mrState.origin || {}).name || '')}</span>
+      <h4 class="mr-d-name">${esc(l.property_name || '')}</h4>
+      <span class="mr-card-place">${esc([formatCityArea(l), l.property_type].filter(Boolean).join(' · '))}</span>
+      <dl class="mr-d-facts">${facts.map(f => `<div><dt>${f[0]}</dt><dd>${f[1]}</dd></div>`).join('')}</dl>
+      ${amen.length ? `<div class="mr-d-amen">${amen.map(a => `<span>${esc(a)}</span>`).join('')}</div>` : ''}
+      <div class="mr-d-actions">
+        <button type="button" class="mr-chip is-on" data-mr-open="${l.id}">See this home</button>
+        <button type="button" class="mr-chip" data-mr-dir="${l.id}">Directions</button>
+      </div>
+      <div class="mr-d-near" data-mr-near><h5>Things to do nearby</h5><p class="mr-d-muted">Finding things to do…</p></div>`;
+    if(!(opts && opts.keepView === true)) map.flyTo([h.lat, h.lng], Math.max(Math.min(map.getZoom() + 2, 13), 11), { duration: 0.7 });
+    mrDrawPins();
+    mrLoadNear(l, h, !!(opts && opts.keepView));
+    if(window.innerWidth < 760) det.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function mrLoadNear(l, h, keepView){
+    const box = document.querySelector('#mapRoomDetail [data-mr-near]');
+    let d = mrNearCache[l.id];
+    if(!d){
+      try{ const r = await fetch(SUITES_API_BASE + '/api/get-listings?nearby=' + encodeURIComponent(l.id)); d = await r.json(); if(!r.ok) throw new Error('x'); mrNearCache[l.id] = d; }
+      catch(e){ d = null; }
+    }
+    if(String(mrState.focus) !== String(l.id) || !box || !box.isConnected) return;   // moved on meanwhile
+    const esc = escapeMessageHtml;
+    const things = (d && d.things || []).slice(0, 5);
+    const T = (d && d.transport) || {};
+    const around = [].concat((T.metro || []).slice(0, 1), (T.train || []).slice(0, 1), (T.airport || []).slice(0, 1));
+    box.innerHTML = `<h5>Things to do nearby</h5>${things.length ? '<ul class="mr-near-list">' + things.map(p => `<li>
+        ${p.photo && /^https:\/\/upload\.wikimedia\.org\//.test(p.photo) ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : '<span class="mr-near-dot" aria-hidden="true"></span>'}
+        <div><strong>${esc(p.name)}</strong><span>${esc([p.blurb || p.label, Number(p.km) + ' km', p.entry].filter(Boolean).join(' · '))}</span></div></li>`).join('') + '</ul>'
+        : '<p class="mr-d-muted">Nothing listed nearby yet.</p>'}
+      ${around.length ? `<h5>Getting around</h5><ul class="mr-around">${around.map(p => `<li><strong>${esc(p.name)}</strong> · ${esc(p.label)} · ${Number(p.km)} km</li>`).join('')}</ul>` : ''}
+      ${d && d.attribution ? `<p class="mr-d-credit">${esc(d.attribution)}</p>` : ''}`;
+    // The things to do on the map too, as small dots around the home.
+    if(mrState.nearLayer) mrState.nearLayer.remove();
+    const dots = things.filter(p => isFinite(Number(p.lat)) && isFinite(Number(p.lng))).map(p =>
+      L.circleMarker([Number(p.lat), Number(p.lng)], { radius: 6, color: '#ffffff', weight: 2, fillColor: '#8a6c39', fillOpacity: 0.95 })
+        .bindTooltip(esc(p.name) + ' · ' + Number(p.km) + ' km', { direction: 'top', offset: [0, -6] }));
+    mrState.nearLayer = L.layerGroup(dots).addTo(mrState.map);
+    if(dots.length && !keepView){
+      const b = L.latLngBounds([[h.lat, h.lng]].concat(things.map(p => [Number(p.lat), Number(p.lng)])));
+      mrState.map.flyToBounds(b, { padding: [50, 50], maxZoom: 14, duration: 0.7 });
+    }
   }
 
   // A pin or a card: both light up, and the card comes into view.
   function mrHighlight(id, scroll){
     document.querySelectorAll('#mapRoomList .mr-card').forEach(c => c.classList.toggle('is-on', String(c.dataset.listingId) === String(id)));
-    document.querySelectorAll('#mapRoomMap .mr-pin').forEach(p => p.classList.toggle('is-on', String(p.dataset.mrPin) === String(id)));
+    document.querySelectorAll('#mapRoomMap .mr-pin').forEach(p => p.classList.toggle('is-on', String(p.dataset.mrPins || '').split(',').includes(String(id))));
     if(scroll){
       const c = document.querySelector(`#mapRoomList .mr-card[data-listing-id="${String(id).replace(/[^0-9]/g, '')}"]`);
       if(c) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -6232,21 +6408,36 @@
     if(!sec) return;
     sec.addEventListener('click', (e) => {
       const b = e.target.closest('[data-mr-band]');
-      if(b){ mrState.band = Number(b.dataset.mrBand); mrState.userBand = true; renderMapRoom(); return; }
+      if(b){ mrState.band = Number(b.dataset.mrBand); mrState.userBand = true; mrState.focus = null; renderMapRoom(); return; }
+      if(e.target.closest('[data-mr-back]')){ mrState.focus = null; mrShowList(); mrFit(); return; }
+      if(e.target.closest('[data-mr-all]')){ mrState.only = null; mrShowList(); mrFit(); return; }
+      const open = e.target.closest('[data-mr-open]');
+      if(open){ openListingDetail(open.dataset.mrOpen); return; }
+      const dir = e.target.closest('[data-mr-dir]');
+      if(dir){
+        const h = (mrState.shown || []).find(x => String(x.l.id) === String(dir.dataset.mrDir)), o = mrState.origin;
+        if(h && typeof aervaOpenThirdParty === 'function'){
+          aervaOpenThirdParty({ link: `https://www.google.com/maps/dir/?api=1${o ? `&origin=${o.lat},${o.lng}` : ''}&destination=${h.lat},${h.lng}&travelmode=driving`,
+            name: 'Directions to ' + (h.l.property_name || 'the home'), kind: 'directions', listingId: h.l.id });
+        }
+        return;
+      }
+      // A card opens its details here (not the full listing page).
+      const card = e.target.closest('#mapRoomList .mr-card');
+      if(card){ mrFocus(card.dataset.listingId); return; }
     });
-    document.getElementById('mapRoomFrom').addEventListener('change', (e) => { mrState.from = e.target.value; mrState.userChose = e.target.value !== 'me'; mrState.userBand = false; renderMapRoom(); });
+    document.getElementById('mapRoomFrom').addEventListener('change', (e) => { mrState.from = e.target.value; mrState.userChose = e.target.value !== 'me'; mrState.userBand = false; mrState.focus = null; renderMapRoom(); });
     document.getElementById('mapRoomLocate').addEventListener('click', () => {
       if(!navigator.geolocation){ alert('Your browser doesn\'t support location access.'); return; }
       const btn = document.getElementById('mapRoomLocate');
       btn.disabled = true; btn.textContent = 'Locating…';
       navigator.geolocation.getCurrentPosition((pos) => {
         guestLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        mrState.from = 'me'; mrState.userChose = false; mrState.userBand = false;
+        mrState.from = 'me'; mrState.userChose = false; mrState.userBand = false; mrState.focus = null;
         btn.disabled = false; btn.textContent = 'Use my location';
         renderMapRoom();
       }, () => { btn.disabled = false; btn.textContent = 'Use my location'; alert('Your location could not be found. Pick a city instead.'); }, { timeout: 10000 });
     });
-    document.getElementById('mapRoomList').addEventListener('click', handleCardGridClick);
   })();
 
   // ---- NOW SHOWING: one home at a time (design D, "Cinema") ----
