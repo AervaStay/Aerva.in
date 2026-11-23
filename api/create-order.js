@@ -219,6 +219,27 @@ async function savePhoneIfMissing(sql, guestId, raw) {
   } catch (err) { return false; }
 }
 
+// WHY A TYPED NUMBER WAS NOT SAVED (owner, 24 Nov 2026: a group payer typed
+// their mobile and still got "Please add your mobile number"). One number
+// belongs to one account (phone sign-in, WhatsApp), so a number already on
+// another account is not saved, and the gate then said "add your number",
+// which they had just done. Now the page says what is actually wrong.
+// Returns a user-facing error, or null when there is nothing to say.
+async function phoneProblem(sql, guestId, raw) {
+  if (!guestId || raw == null || !String(raw).trim()) return null;
+  try {
+    const me = (await sql`SELECT phone FROM guests WHERE id = ${guestId}`)[0];
+    if (me && String(me.phone || '').trim()) return null;           // the account has one: nothing to say
+  } catch (err) { return null; }
+  const e164 = normalizeToE164(String(raw).slice(0, 40));
+  if (!e164) return 'That mobile number does not look right. Please enter a 10-digit Indian mobile number, or your number with its country code (for example +44…).';
+  try {
+    const taken = await sql`SELECT 1 FROM guests WHERE id <> ${guestId} AND btrim(phone) = ${e164} LIMIT 1`;
+    if (taken.length) return 'This mobile number is already on another Aerva account. Please use a different mobile number, or log in to that account to book.';
+  } catch (err) { /* fall through to the usual message */ }
+  return null;
+}
+
 // The name of the guest staying, kept on the account so it is filled in
 // next time. first_name/last_name arrive with migration_guest_details.sql;
 // the full-name fallback is written on its own so it is never lost when
@@ -320,6 +341,7 @@ module.exports = async (req, res) => {
       catch (err) { if (err.isUserFacing) return res.status(err.status).json({ error: err.message, needs: err.needs || [] }); throw err; }
       await saveGuestName(sql, gid, first, last);
       await savePhoneIfMissing(sql, gid, req.body.phone);
+      { const why = await phoneProblem(sql, gid, req.body.phone); if (why) return res.status(400).json({ error: why, needs: ['phone'] }); }
       try { await assertCanBook(sql, gid); }
       catch (err) { if (err.isUserFacing) return res.status(err.status).json({ error: err.message, needs: err.needs || [] }); throw err; }
       const g = await G.load(sql, { token: String(req.body.groupPay).slice(0, 64) });
@@ -494,6 +516,7 @@ module.exports = async (req, res) => {
       // number (_guest-id.js). The phone typed at checkout is saved to the
       // account first if it has none. `needs` tells the page what to ask for.
       await savePhoneIfMissing(sql, guestId, req.body.phone);
+      { const why = await phoneProblem(sql, guestId, req.body.phone); if (why) return res.status(400).json({ error: why, needs: ['phone'] }); }
       try { await assertCanBook(sql, guestId); }
       catch (err) {
         if (err.isUserFacing) return res.status(err.status).json({ error: err.message, needs: err.needs || [] });
