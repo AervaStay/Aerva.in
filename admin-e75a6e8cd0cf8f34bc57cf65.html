@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23f" data-key="aerva_admin_theme"></script>
+<script src="aerva-theme.js?v=2026-11-23d" data-key="aerva_admin_theme"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin — Aerva</title>
 <meta name="robots" content="noindex, nofollow">
@@ -1237,6 +1237,12 @@
   </div>
 
   <div id="batchView" style="display:none;">
+    <div class="deposit-section" id="jobsPauseBox">
+      <h3>Stop all jobs</h3>
+      <p>While nothing is happening on Aerva, stop the 5-minute pinger so the database can go to sleep and Neon stops charging. While stopped, nothing runs on its own: no payouts, refunds, deposit returns, reminders or emails. Press Resume before guests book again — it switches the pinger back on and runs everything that fell due straight away.</p>
+      <div id="jobsPauseState" style="font-size:14px;"><p style="opacity:0.6;">Checking…</p></div>
+    </div>
+
     <div class="deposit-section">
       <h3>Scheduled jobs</h3>
       <p>Everything that runs on its own, driven by one cron-job.org ping every 5 minutes. Each job runs at its own pace and never twice at once. You only need <strong>Run now</strong> if a job shows a failure.</p>
@@ -2466,6 +2472,44 @@
     const bits = Object.entries(r).filter(([k, v]) => typeof v === 'number' && v > 0).slice(0, 4).map(([k, v]) => k + ': ' + v);
     return bits.length ? bits.join(' · ') : 'nothing to do';
   }
+  // Stop / resume all jobs (owner, 23 Nov 2026) — get-listings ?jobsPause=.
+  async function loadJobsPause(){
+    const box = document.getElementById('jobsPauseState'); if(!box) return;
+    try{
+      const res = await fetch(API_BASE + '/api/get-listings?jobsPause=status', { headers: authHeaders() });
+      const d = await res.json();
+      if(!res.ok){ box.innerHTML = '<p class="error">' + escAdmin(d.error || 'Could not check the jobs.') + '</p>'; return; }
+      jobsPauseRender(d);
+    }catch(e){ box.innerHTML = '<p class="error">Could not check the jobs.</p>'; }
+  }
+  function jobsPauseRender(d, extra){
+    const box = document.getElementById('jobsPauseState'); if(!box) return;
+    if(!d.configured){
+      box.innerHTML = `<p>Not set up yet. In Vercel → Settings → Environment Variables add <code>CRONJOB_ORG_API_KEY</code> (cron-job.org → Settings → API keys) and <code>CRONJOB_ORG_JOB_IDS</code> (the number in the pinger job's address on cron-job.org; for uat use <code>UAT_CRONJOB_ORG_JOB_IDS</code>), then redeploy.</p>`;
+      return;
+    }
+    const btn = isSuperAdmin()
+      ? (d.paused
+          ? `<button class="approve-btn" id="jobsPauseBtn" onclick="jobsPauseSet('resume')">Resume jobs</button>`
+          : `<button class="reject-btn" id="jobsPauseBtn" onclick="jobsPauseSet('stop')">Stop all jobs</button>`)
+      : '<em>Only the super admin can stop or resume jobs.</em>';
+    box.innerHTML = `<p><strong style="color:${d.paused ? '#a3402f' : '#2f6b3a'};">${d.paused ? 'Stopped' : 'Running'}</strong>
+      — ${d.paused ? 'nothing runs on its own; the database can sleep.' : 'the pinger runs every 5 minutes.'}</p>
+      <p>${btn} <span id="jobsPauseMsg" style="font-size:13px;">${extra || ''}</span></p>`;
+  }
+  async function jobsPauseSet(what){
+    if(what === 'stop' && !confirm('Stop all jobs? Nothing runs on its own until you press Resume — no payouts, refunds, deposit returns or reminders.')) return;
+    const btn = document.getElementById('jobsPauseBtn'), msg = document.getElementById('jobsPauseMsg');
+    if(btn) btn.disabled = true; if(msg) msg.textContent = what === 'stop' ? 'Stopping…' : 'Resuming and catching up…';
+    try{
+      const res = await fetch(API_BASE + '/api/get-listings?jobsPause=' + what, { headers: authHeaders() });
+      const d = await res.json();
+      if(!res.ok){ if(msg) msg.textContent = d.error || 'Could not change it.'; if(btn) btn.disabled = false; return; }
+      const c = d.caughtUp;
+      jobsPauseRender(d, what === 'resume' ? (c ? `Resumed. Caught up: ${(c.ran || []).length} job${(c.ran || []).length === 1 ? '' : 's'} ran${(c.failed || []).length ? ', ' + c.failed.length + ' failed' : ''}.` : 'Resumed.') : 'Stopped.');
+      if(what === 'resume') loadJobs();
+    }catch(e){ if(msg) msg.textContent = 'Could not reach the server.'; if(btn) btn.disabled = false; }
+  }
   let jobLabels = null; // job name → label, for the Run-now readout
   async function loadJobs(){
     const box = document.getElementById('jobsList');
@@ -3298,7 +3342,7 @@
     document.getElementById('policyView').style.display = tab === 'policy' ? 'block' : 'none';
     document.getElementById('simulatorView').style.display = tab === 'simulator' ? 'block' : 'none';
     document.getElementById('batchView').style.display = tab === 'batch' ? 'block' : 'none';
-    if(tab === 'batch') loadJobs();
+    if(tab === 'batch'){ loadJobs(); loadJobsPause(); }
     document.getElementById('trafficView').style.display = tab === 'traffic' ? 'block' : 'none';
     document.getElementById('payoutsView').style.display = tab === 'payouts' ? 'block' : 'none';
     if(tab === 'payouts') loadPayouts();
@@ -6504,16 +6548,6 @@ function renderOccasions(){
       + '<td><input type="number" min="0" max="30" data-occ-after="' + esc(o.id) + '" value="' + Number(o.after || 0) + '" style="width:58px;"></td>'
       + '<td><input type="color" data-occ-accent="' + esc(o.id) + '" value="' + esc(o.accent || '#a9884f') + '" title="Accent"></td>'
       + '<td><input type="color" data-occ-wash="' + esc(o.id) + '" value="' + esc(o.wash || '#ffffff') + '" title="Background wash"></td>'
-      // The effect in the home page photo band (aerva-occasion-fx.js), and
-      // how strong. "(default)" marks what the code uses when nothing is set.
-      + '<td><select data-occ-effect="' + esc(o.id) + '" title="Effect in the home page photo band">'
-        + (d.effects || []).map(e => '<option value="' + esc(e.id) + '"' + ((o.effect || o.defaultEffect) === e.id ? ' selected' : '') + '>'
-          + esc(e.name) + (e.id === o.defaultEffect ? ' (default)' : '') + '</option>').join('')
-        + '</select></td>'
-      + '<td><select data-occ-strength="' + esc(o.id) + '"><option value="festive"' + (o.strength !== 'subtle' ? ' selected' : '') + '>Festive</option>'
-        + '<option value="subtle"' + (o.strength === 'subtle' ? ' selected' : '') + '>Subtle</option></select></td>'
-      + '<td><input type="text" maxlength="40" data-occ-greeting="' + esc(o.id) + '" value="' + esc(o.greeting || '') + '" placeholder="' + esc(o.defaultGreeting || 'No greeting') + '" style="width:150px;" title="Leave empty for the default">'
-        + '<label class="occ-onoff" style="display:block; margin-top:4px;"><input type="checkbox" data-occ-greeting-off="' + esc(o.id) + '"' + (o.greetingOff ? ' checked' : '') + '> hide greeting</label></td>'
       + '<td><label class="occ-onoff"><input type="checkbox" data-occ-off="' + esc(o.id) + '"' + (o.off ? ' checked' : '') + '> off</label></td>'
       + '<td><button type="button" class="btn-small" data-occ-save="' + esc(o.id) + '">Save</button>'
         + '<p class="occ-msg" data-occ-msg="' + esc(o.id) + '"></p></td>'
@@ -6531,9 +6565,7 @@ function renderOccasions(){
     + yrs.map(y => '<th>' + y + '</th>').join('')
     + '<th title="Days before the date that the theme starts">Before</th>'
     + '<th title="Days after the date that the theme stops">After</th>'
-    + '<th>Accent</th><th>Wash</th>'
-    + '<th title="What moves in the home page photo band">Effect</th><th>Strength</th><th title="The chip above the headline. Empty = the default wording.">Greeting</th>'
-    + '<th></th><th></th></tr></thead><tbody>'
+    + '<th>Accent</th><th>Wash</th><th></th><th></th></tr></thead><tbody>'
     + (d.occasions || []).map(row).join('')
     + '</tbody></table></div>';
 
@@ -6559,7 +6591,7 @@ function occTestRow(d){
   const nowName = (list.find(o => o.id === now) || {}).name;
   return '<div class="occ-test" style="margin:14px 0 18px; padding:14px 16px; border:1px dashed #c9b48a; border-radius:10px; background:#fbf7ef;">'
     + '<strong>Test an occasion</strong>'
-    + '<p class="muted" style="margin:4px 0 10px;">Shows the chosen occasion on the site on this device only, whatever the date. Visitors do not see it. It uses the colours, effect and greeting saved below, so Save a row first to test a change.</p>'
+    + '<p class="muted" style="margin:4px 0 10px;">Shows the chosen occasion on the site on this device only, whatever the date. Visitors do not see it. It uses the colours saved below.</p>'
     + '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">'
     + '<select id="occTestPick"><option value="">Choose an occasion</option>'
     + list.map(o => '<option value="' + esc(o.id) + '"' + (o.id === now ? ' selected' : '') + '>' + esc(o.name) + (o.off ? ' (switched off)' : '') + '</option>').join('')
@@ -6609,11 +6641,8 @@ async function saveOccasion(id, btn){
   btn.disabled = true; const was = btn.textContent; btn.textContent = 'Saving…';
   if(msg){ msg.className = 'occ-msg'; msg.textContent = ''; }
   try{
-    const greetOffEl = body.querySelector('[data-occ-greeting-off="' + CSS.escape(id) + '"]');
     await lkPost({ saveOccasion: { id, dates, off, accent: val('data-occ-accent'), wash: val('data-occ-wash'),
-                                   before: num('data-occ-before'), after: num('data-occ-after'),
-                                   effect: val('data-occ-effect'), strength: val('data-occ-strength'),
-                                   greeting: val('data-occ-greeting'), greetingOff: !!(greetOffEl && greetOffEl.checked) } });
+                                   before: num('data-occ-before'), after: num('data-occ-after') } });
     if(msg){ msg.className = 'occ-msg is-ok'; msg.textContent = 'Saved'; }
     await loadOccasions();
   }catch(err){

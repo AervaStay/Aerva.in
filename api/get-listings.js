@@ -148,6 +148,55 @@ function haversineDistanceKm(lat1, lon1, lat2, lon2) {
 // into "anyone may run this". Constant-time compare, same reasoning as
 // _approval-token.js.
 const crypto = require('crypto');
+// ---- Stop / resume all jobs (owner, 23 Nov 2026: "neon charges me when i
+// am not doing anything") ----
+// The 5-minute cron-job.org pinger keeps the database awake all day, so Neon
+// never sleeps. "Stop all jobs" switches that pinger off at cron-job.org
+// (its own API), and the two daily Vercel crons then skip before touching
+// the database. "Resume" switches it back on and runs whatever fell due.
+// The state lives at cron-job.org, not in the database: checking it must not
+// wake the database it is meant to let sleep.
+// Settings (Vercel): CRONJOB_ORG_API_KEY (cron-job.org → Settings → API),
+// CRONJOB_ORG_JOB_IDS (the pinger's job id; several comma-separated), and
+// UAT_CRONJOB_ORG_JOB_IDS for uat's own pinger, if it has one.
+const cronOrgKey = () => String(process.env.CRONJOB_ORG_API_KEY || '').trim();
+const cronOrgJobIds = () => String((IS_PROD_ENV ? process.env.CRONJOB_ORG_JOB_IDS : (process.env.UAT_CRONJOB_ORG_JOB_IDS || '')) || '')
+  .split(',').map(x => x.trim()).filter(x => /^\d+$/.test(x));
+async function cronOrg(method, path, body) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch('https://api.cron-job.org' + path, { method, signal: ctl.signal,
+      headers: { 'Authorization': 'Bearer ' + cronOrgKey(), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(`cron-job.org said ${r.status}${j && j.error ? ': ' + j.error : ''}`), { isUserFacing: true, status: 502 });
+    return j;
+  } finally { clearTimeout(t); }
+}
+// { configured, paused, jobs: [{ id, title, enabled }] }. Cached for a minute.
+async function jobsPauseState({ fresh = false } = {}) {
+  const ids = cronOrgJobIds();
+  if (!cronOrgKey() || !ids.length) return { configured: false, paused: false, jobs: [] };
+  const c = globalThis.__aervaJobsPause;
+  if (!fresh && c && Date.now() - c.at < 60000) return c.state;
+  const jobs = [];
+  for (const id of ids) {
+    const d = await cronOrg('GET', '/jobs/' + id);
+    const j = (d && (d.jobDetails || d.job)) || {};
+    jobs.push({ id: Number(id), title: j.title || null, enabled: j.enabled !== false });
+  }
+  const state = { configured: true, paused: jobs.every(j => !j.enabled), jobs };
+  globalThis.__aervaJobsPause = { at: Date.now(), state };
+  return state;
+}
+// For the daily crons: true only when the pinger is known to be off. If
+// cron-job.org cannot be reached, the jobs run (never skip money jobs on a guess).
+async function jobsPausedSafe() { try { return (await jobsPauseState()).paused; } catch (e) { return false; } }
+async function setJobsPaused(paused) {
+  for (const id of cronOrgJobIds()) await cronOrg('PATCH', '/jobs/' + id, { job: { enabled: !paused } });
+  globalThis.__aervaJobsPause = null;
+  return jobsPauseState({ fresh: true });
+}
+
 function isCronAuthorized(req) {
   // Spaces or a line break pasted around the secret (in Vercel or in the
   // pinger's header) are ignored; the secret itself must match exactly.
@@ -957,9 +1006,7 @@ module.exports = async (req, res) => {
   if (req.method === 'GET' && req.query.occasions === '1') {
     try {
       let rows = [];
-      // SELECT *: the effect columns (2026-11-23-02) may not be there yet,
-      // and naming them would lose the date corrections too.
-      try { rows = await sql`SELECT * FROM occasion_overrides`; }
+      try { rows = await sql`SELECT id, dates, off, accent, wash, before_days, after_days FROM occasion_overrides`; }
       catch (e) { rows = []; }          // table not there yet: the file's dates stand
       const out = {};
       for (const r of rows) {
@@ -970,10 +1017,6 @@ module.exports = async (req, res) => {
         if (r.wash) o.wash = r.wash;
         if (r.before_days != null) o.before = r.before_days;
         if (r.after_days != null) o.after = r.after_days;
-        if (r.effect) o.effect = r.effect;
-        if (r.strength) o.strength = r.strength;
-        if (r.greeting) o.greeting = r.greeting;
-        if (r.greeting_off) o.greetingOff = true;
         out[r.id] = o;
       }
       res.setHeader('Cache-Control', 'public, max-age=900');
@@ -1058,7 +1101,29 @@ module.exports = async (req, res) => {
   // an older pinger address.
   if (req.method === 'GET' && (req.query.releaseCoupons === '1' || req.query.runSchedules === '1')) {
     if (!isCronAuthorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+    if (await jobsPausedSafe()) return res.status(200).json({ paused: true, ran: [], failed: [] });
     return res.status(200).json(await runJobs(sql, { budgetMs: 8000 }));
+  }
+  // GET ?jobsPause=status|stop|resume (admin): Admin → Batch Jobs → Stop all
+  // jobs / Resume. Resume also runs whatever fell due while stopped.
+  if (req.method === 'GET' && typeof req.query.jobsPause === 'string') {
+    if (!(await isAdminAuthorized(req))) return res.status(401).json({ error: 'Unauthorized' });
+    const what = req.query.jobsPause;
+    try {
+      if (what === 'status') return res.status(200).json(await jobsPauseState({ fresh: true }));
+      if (what !== 'stop' && what !== 'resume') return res.status(400).json({ error: 'Choose stop or resume.' });
+      if (!cronOrgKey() || !cronOrgJobIds().length) {
+        return res.status(412).json({ error: 'Add CRONJOB_ORG_API_KEY and CRONJOB_ORG_JOB_IDS in Vercel (Settings → Environment Variables), redeploy, then try again.' });
+      }
+      const state = await setJobsPaused(what === 'stop');
+      await logAudit(sql, { action: what === 'stop' ? 'jobs_stopped' : 'jobs_resumed', success: true, actorType: 'admin', actorIdentifier: 'admin',
+        targetType: 'jobs', targetId: null, metadata: { jobs: state.jobs } }).catch(() => {});
+      const caughtUp = what === 'resume' ? await runJobs(sql, { budgetMs: 15000 }) : null;
+      return res.status(200).json({ ...state, caughtUp });
+    } catch (err) {
+      if (err.isUserFacing) return res.status(err.status || 400).json({ error: err.message });
+      return res.status(502).json({ error: 'Could not reach cron-job.org right now. Nothing was changed.' });
+    }
   }
   // GET ?jobRuns=1[&job=<name>] (admin): recent runs that affected people,
   // failed, or were run by hand — with who was affected and how.
@@ -1195,6 +1260,9 @@ module.exports = async (req, res) => {
     // The daily Vercel cron (a backstop for the 5-minute pinger): runs
     // whatever is DUE, so daily jobs already run today are not repeated.
     // ?forceTierSnapshot=1 (admin/testing) forces the daily jobs.
+    // Jobs stopped (Batch Jobs → Stop all jobs): the cron skips before the
+    // database is touched. The admin's own button still runs.
+    if (isCronAuthorized(req) && await jobsPausedSafe()) return res.status(200).json({ paused: true, ran: [], failed: [] });
     const forceTier = req.query.forceTierSnapshot === '1';
     const out = await runJobs(sql, { forceDaily: forceTier, budgetMs: 25000, forceTierSnapshot: forceTier });
     return res.status(200).json(out);
@@ -1705,6 +1773,7 @@ module.exports = async (req, res) => {
       if (!isCronAuthorized(req)) {
         return res.status(401).json({ error: 'Unauthorized' });
       }
+      if (await jobsPausedSafe()) return res.status(200).json({ paused: true });
       try { return res.status(200).json(await refreshCurrencyRates(sql)); }
       catch (err) { return res.status(502).json({ error: err.message }); }
     }
