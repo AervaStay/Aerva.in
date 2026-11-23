@@ -22,6 +22,15 @@ const RETRY_MINUTES = 60;
 const THINGS_RADIUS_M = 8000, TRANSPORT_RADIUS_M = 6000, LOCAL_RADIUS_M = 3000, AIRPORT_RADIUS_M = 80000;
 const MAX_THINGS = 14;
 const ATTRIBUTION = 'Places: © OpenStreetMap contributors (ODbL)';
+// The richer details (owner, 23 Nov 2026: "things to do around should
+// capture some information from source free that will help user explore"):
+// a short description, two lines and a photo from Wikipedia, and a short
+// introduction to the city from Wikivoyage. Both free, no key, CC BY-SA.
+const WIKI_ATTRIBUTION = 'Descriptions and photos: Wikipedia and Wikivoyage (CC BY-SA)';
+// Bumped when the shape of a cached answer changes: an older one is asked
+// again, so every listing gets the richer details within a day of use.
+const DATA_VERSION = 2;
+const WIKI_TIMEOUT_MS = 6000;
 
 function km(aLat, aLng, bLat, bLng) {
   const R = 6371, rad = (d) => d * Math.PI / 180;
@@ -69,6 +78,15 @@ function build(lat, lng, elements) {
     const link = httpUrl(t.website) || httpUrl(t['contact:website']) || wiki || `https://www.openstreetmap.org/${e.type}/${e.id}`;
     const linkKind = httpUrl(t.website) || httpUrl(t['contact:website']) ? 'Official site' : wiki ? 'Wikipedia' : 'OpenStreetMap';
     const item = { name, km: dist, lat: pLat, lng: pLng, link, linkKind, source: 'osm' };
+    // What OpenStreetMap already says that helps a visit: opening hours,
+    // and whether entry is free. Kept only when it reads as plain text.
+    const hours = typeof t.opening_hours === 'string' ? t.opening_hours.trim().slice(0, 80) : '';
+    if (hours && !/[<>]/.test(hours)) item.hours = hours;
+    if (t.fee === 'no') item.entry = 'Free entry';
+    else if (t.fee === 'yes' || typeof t.charge === 'string') item.entry = 'Entry fee';
+    // Where to look for the description (enrich, below).
+    if (typeof t.wikipedia === 'string' && /^[a-z-]{2,10}:.+/.test(t.wikipedia)) item._wiki = { lang: t.wikipedia.split(':')[0], title: t.wikipedia.split(':').slice(1).join(':') };
+    if (typeof t.wikidata === 'string' && /^Q\d+$/.test(t.wikidata)) item._wikidata = t.wikidata;
     if (t.aeroway === 'aerodrome') { transport.airport.push({ ...item, label: `Airport${t.iata ? ' (' + t.iata + ')' : ''}` }); continue; }
     if (t.station === 'subway' || t.station === 'light_rail' || t.subway === 'yes' || /metro/i.test(t.network || '') || /metro/i.test(t.operator || '')) {
       if (name) transport.metro.push({ ...item, label: 'Metro station' }); continue;
@@ -87,6 +105,7 @@ function build(lat, lng, elements) {
   things.sort((a, b) => a.rank - b.rank);
   const near = (list, n) => list.sort((a, b) => a.km - b.km).filter((x, i, arr) => arr.findIndex(y => y.name === x.name) === i).slice(0, n);
   return {
+    v: DATA_VERSION,
     things: things.slice(0, MAX_THINGS).map(({ rank, ...x }) => x),
     transport: { metro: near(transport.metro, 3), train: near(transport.train, 2), bus: near(transport.bus, 2), taxi: near(transport.taxi, 2), airport: near(transport.airport, 2) },
     // Ride-hailing apps: the guest's own app, picked up at the property.
@@ -112,6 +131,105 @@ async function fetchOverpass(lat, lng) {
   } finally { clearTimeout(timer); }
 }
 
+// ---- Richer details from Wikipedia and Wikivoyage (free, no key) ----
+// Best effort: whatever fails or is slow is simply left out, and the list
+// of places stands as it was. One or two calls per language, not one per
+// place, and only when the listing's places are asked again (CACHE_DAYS).
+async function getJson(url) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), WIKI_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'Aerva/1.0 (+https://aerva.in; hello@aerva.in)', 'Accept': 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+const plain = (t, max) => {
+  let s = String(t || '').replace(/\s+/g, ' ').replace(/\s*\([^()]*\)/g, '').trim();   // "(Marathi: …)" asides out
+  if (s.length > max) s = s.slice(0, max).replace(/\s+\S*$/, '') + '…';
+  return /[<>]/.test(s) ? '' : s;
+};
+// Only Wikimedia's own image server: nothing else can reach a guest's page.
+const wikiImage = (u) => (typeof u === 'string' && /^https:\/\/upload\.wikimedia\.org\/[^\s"'<>]+$/.test(u)) ? u : null;
+
+// { lang: [titles] } → { 'lang:Title as asked': { about, blurb, photo, url } }
+async function wikiSummaries(host, lang, titles) {
+  const out = {};
+  for (let i = 0; i < titles.length; i += 20) {
+    const batch = titles.slice(i, i + 20);
+    const url = `https://${lang}.${host}/w/api.php?action=query&format=json&formatversion=2&redirects=1` +
+      `&prop=extracts%7Cpageimages%7Cdescription&exintro=1&explaintext=1&exsentences=2&exlimit=20&piprop=thumbnail&pithumbsize=480&pilimit=20` +
+      `&titles=${encodeURIComponent(batch.join('|'))}`;
+    let j;
+    try { j = await getJson(url); } catch (e) { continue; }
+    const q = (j && j.query) || {};
+    // Follow the asked title through normalisation and redirects.
+    const step = {};
+    (q.normalized || []).forEach(n => { step[n.from] = n.to; });
+    (q.redirects || []).forEach(n => { step[n.from] = n.to; });
+    const byTitle = {};
+    (q.pages || []).forEach(p => { if (!p.missing && p.title) byTitle[p.title] = p; });
+    for (const asked of batch) {
+      let t = asked, hops = 0;
+      while (step[t] && hops++ < 4) t = step[t];
+      const p = byTitle[t];
+      if (!p) continue;
+      const about = plain(p.extract, 280);
+      if (/may refer to/i.test(about)) continue;                        // a disambiguation page
+      out[lang + ':' + asked] = {
+        about, blurb: plain(p.description, 90),
+        photo: wikiImage(p.thumbnail && p.thumbnail.source),
+        url: `https://${lang}.${host}/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`
+      };
+    }
+  }
+  return out;
+}
+
+// Adds about / blurb / photo to the things to do, and a short introduction
+// to the city. Never throws.
+async function enrich(data, city) {
+  try {
+    const things = data.things || [];
+    // A place known to Wikidata but with no Wikipedia tag: its English page.
+    const needIds = things.filter(x => !x._wiki && x._wikidata).map(x => x._wikidata).slice(0, 50);
+    if (needIds.length) {
+      try {
+        const j = await getJson(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks&sitefilter=enwiki&ids=${needIds.join('|')}`);
+        things.forEach(x => {
+          const e = !x._wiki && x._wikidata && j && j.entities && j.entities[x._wikidata];
+          const title = e && e.sitelinks && e.sitelinks.enwiki && e.sitelinks.enwiki.title;
+          if (title) x._wiki = { lang: 'en', title };
+        });
+      } catch (e) { /* left without */ }
+    }
+    const byLang = {};
+    things.forEach(x => { if (x._wiki) (byLang[x._wiki.lang] = byLang[x._wiki.lang] || []).push(x._wiki.title); });
+    for (const lang of Object.keys(byLang).slice(0, 4)) {
+      if (!/^[a-z-]{2,10}$/.test(lang)) continue;
+      const got = await wikiSummaries('wikipedia.org', lang, [...new Set(byLang[lang])]);
+      things.forEach(x => {
+        const g = x._wiki && x._wiki.lang === lang && got[lang + ':' + x._wiki.title];
+        if (!g) return;
+        if (g.about) x.about = g.about;
+        if (g.blurb) x.blurb = g.blurb;
+        if (g.photo) x.photo = g.photo;
+        if (x.linkKind === 'OpenStreetMap') { x.link = g.url; x.linkKind = 'Wikipedia'; }
+      });
+    }
+    // The city, from Wikivoyage (the free travel guide).
+    const c = String(city || '').split(',')[0].trim();
+    if (c && c.length <= 60) {
+      const got = await wikiSummaries('wikivoyage.org', 'en', [c]);
+      const g = got['en:' + c];
+      if (g && g.about) data.cityIntro = { name: c, text: plain(g.about, 360), link: g.url };
+    }
+    if (things.some(x => x.about || x.photo) || data.cityIntro) data.attribution = ATTRIBUTION + ' · ' + WIKI_ATTRIBUTION;
+  } catch (e) { /* the places stand as they are */ }
+  (data.things || []).forEach(x => { delete x._wiki; delete x._wikidata; });
+  return data;
+}
+
 // The listing's nearby places, from the cache or freshly asked.
 async function nearbyFor(sql, listingId) {
   const l = (await sql`SELECT id, latitude, longitude, city FROM listings WHERE id = ${Number(listingId) || 0} AND status = 'approved'`)[0];
@@ -122,11 +240,11 @@ async function nearbyFor(sql, listingId) {
   try { cached = (await sql`SELECT * FROM nearby_places WHERE listing_id = ${l.id}`)[0] || null; }
   catch (err) { if (err && err.code === '42P01') return { listingId: l.id, city: l.city || null, things: [], transport: {}, taxiApps: [], attribution: ATTRIBUTION, notReady: true }; throw err; }
   const sameSpot = cached && Math.abs(Number(cached.lat) - lat) < 1e-4 && Math.abs(Number(cached.lng) - lng) < 1e-4;
-  const fresh = sameSpot && cached.data && cached.fetched_at && Date.now() - new Date(cached.fetched_at).getTime() < CACHE_DAYS * 86400e3;
+  const fresh = sameSpot && cached.data && cached.data.v === DATA_VERSION && cached.fetched_at && Date.now() - new Date(cached.fetched_at).getTime() < CACHE_DAYS * 86400e3;
   const waiting = cached && cached.failed_at && Date.now() - new Date(cached.failed_at).getTime() < RETRY_MINUTES * 60e3;
   if (!fresh && !waiting) {
     try {
-      const data = build(lat, lng, await fetchOverpass(lat, lng));
+      const data = await enrich(build(lat, lng, await fetchOverpass(lat, lng)), l.city);
       await sql`INSERT INTO nearby_places (listing_id, lat, lng, data, fetched_at, failed_at) VALUES (${l.id}, ${lat}, ${lng}, ${JSON.stringify(data)}::jsonb, now(), NULL)
                 ON CONFLICT (listing_id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, data = EXCLUDED.data, fetched_at = now(), failed_at = NULL`;
       return { listingId: l.id, city: l.city || null, ...data };
@@ -153,4 +271,4 @@ async function recordConsent(sql, { guestId = null, ip = null, listingId, item, 
   } catch (e) { return false; }
 }
 
-module.exports = { nearbyFor, recordConsent, build, query, ATTRIBUTION };
+module.exports = { nearbyFor, recordConsent, build, query, enrich, ATTRIBUTION, DATA_VERSION };

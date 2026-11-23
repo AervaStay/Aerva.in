@@ -16055,8 +16055,12 @@
 
     if(photos.length === 0) return;
 
+    // No loading="lazy": every slide sits in view (stacked, see-through),
+    // and a lazy one could still be fetching when its turn came, so it
+    // popped in instead of fading (owner, 23 Nov 2026: "a little flicker in
+    // the wallpaper slider"). The first loads first; the rest follow.
     slidesEl.innerHTML = photos.map((url, i) =>
-      `<img src="${escapeMessageHtml(url)}" alt="" loading="lazy" class="${i === 0 ? 'is-active' : ''}">`
+      `<img src="${escapeMessageHtml(url)}" alt="" decoding="async"${i === 0 ? ' fetchpriority="high"' : ' fetchpriority="low"'} class="${i === 0 ? 'is-active' : ''}">`
     ).join('');
 
     const dotsEl = document.getElementById('filterBgDots');
@@ -16068,12 +16072,38 @@
     let idx = 0;
     const imgs = slidesEl.querySelectorAll('img');
 
-    function goToSlide(newIdx){
-      imgs[idx].classList.remove('is-active');
-      if(dotsEl) dotsEl.children[idx].classList.remove('is-active');
+    // THE FLICKER, fixed (23 Nov 2026). The old photo used to fade out
+    // while the new one faded in: half way, both were half see-through and
+    // the dark ground showed, so the whole band dipped. Now the old photo
+    // stays fully shown underneath ("is-leaving") while the new one fades in
+    // on top, and only then is it put away. A photo is changed to only once
+    // it has loaded and been decoded; one that fails is skipped.
+    const FADE_MS = 1300;
+    let busy = false, leavingTimer = null;
+    function ready(img){
+      if(img.complete && img.naturalWidth) return (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => true);
+      return new Promise(res => {
+        const done = (ok) => { img.removeEventListener('load', onLoad); img.removeEventListener('error', onErr); res(ok); };
+        const onLoad = () => done(true), onErr = () => done(false);
+        img.addEventListener('load', onLoad); img.addEventListener('error', onErr);
+        setTimeout(() => done(!!(img.complete && img.naturalWidth)), 8000);
+      }).then(ok => ok && img.decode ? img.decode().then(() => true, () => true) : ok);
+    }
+    async function goToSlide(newIdx){
+      if(busy || newIdx === idx) return;
+      busy = true;
+      const next = imgs[newIdx], prev = imgs[idx];
+      const ok = await ready(next);
+      if(!ok){ busy = false; return; }
+      // Put away any photo still leaving from a quick earlier change.
+      clearTimeout(leavingTimer);
+      imgs.forEach(im => { if(im !== prev) im.classList.remove('is-leaving'); });
+      prev.classList.remove('is-active');
+      prev.classList.add('is-leaving');
+      next.classList.add('is-active');
+      if(dotsEl){ dotsEl.children[idx].classList.remove('is-active'); dotsEl.children[newIdx].classList.add('is-active'); }
       idx = newIdx;
-      imgs[idx].classList.add('is-active');
-      if(dotsEl) dotsEl.children[idx].classList.add('is-active');
+      leavingTimer = setTimeout(() => { prev.classList.remove('is-leaving'); busy = false; }, FADE_MS);
     }
 
     if(dotsEl){
@@ -16085,8 +16115,13 @@
       });
     }
 
+    // The next one that loaded; one that failed is skipped. Not while the
+    // tab is hidden, so coming back never starts with a burst of changes.
     setInterval(() => {
-      goToSlide((idx + 1) % imgs.length);
+      if(document.hidden || busy) return;
+      let n = (idx + 1) % imgs.length;
+      for(let k = 0; k < imgs.length - 1 && imgs[n].complete && !imgs[n].naturalWidth; k++) n = (n + 1) % imgs.length;
+      goToSlide(n);
     }, 5000);
   }
 
@@ -18222,12 +18257,34 @@ async function aervaLoadNearby(root){
       <span><strong>${esc(p.name)}</strong><br><span style="opacity:0.7;">${esc(p.label)} · ${Number(p.km)} km</span></span>
       <span style="white-space:nowrap; text-align:right;"><a href="#" data-tp-link="${esc(p.link)}" data-tp-name="${esc(p.name)}" data-tp-kind="${kind}" style="color:var(--gold-text);">${esc(p.linkKind || 'Details')}</a><br>
       <a href="#" data-tp-link="${esc(dir(p, mode))}" data-tp-name="${esc('Directions to ' + p.name)}" data-tp-kind="directions" style="color:var(--gold-text);">Directions</a></span></li>`;
+  // A thing to do, with what helps a guest choose (owner, 23 Nov 2026):
+  // a photo, what it is and two lines about it (Wikipedia), opening hours
+  // and free or paid entry (OpenStreetMap). Every link still goes through
+  // the third-party notice.
+  const thing = (p) => {
+    const facts = [p.label, Number(p.km) + ' km', p.entry, p.hours ? 'Hours: ' + p.hours : ''].filter(Boolean).map(esc).join(' · ');
+    return `<li class="nb-thing">
+      ${p.photo && /^https:\/\/upload\.wikimedia\.org\//.test(p.photo) ? `<img class="nb-photo" src="${esc(p.photo)}" alt="" decoding="async" onerror="this.remove()">` : '<span class="nb-photo nb-photo-empty" aria-hidden="true"></span>'}
+      <div class="nb-text">
+        <div class="nb-name">${esc(p.name)}</div>
+        ${p.blurb ? `<div class="nb-blurb">${esc(p.blurb)}</div>` : ''}
+        <div class="nb-facts">${facts}</div>
+        ${p.about ? `<p class="nb-about">${esc(p.about)}</p>` : ''}
+        <div class="nb-links">
+          <a href="#" data-tp-link="${esc(p.link)}" data-tp-name="${esc(p.name)}" data-tp-kind="thing">${esc(p.linkKind === 'Wikipedia' ? 'Read more' : (p.linkKind || 'Details'))}</a>
+          <a href="#" data-tp-link="${esc(dir(p, 'driving'))}" data-tp-name="${esc('Directions to ' + p.name)}" data-tp-kind="directions">Directions</a>
+        </div>
+      </div></li>`;
+  };
+  const intro = d.cityIntro && d.cityIntro.text ? `<div class="nb-intro"><div class="nb-intro-title">About ${esc(d.cityIntro.name)}</div>
+      <p>${esc(d.cityIntro.text)}</p>
+      <a href="#" data-tp-link="${esc(d.cityIntro.link)}" data-tp-name="${esc(d.cityIntro.name + ' travel guide')}" data-tp-kind="guide">Travel guide on Wikivoyage</a></div>` : '';
   box.innerHTML = `<div class="listing-modal-section-title" style="margin-top:22px;">Nearby</div>
     <div style="display:flex; gap:8px; margin:6px 0 8px;">
       <button type="button" class="filter-clear nb-tab" data-tab="things" style="font-weight:600;">Things to do</button>
       <button type="button" class="filter-clear nb-tab" data-tab="around">Getting around</button>
     </div>
-    <div class="nb-pane" data-pane="things">${(d.things || []).length ? '<ul style="list-style:none; margin:0; padding:0;">' + d.things.map(p => row(p, 'thing', 'driving')).join('') + '</ul>' : `<p style="font-size:13px; opacity:0.7;">${d.unavailable ? 'Nearby places could not be loaded just now. Please try again later.' : 'Nothing listed nearby yet.'}</p>`}</div>
+    <div class="nb-pane" data-pane="things">${intro}${(d.things || []).length ? '<ul class="nb-things">' + d.things.map(thing).join('') + '</ul>' : `<p style="font-size:13px; opacity:0.7;">${d.unavailable ? 'Nearby places could not be loaded just now. Please try again later.' : 'Nothing listed nearby yet.'}</p>`}</div>
     <div class="nb-pane" data-pane="around" style="display:none;">
       ${transportRows.length ? '<ul style="list-style:none; margin:0; padding:0;">' + transportRows.map(p => row(p, 'transport', p.label === 'Airport' || /Airport/.test(p.label) ? 'driving' : 'transit')).join('') + '</ul>' : `<p style="font-size:13px; opacity:0.7;">${d.unavailable ? 'Stations nearby could not be loaded just now. Please try again later.' : 'No stations listed nearby yet.'}</p>`}
       ${(d.taxiApps || []).length ? `<p style="font-size:14px; margin:10px 0 0;">Book a taxi: ${d.taxiApps.map(a => `<a href="#" data-tp-link="${esc(a.link)}" data-tp-name="${esc(a.name)}" data-tp-kind="taxi" style="color:var(--gold-text);">${esc(a.name)}</a>`).join(' · ')}</p>` : ''}
