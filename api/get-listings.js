@@ -957,7 +957,9 @@ module.exports = async (req, res) => {
   if (req.method === 'GET' && req.query.occasions === '1') {
     try {
       let rows = [];
-      try { rows = await sql`SELECT id, dates, off, accent, wash, before_days, after_days FROM occasion_overrides`; }
+      // SELECT *: the effect columns (2026-11-23-02) may not be there yet,
+      // and naming them would lose the date corrections too.
+      try { rows = await sql`SELECT * FROM occasion_overrides`; }
       catch (e) { rows = []; }          // table not there yet: the file's dates stand
       const out = {};
       for (const r of rows) {
@@ -968,6 +970,10 @@ module.exports = async (req, res) => {
         if (r.wash) o.wash = r.wash;
         if (r.before_days != null) o.before = r.before_days;
         if (r.after_days != null) o.after = r.after_days;
+        if (r.effect) o.effect = r.effect;
+        if (r.strength) o.strength = r.strength;
+        if (r.greeting) o.greeting = r.greeting;
+        if (r.greeting_off) o.greetingOff = true;
         out[r.id] = o;
       }
       res.setHeader('Cache-Control', 'public, max-age=900');

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23d" data-key="aerva_admin_theme"></script>
+<script src="aerva-theme.js?v=2026-11-23e" data-key="aerva_admin_theme"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin — Aerva</title>
 <meta name="robots" content="noindex, nofollow">
@@ -6504,6 +6504,16 @@ function renderOccasions(){
       + '<td><input type="number" min="0" max="30" data-occ-after="' + esc(o.id) + '" value="' + Number(o.after || 0) + '" style="width:58px;"></td>'
       + '<td><input type="color" data-occ-accent="' + esc(o.id) + '" value="' + esc(o.accent || '#a9884f') + '" title="Accent"></td>'
       + '<td><input type="color" data-occ-wash="' + esc(o.id) + '" value="' + esc(o.wash || '#ffffff') + '" title="Background wash"></td>'
+      // The effect in the home page photo band (aerva-occasion-fx.js), and
+      // how strong. "(default)" marks what the code uses when nothing is set.
+      + '<td><select data-occ-effect="' + esc(o.id) + '" title="Effect in the home page photo band">'
+        + (d.effects || []).map(e => '<option value="' + esc(e.id) + '"' + ((o.effect || o.defaultEffect) === e.id ? ' selected' : '') + '>'
+          + esc(e.name) + (e.id === o.defaultEffect ? ' (default)' : '') + '</option>').join('')
+        + '</select></td>'
+      + '<td><select data-occ-strength="' + esc(o.id) + '"><option value="festive"' + (o.strength !== 'subtle' ? ' selected' : '') + '>Festive</option>'
+        + '<option value="subtle"' + (o.strength === 'subtle' ? ' selected' : '') + '>Subtle</option></select></td>'
+      + '<td><input type="text" maxlength="40" data-occ-greeting="' + esc(o.id) + '" value="' + esc(o.greeting || '') + '" placeholder="' + esc(o.defaultGreeting || 'No greeting') + '" style="width:150px;" title="Leave empty for the default">'
+        + '<label class="occ-onoff" style="display:block; margin-top:4px;"><input type="checkbox" data-occ-greeting-off="' + esc(o.id) + '"' + (o.greetingOff ? ' checked' : '') + '> hide greeting</label></td>'
       + '<td><label class="occ-onoff"><input type="checkbox" data-occ-off="' + esc(o.id) + '"' + (o.off ? ' checked' : '') + '> off</label></td>'
       + '<td><button type="button" class="btn-small" data-occ-save="' + esc(o.id) + '">Save</button>'
         + '<p class="occ-msg" data-occ-msg="' + esc(o.id) + '"></p></td>'
@@ -6521,7 +6531,9 @@ function renderOccasions(){
     + yrs.map(y => '<th>' + y + '</th>').join('')
     + '<th title="Days before the date that the theme starts">Before</th>'
     + '<th title="Days after the date that the theme stops">After</th>'
-    + '<th>Accent</th><th>Wash</th><th></th><th></th></tr></thead><tbody>'
+    + '<th>Accent</th><th>Wash</th>'
+    + '<th title="What moves in the home page photo band">Effect</th><th>Strength</th><th title="The chip above the headline. Empty = the default wording.">Greeting</th>'
+    + '<th></th><th></th></tr></thead><tbody>'
     + (d.occasions || []).map(row).join('')
     + '</tbody></table></div>';
 
@@ -6547,7 +6559,7 @@ function occTestRow(d){
   const nowName = (list.find(o => o.id === now) || {}).name;
   return '<div class="occ-test" style="margin:14px 0 18px; padding:14px 16px; border:1px dashed #c9b48a; border-radius:10px; background:#fbf7ef;">'
     + '<strong>Test an occasion</strong>'
-    + '<p class="muted" style="margin:4px 0 10px;">Shows the chosen occasion on the site on this device only, whatever the date. Visitors do not see it. It uses the colours saved below.</p>'
+    + '<p class="muted" style="margin:4px 0 10px;">Shows the chosen occasion on the site on this device only, whatever the date. Visitors do not see it. It uses the colours, effect and greeting saved below, so Save a row first to test a change.</p>'
     + '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">'
     + '<select id="occTestPick"><option value="">Choose an occasion</option>'
     + list.map(o => '<option value="' + esc(o.id) + '"' + (o.id === now ? ' selected' : '') + '>' + esc(o.name) + (o.off ? ' (switched off)' : '') + '</option>').join('')
@@ -6597,8 +6609,11 @@ async function saveOccasion(id, btn){
   btn.disabled = true; const was = btn.textContent; btn.textContent = 'Saving…';
   if(msg){ msg.className = 'occ-msg'; msg.textContent = ''; }
   try{
+    const greetOffEl = body.querySelector('[data-occ-greeting-off="' + CSS.escape(id) + '"]');
     await lkPost({ saveOccasion: { id, dates, off, accent: val('data-occ-accent'), wash: val('data-occ-wash'),
-                                   before: num('data-occ-before'), after: num('data-occ-after') } });
+                                   before: num('data-occ-before'), after: num('data-occ-after'),
+                                   effect: val('data-occ-effect'), strength: val('data-occ-strength'),
+                                   greeting: val('data-occ-greeting'), greetingOff: !!(greetOffEl && greetOffEl.checked) } });
     if(msg){ msg.className = 'occ-msg is-ok'; msg.textContent = 'Saved'; }
     await loadOccasions();
   }catch(err){

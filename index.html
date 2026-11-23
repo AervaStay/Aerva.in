@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23d"></script>
+<script src="aerva-theme.js?v=2026-11-23e"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Aerva — Stay Elegant</title>
 <meta name="description" content="Hand-picked villas, apartments and boutique homes across India, each personally reviewed by Aerva. Book stays and local experiences with honest reviews and clear prices.">
@@ -28,7 +28,9 @@
      stylesheet paints, so the colour is right on the first frame instead
      of flickering in afterwards. Any failure leaves the brand's own
      colours exactly as they are. -->
-<script src="aerva-occasions.js?v=2026-11-21"></script>
+<script src="aerva-occasions.js?v=2026-11-23b"></script>
+<!-- The occasion's effect in the home page photo band (owner, 23 Nov 2026). -->
+<script src="aerva-occasion-fx.js?v=2026-11-23b" defer></script>
 <script>
 (function(){
   try{
@@ -51,7 +53,9 @@
         var o = {}, k, ov = (over && over[test.id]) || {};
         for(k in list[i]) o[k] = list[i][k];
         for(k in ov) o[k] = ov[k];
-        occ = { id: o.id, name: o.name, greeting: o.greeting || null, on: null, accent: o.accent, wash: o.wash, test: true };
+        occ = window.AervaOccasions.describe ? window.AervaOccasions.describe(o, null)
+          : { id: o.id, name: o.name, greeting: o.greeting || null, on: null, accent: o.accent, wash: o.wash };
+        occ.test = true;
       }
       if(occ && occ.test){
         document.addEventListener('DOMContentLoaded', function(){

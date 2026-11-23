@@ -151,7 +151,9 @@
       var el = els[i];
       if (SKIP_TAGS[el.tagName]) { info.push(null); continue; }
       var cs = getComputedStyle(el), bg = rgba(cs.backgroundColor), dark = false;
-      if (bg && bg[3] >= 0.5 && lum(bg) < 0.2 && cs.position !== 'fixed') {
+      // Small dark things only (buttons, badges, chips, toasts, pinned or
+      // not): a full-screen dimmed backdrop is ruled out by its size.
+      if (bg && bg[3] >= 0.5 && lum(bg) < 0.2) {
         var box = el.getBoundingClientRect();
         dark = box.width * box.height < area * 0.25;
       }
