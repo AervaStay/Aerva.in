@@ -5181,3 +5181,12 @@ body.hero-frozen .dest-card img{ transition:none; }
   .dest-arya{ flex-direction:row-reverse; align-items:center; width:100%; justify-content:flex-end; }
   .dest-say{ max-width:none; flex:1; font-size:14px; border-radius:16px 16px 16px 4px; }
 }
+.dest-all{ position:absolute; right:12px; bottom:14px; z-index:3; background:rgba(255,255,255,0.94); color:#1c1a17; border:none; border-radius:999px; padding:6px 12px; font:inherit; font-size:12.5px; cursor:pointer; }
+.dest-all:hover{ background:#fff; }
+.dest-t{ right:120px; }
+#spStage{ cursor:pointer; }
+.dest-say{ color:#1c1a17 !important; opacity:1 !important; }
+/* Our pick: every line easy to read (24 Nov 2026) */
+.cmp-rec-how{ font-size:15px !important; color:#3d342a !important; line-height:1.5; }
+.cmp-rec-alt, .cmp-rec-why{ color:#1c1a17 !important; }
+#mapRoomDetail .mr-d-photo, #mapRoomDetail h4{ cursor:pointer; }

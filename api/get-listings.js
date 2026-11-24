@@ -1083,7 +1083,25 @@ module.exports = async (req, res) => {
       const listings = (data && Array.isArray(data.listings) ? data.listings : []).filter(l => (l.listing_type || 'stay') !== 'experience')
         .map(l => ({ ...l, city: cleanCity(l.city, l.latitude, l.longitude) })); // one page per place, even before the clean-up update
       const slugs = seo.slugMap(listings);
-      if (req.query.seo === 'sitemap') return send(200, 'application/xml; charset=utf-8', seo.sitemap(listings, slugs), 3600);
+      const more = require('./_seo-pages');
+      if (req.query.seo === 'sitemap') return send(200, 'application/xml; charset=utf-8', seo.sitemap(listings, slugs, more.sitemapUrls(listings)), 3600);
+      // More pages (owner, 24 Nov 2026): weekend getaways, long weekends, travel facts.
+      if (req.query.seo === 'getaways') return send(200, 'text/html; charset=utf-8', more.getawaysIndex(listings), 900);
+      if (req.query.seo === 'getaway') {
+        const html = more.getawaysPage(seo.slugify(req.query.city), listings, slugs);
+        return html ? send(200, 'text/html; charset=utf-8', html, 900) : send(404, 'text/html; charset=utf-8', seo.notFoundPage('No getaways from here yet'), 300);
+      }
+      if (req.query.seo === 'weekends') {
+        let rows = []; try { rows = await sql`SELECT * FROM occasion_overrides`; } catch (e) { rows = []; }
+        const over = {};
+        rows.forEach(r => { const o = {}; if (r.dates && Object.keys(r.dates).length) o.dates = r.dates; if (r.off) o.off = true; over[r.id] = o; });
+        return send(200, 'text/html; charset=utf-8', more.longWeekendsPage(over, listings), 3600);
+      }
+      if (req.query.seo === 'facts') {
+        const TF = require('./_travel-facts');
+        let facts = []; try { facts = TF.merge(await TF.readRows(sql)); } catch (e) { facts = TF.merge([]); }
+        return send(200, 'text/html; charset=utf-8', more.factsPage(facts, listings), 3600);
+      }
       if (req.query.seo === 'stay') {
         const slug = String(req.query.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 120);
         let l = slugs.map.get(slug);

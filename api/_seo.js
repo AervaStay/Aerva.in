@@ -128,17 +128,22 @@ h2{font-family:'Bodoni Moda',Georgia,serif;font-weight:400;font-size:24px;margin
 .intro{color:var(--ink2);max-width:760px;margin-top:10px}
 .places{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
 .places a{border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:14px;text-decoration:none}
-footer{border-top:1px solid var(--line);color:var(--ink3);font-size:13px;text-align:center;padding:26px 24px}
+footer{border-top:1px solid var(--line);color:var(--ink3);font-size:13px;text-align:center;padding:26px 24px}.flinks{margin-bottom:8px}.flinks a{text-decoration:none}.flinks a:hover{text-decoration:underline}
+.faq details{border-top:1px solid var(--line);padding:12px 0}.faq summary{cursor:pointer;font-weight:500}.faq p{color:var(--ink2);margin-top:6px}
+.band{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:12px}
+.dest{border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-decoration:none;display:block}.dest b{font-family:'Bodoni Moda',serif;font-weight:400;font-size:20px;display:block}.dest span{color:var(--ink2);font-size:14px}
+.lw{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-top:12px}.lw h3{font-family:'Bodoni Moda',serif;font-weight:400;font-size:22px}.lw .when{color:var(--gold);letter-spacing:.06em;font-size:14px}.lw p{color:var(--ink2);font-size:14.5px;margin-top:4px}
+.fact{border-top:1px solid var(--line);padding:18px 0}.fact .k{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold)}.fact h3{font-family:'Bodoni Moda',serif;font-weight:400;font-size:22px;margin-top:4px}.fact p{color:var(--ink2);margin-top:4px}
 @media (max-width:820px){.layout{grid-template-columns:1fr}.book{position:static}.gallery{grid-template-columns:1fr 1fr;grid-auto-rows:140px}.gallery img:first-child{grid-column:span 2;grid-row:span 2}.amen{columns:1}.top nav a{margin-left:14px}}
 </style>
 </head>
 <body>
 <header class="top"><a class="brand" href="/"><b>AERVA</b><small>STAY ELEGANT</small></a>
-<nav><a href="/index.html?view=suites">Stays</a><a href="/index.html?view=experiences">Experiences</a></nav></header>
+<nav><a href="/stays-in/">Places to stay</a><a href="/getaways-from/">Weekend getaways</a><a href="/long-weekends">Long weekends</a></nav></header>
 <main>
 ${body}
 </main>
-<footer>© ${new Date().getFullYear()} Aerva · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a></footer>
+<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a></footer>
 </body>
 </html>`;
 }
@@ -292,15 +297,16 @@ function notFoundPage(what) {
     body: `<h1>${esc(what)}</h1><p class="intro">It may have been taken down by its host.</p><p style="margin-top:22px"><a class="btn" style="display:inline-block" href="/index.html">See all homes</a></p>` });
 }
 
-function sitemap(listings, slugs) {
+function sitemap(listings, slugs, extra) {
   const base = siteBase();
   const day = (d) => { const x = d ? new Date(d) : null; return x && !isNaN(x) ? x.toISOString().slice(0, 10) : null; };
   const urls = [{ loc: base + '/', priority: '1.0' }, { loc: base + '/stays-in/', priority: '0.9' }];
   citySummary(listings).forEach(c => urls.push({ loc: base + cityPath(c.name), priority: '0.8' }));
   listings.forEach(l => urls.push({ loc: base + '/stays/' + slugs.byId.get(l.id), lastmod: day(l.price_changed_at || l.created_at), priority: '0.7' }));
+  (extra || []).forEach(u => urls.push(u));
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
     urls.map(u => `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}<priority>${u.priority}</priority></url>`).join('\n') +
     `\n</urlset>\n`;
 }
 
-module.exports = { slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase };
+module.exports = { slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase, page, cardHtml, photosOf, esc, inr, haversineKm, cityHeadline };
