@@ -431,6 +431,7 @@ async function summarise(sql, { ticketId, orderId, reason, kind }) {
   if (ticketId) {
     const t = (await soft(sql`SELECT ref, subject, category, created_at FROM support_tickets WHERE id = ${ticketId}`))[0];
     const msgs = await soft(sql`SELECT sender, internal, body, created_at FROM support_messages WHERE ticket_id = ${ticketId} ORDER BY created_at, id`);
+    try { const talk = await require('./_support').assistantConversation(sql, ticketId); if (talk) msgs.unshift({ sender: 'user', internal: false, body: 'With the assistant first:\n' + talk.body }); } catch (e) { /* without it */ }
     const notes = await soft(sql`SELECT summary, outcome FROM support_case_notes WHERE ticket_id = ${ticketId} ORDER BY created_at DESC LIMIT 1`);
     if (t) timeline = `Request ${t.ref} (${t.category}): ${t.subject}\n` + msgs.map(m => `${m.sender === 'user' ? 'Customer' : m.sender === 'support' ? (m.internal ? 'Agent note' : 'Agent') : 'System'}: ${String(m.body).slice(0, 1500)}`).join('\n')
       + (notes[0] ? `\nCase record — issue: ${notes[0].summary || '—'}; outcome: ${notes[0].outcome || '—'}` : '');

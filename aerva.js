@@ -9967,11 +9967,13 @@
     const welcome = t ? '' : `<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
     const html = d.messages.map((m, i) => {
       if(m.from === 'system') return `<div class="msg-system"><span class="msg-system-who">Aerva Support${m.at ? ' · ' + escapeMessageHtml(when(m.at)) : ''}</span>${escapeMessageHtml(m.body)}</div>`;
-      if(m.from === 'you') return `<div class="sup-row mine"><div class="sup-bubble sup-you">${renderMessageBody(m.body)}</div><div class="sup-time">${when(m.at)}</div></div>`;
+      // Their pictures, as pictures (owner, 24 Nov 2026: screenshots sent to
+      // the assistant showed as an empty white bubble).
+      if(m.from === 'you') return `<div class="sup-row mine"><div class="sup-bubble sup-you">${m.body ? renderMessageBody(m.body) : ''}${supFilesHtml(m.files)}</div><div class="sup-time">${when(m.at)}</div></div>`;
       const isAgent = m.from === 'support';
       const last = i === d.messages.length - 1;
       return `<div class="sup-row"><div class="sup-who">${isAgent ? 'Aerva Support agent' : 'Aerva Assistant'}</div>
-        <div class="sup-bubble ${isAgent ? 'sup-agent' : 'sup-ai'}">${renderMessageBody(m.body)}${(m.files || []).length ? '<div class="sup-files">' + m.files.map((u, k) => `<a href="${escapeMessageHtml(u)}" target="_blank" rel="noopener">File ${k + 1}</a>`).join(' ') + '</div>' : ''}</div>
+        <div class="sup-bubble ${isAgent ? 'sup-agent' : 'sup-ai'}">${renderMessageBody(m.body)}${supFilesHtml(m.files)}</div>
         <div class="sup-time">${when(m.at)}</div>
         ${last && d.mode === 'ai' && d.canAskAgent && (m.handoff || d.suggestHandoff) ? '<button type="button" class="sup-agent-cta" data-agent-open="1">Speak to an agent</button>' : ''}</div>`;
     }).join('');
@@ -13658,7 +13660,7 @@
     };
 
     const rzp = new Razorpay(options);
-    rzp.on('payment.failed', function(response){ aervaEndCheckout('failed'); });
+    rzp.on('payment.failed', function(response){ aervaAttemptFailed(); });
     rzp.open();
     aervaWatchCheckout(rzp, order, errorEl);
   }
@@ -13996,7 +13998,7 @@
       modal: { ondismiss: function(){ aervaEndCheckout('closed'); } }
     };
     const rzp2 = new Razorpay(options);
-    rzp2.on('payment.failed', function(response){ aervaEndCheckout('failed'); });
+    rzp2.on('payment.failed', function(response){ aervaAttemptFailed(); });
     rzp2.open();
     aervaWatchCheckout(rzp2, order, errorEl);
   }
@@ -14561,7 +14563,7 @@
     };
 
     const rzp = new Razorpay(options);
-    rzp.on('payment.failed', function(response){ aervaEndCheckout('failed'); });
+    rzp.on('payment.failed', function(response){ aervaAttemptFailed(); });
     rzp.open();
     // An experience on its own holds no dates from anyone else.
     aervaWatchCheckout(rzp, order, errorEl, { holdsDates: exp.experience_type === 'with_stay' });
@@ -17838,6 +17840,7 @@ function aervaWatchCheckout(rzp, order, msgEl, opts){
   const holdsDates = !(opts && opts.holdsDates === false);
   const state = { rzp, orderId: order.orderId, msgEl, left: seconds, holdsDates, seconds };
   aervaCheckout = state;
+  aervaRememberCheckout(order.orderId);
   if(!seconds) return; // no window was opened (older server): nothing to time
   const bar = document.createElement('div');
   bar.id = 'aervaCheckoutTimer';
@@ -17900,7 +17903,7 @@ function aervaStopCheckout(){
   aervaCheckout = null;
 }
 // Payment succeeded: the booking takes the dates; nothing to release here.
-function aervaCheckoutSucceeded(){ aervaStopCheckout(); aervaStopFollowUp(); try{ aervaForgetBookingDraft(); }catch(e){} }
+function aervaCheckoutSucceeded(){ aervaStopCheckout(); aervaStopFollowUp(); aervaForgetCheckout(); try{ aervaForgetBookingDraft(); }catch(e){} }
 
 // ---- When Razorpay's answer never arrives ----
 // A card paid on the bank's OTP page, a window closed or timed out while a
@@ -17929,12 +17932,12 @@ function aervaFollowUpPayment(orderId, msgEl, { seconds = 180, announce = false 
       const d = await r.json().catch(() => ({}));
       if(aervaFollowUp !== state) return;
       if(r.ok && (d.verified || d.refunded || d.pending || d.held)){
-        aervaStopFollowUp();
+        aervaStopFollowUp(); aervaForgetCheckout();
         aervaShowPaymentResult(d, { confirmEl: msgEl, errorEl: msgEl, btn: null });
         if(d.verified && typeof loadMyBookings === 'function') setTimeout(loadMyBookings, 1000);
         return;
       }
-      if(r.ok && d.failed){ aervaStopFollowUp(); if(announce && msgEl){ msgEl.textContent = 'The payment did not go through, so nothing was booked. No money was taken.'; msgEl.style.color = '#a3402f'; } return; }
+      if(r.ok && d.failed){ aervaStopFollowUp(); aervaForgetCheckout(); if(announce && msgEl){ msgEl.textContent = 'The payment did not go through, so nothing was booked. No money was taken.'; msgEl.style.color = '#a3402f'; } return; }
     }catch(e){ /* try again */ }
     if(Date.now() > state.until){
       aervaStopFollowUp();
@@ -17945,6 +17948,104 @@ function aervaFollowUpPayment(orderId, msgEl, { seconds = 180, announce = false 
   };
   state.timer = setTimeout(tick, 2500);
 }
+// ---- Back from the UPI app (owner, 24 Nov 2026) ----
+// "Payment looks deducted but the confirmation didn't come": a guest paid
+// in PhonePe and the Aerva page showed nothing until they went back to the
+// tab and tapped again. A phone pauses the page while another app is open,
+// so Razorpay's answer and the page's own timers stop with it. Now the
+// order being paid is remembered (sessionStorage, so it also survives the
+// phone reloading the tab), and whenever the page comes back into view the
+// server is asked straight away (verify-payment.js checkOrder) whether that
+// order was paid. Paid → the confirmation (or the group page) shows at
+// once; not paid yet → the usual checks carry on. Forgotten once there is
+// an answer, and after 30 minutes.
+const AERVA_OPEN_CHECKOUT = 'aerva_open_checkout';
+function aervaRememberCheckout(orderId){
+  try{ if(orderId) sessionStorage.setItem(AERVA_OPEN_CHECKOUT, JSON.stringify({ orderId, at: Date.now() })); }catch(e){}
+}
+function aervaForgetCheckout(){ try{ sessionStorage.removeItem(AERVA_OPEN_CHECKOUT); }catch(e){} }
+function aervaOpenCheckout(){
+  try{
+    const v = JSON.parse(sessionStorage.getItem(AERVA_OPEN_CHECKOUT) || 'null');
+    if(!v || !v.orderId) return null;
+    if(Date.now() - Number(v.at || 0) > 30 * 60 * 1000){ aervaForgetCheckout(); return null; }
+    return v;
+  }catch(e){ return null; }
+}
+// Where to say it when the page that started the payment is gone (reloaded).
+function aervaReturnNote(){
+  let el = document.getElementById('aervaReturnNote');
+  if(el) return el.querySelector('.arn-text');
+  el = document.createElement('div');
+  el.id = 'aervaReturnNote';
+  el.setAttribute('role', 'status');
+  el.style.cssText = 'position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom, 0px)); z-index:2147483646; max-width:560px; margin:0 auto;'
+    + "background:#fff; color:#1c1b19; border:1px solid #e3ddd2; border-radius:14px; box-shadow:0 6px 24px rgba(0,0,0,0.18); padding:14px 44px 14px 16px; font-family:'Jost', sans-serif; font-size:15px; line-height:1.45;";
+  const text = document.createElement('div'); text.className = 'arn-text';
+  const x = document.createElement('button'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.textContent = '×';
+  x.style.cssText = 'position:absolute; top:6px; right:10px; background:none; border:0; font-size:22px; line-height:1; cursor:pointer; color:inherit;';
+  x.addEventListener('click', () => el.remove());
+  el.appendChild(text); el.appendChild(x);
+  document.body.appendChild(el);
+  return text;
+}
+let aervaReturnBusy = false;
+async function aervaCheckOnReturn(){
+  const open = aervaOpenCheckout();
+  if(!open || aervaReturnBusy || typeof guestAuthToken !== 'function' || !guestAuthToken()) return;
+  aervaReturnBusy = true;
+  try{
+    const r = await fetch((window.AERVA_API || 'https://aerva-in.vercel.app') + '/api/verify-payment', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() }, body: JSON.stringify({ checkOrder: open.orderId }) });
+    const d = await r.json().catch(() => ({}));
+    if(r.status === 404){ aervaForgetCheckout(); return; }          // not this account's payment
+    if(r.ok && (d.verified || d.refunded || d.pending || d.held)){
+      const live = aervaCheckout && aervaCheckout.orderId === open.orderId ? aervaCheckout : null;
+      const msgEl = (live && live.msgEl) || aervaReturnNote();
+      if(live){ try{ live.rzp && live.rzp.close && live.rzp.close(); }catch(e){} }
+      aervaStopCheckout(); aervaStopFollowUp(); aervaForgetCheckout();
+      if(d.verified){ try{ aervaForgetBookingDraft(); }catch(e){} }
+      msgEl.style && (msgEl.style.display = 'block');
+      aervaShowPaymentResult(d, { confirmEl: msgEl, errorEl: msgEl, btn: null });
+      if(d.verified && typeof loadMyBookings === 'function') setTimeout(loadMyBookings, 1000);
+      return;
+    }
+    if(r.ok && d.failed && !aervaCheckout){ aervaForgetCheckout(); return; }
+    // Not paid yet. If the page's own window is gone (reloaded, or it ran
+    // out while the phone was in the other app), keep asking for a while.
+    if(r.ok && d.waiting && !aervaCheckout && !aervaFollowUp){
+      aervaFollowUpPayment(open.orderId, aervaReturnNote(), { seconds: 120, announce: true });
+    }
+  }catch(e){ /* the background job still records it */ }
+  finally{ aervaReturnBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') aervaCheckOnReturn(); });
+window.addEventListener('pageshow', () => { setTimeout(aervaCheckOnReturn, 600); });
+window.addEventListener('focus', () => aervaCheckOnReturn());
+
+// ---- One attempt failed, the checkout goes on (owner, 24 Nov 2026) ----
+// A guest picked GPay, cancelled it, then paid with PhonePe in the same
+// Razorpay window. Razorpay reports "payment.failed" for EACH attempt and
+// keeps its window open for another try, but the page used to treat the
+// first failure as the end of the checkout: it released the hold (a group
+// place was given back), so the PhonePe payment that followed arrived for a
+// closed checkout and could only be refunded. Now a failed attempt only
+// says so on the timer bar; the window, the hold and the countdown carry
+// on. The checkout ends when the guest closes Razorpay (ondismiss), taps
+// Cancel payment, pays, or the time runs out.
+function aervaAttemptFailed(){
+  const state = aervaCheckout;
+  if(!state || !state.bar) return;
+  let n = state.bar.querySelector('.aerva-attempt-note');
+  if(!n){
+    n = document.createElement('span');
+    n.className = 'aerva-attempt-note';
+    n.style.cssText = 'flex-basis:100%; text-align:center; font-size:13px; opacity:0.9;';
+    state.bar.appendChild(n);
+  }
+  n.textContent = 'That attempt did not go through and no money was taken. You can try again, or pick another way to pay.';
+}
+
 // Closed, failed, timed out, released, or the price changed: end it now.
 function aervaEndCheckout(reason){
   const state = aervaCheckout;
@@ -19108,7 +19209,7 @@ async function aervaPayChange(changeId, btn){
     },
     modal: { ondismiss: function(){ aervaEndCheckout('closed'); } }
   });
-  rzp.on('payment.failed', function(){ aervaEndCheckout('failed'); });
+  rzp.on('payment.failed', function(){ aervaAttemptFailed(); });
   rzp.open();
   aervaWatchCheckout(rzp, order, note, { holdsDates: !!order.holdSeconds });
 }
@@ -19505,6 +19606,13 @@ const agLoginLinks = (back, email, why) => {
 
 // ---- The group page: index.html?group=<token> ----
 let agGroupTimer = null, agGroupPoll = null, agGroupFlash = null;
+// Copy buttons for the confirmation code on the group and gift pages.
+document.addEventListener('click', async (e) => {
+  const btn = e.target && e.target.closest && e.target.closest('#groupGiftView [data-copy-code]');
+  if(!btn) return;
+  try{ await navigator.clipboard.writeText(btn.dataset.copyCode); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); }
+  catch(err){ btn.textContent = btn.dataset.copyCode; }
+});
 async function aervaShowGroupPage(token){
   const box = agShowView('Group booking');
   if(!box) return;
@@ -19647,7 +19755,7 @@ function agGroupHtml(g, note){
   const outcome = g.status === 'confirmed' && g.bookingCancelled
     ? `<div class="ag-card ag-outcome"><p><strong>This group booking was confirmed and has since been cancelled.</strong></p>${g.myPlaces || g.isOrganiser ? '<p>See <a href="index.html?view=my-bookings">My Bookings</a> and the updates below for what happens to your share.</p>' : ''}</div>`
     : g.status === 'confirmed'
-    ? `<div class="ag-card"><p><strong>${AG_ESC(g.outcome || 'Confirmed.')}</strong></p>${g.myPlaces || g.isOrganiser ? '<p>It is in your <a href="index.html?view=my-bookings">My Bookings</a>, with the check-in details and the group’s messages with the host.</p>' : ''}</div>`
+    ? `<div class="ag-card"><p><strong>${AG_ESC(g.outcome || 'Confirmed.')}</strong></p>${g.confirmationCode ? `<div class="confirm-code" title="Show this at check-in"><span class="confirm-code-label">Confirmation code</span><span class="confirm-code-value">${AG_ESC(g.confirmationCode)}</span><button type="button" class="confirm-code-copy" data-copy-code="${AG_ESC(g.confirmationCode)}">Copy</button></div><p style="font-size:13.5px;">Show this code at check-in. We have also emailed it to you.</p>` : ''}${g.myPlaces || g.isOrganiser ? '<p>It is in your <a href="index.html?view=my-bookings">My Bookings</a>, with the check-in details and the group’s messages with the host.</p>' : ''}</div>`
     : g.status === 'cancelled' || g.status === 'failed' ? `<div class="ag-card ag-outcome" id="agOutcome">${g.outcomeKind === 'booked' || g.outcomeKind === 'unavailable'
         ? `<h3 class="ag-h3">${g.outcomeKind === 'booked' ? 'This place got booked by someone else' : 'This place is no longer available'}</h3><p>${AG_ESC(g.outcome)}</p>`
         : g.outcomeKind === 'not_completed' ? `<h3 class="ag-h3">The group’s booking wasn’t completed</h3><p>Not every place was paid, and the rest was not paid within 30 minutes of the 2-hour mark, so nothing was booked.</p>`
@@ -19760,7 +19868,10 @@ async function agStartGroupPayment(g, what, btn, errEl, redraw){
   if(typeof Razorpay === 'undefined') return fail('Payment gateway did not load. Please check your connection and try again.');
   const rzp = new Razorpay({ key: order.keyId, order_id: order.orderId, amount: order.amount, currency: 'INR', name: 'Aerva', description: g.stay.name + ' — group booking',
     timeout: order.holdSeconds || undefined, theme: { color: '#a9884f' },
-    prefill: { contact: what.gap || what.topup ? undefined : String(body.phone || '').replace(/\D/g, '') },
+    // The payer's own email too: without it Razorpay put void@razorpay.com
+    // on the payment and its receipt went nowhere (owner, 24 Nov 2026).
+    prefill: { contact: what.gap || what.topup ? undefined : String(body.phone || '').replace(/\D/g, ''),
+      email: (() => { try{ return localStorage.getItem('aerva_guest_email') || undefined; }catch(e){ return undefined; } })() },
     handler: async function(response){
       aervaCheckoutSucceeded();
       try{
@@ -19770,7 +19881,7 @@ async function agStartGroupPayment(g, what, btn, errEl, redraw){
       }catch(e){ redraw(); }
     },
     modal: { ondismiss: function(){ aervaEndCheckout('closed'); btn.disabled = false; setTimeout(redraw, 800); } } });
-  rzp.on('payment.failed', function(){ aervaEndCheckout('failed'); btn.disabled = false; setTimeout(redraw, 800); });
+  rzp.on('payment.failed', function(){ aervaAttemptFailed(); });
   rzp.open();
   aervaWatchCheckout(rzp, order, errEl, { holdsDates: false });
 }
@@ -20023,3 +20134,12 @@ function aervaOpenGiftForm(b, opts){
   document.addEventListener('focusin', queue); document.addEventListener('focusout', queue);
   setInterval(sync, 700);
 })();
+// Files on a support chat message: pictures as small pictures, anything else as a link.
+function supFilesHtml(files){
+  const list = Array.isArray(files) ? files : [];
+  if(!list.length) return '';
+  return '<div class="sup-files">' + list.map((u, k) => /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(String(u))
+    ? `<a href="${escapeMessageHtml(u)}" target="_blank" rel="noopener"><img src="${escapeMessageHtml(u)}" alt="Picture ${k + 1}" loading="lazy" style="display:block; max-width:200px; max-height:200px; border-radius:10px; margin-top:6px;"></a>`
+    : `<a href="${escapeMessageHtml(u)}" target="_blank" rel="noopener">File ${k + 1}</a>`).join(' ') + '</div>';
+}
+

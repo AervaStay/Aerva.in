@@ -4243,11 +4243,16 @@
       if(m.sender === 'system') return `<div class="sup-msg system">${escAdmin(m.body)} · ${escAdmin(supDate(m.created_at))}</div>`;
       const cls = m.internal ? 'internal' : m.sender;
       const who = m.sender === 'user' ? (t.channel === 'signed_out' ? 'The person (not signed in)' : (t.person_name || 'The person')) : (m.internal ? 'Internal note' : 'Aerva Support') + (m.admin_email ? ' — ' + m.admin_email : '');
-      if(m.via === 'chat-transcript') return `<div class="sup-msg user sup-transcript"><strong>Conversation with the assistant</strong> <span class="tds-sub">handed over ${escAdmin(supDate(m.created_at))}</span>
-        <div class="sup-msg-body">${escAdmin(m.body)}</div></div>`;
+      // With the pictures they sent, as pictures (owner, 24 Nov 2026: the
+      // screenshots a guest sent the assistant never reached the team).
+      const thumbs = (list) => (Array.isArray(list) ? list : []).map((u, i) => /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(String(u))
+        ? `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer" title="Open full size"><img src="${safeUrl(u)}" alt="Picture ${i + 1} they sent" style="width:120px; height:120px; object-fit:cover; border-radius:8px; border:1px solid #e3ddd2; margin:6px 8px 0 0;"></a>`
+        : `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer" style="margin-right:10px;">File ${i + 1}</a>`).join('');
+      if(m.via === 'chat-transcript') return `<div class="sup-msg user sup-transcript"><strong>Conversation with the assistant</strong> <span class="tds-sub">before the request was raised · ${escAdmin(supDate(m.created_at))}</span>
+        <div class="sup-msg-body">${escAdmin(m.body)}</div>${(m.attachments || []).length ? `<div><strong style="font-size:12.5px;">What they sent (${m.attachments.length})</strong><div>${thumbs(m.attachments)}</div></div>` : ''}</div>`;
       const via = m.via === 'chat' ? ' <span class="sup-flag sup-wa">Chat</span>' : '';
       return `<div class="sup-msg ${cls}"><strong>${escAdmin(who)}</strong>${via} <span class="tds-sub">${escAdmin(supDate(m.created_at))}</span>
-        <div class="sup-msg-body">${escAdmin(m.body)}</div>${(m.attachments || []).length ? '<small>' + fileLinks(m.attachments) + '</small>' : ''}</div>`;
+        <div class="sup-msg-body">${escAdmin(m.body)}</div>${(m.attachments || []).length ? '<div>' + thumbs(m.attachments) + '</div>' : ''}</div>`;
     }).join('');
     return msgs;
   }
