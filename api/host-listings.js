@@ -2134,7 +2134,9 @@ module.exports = async (req, res) => {
       // The same three sections a guest sees on a host's profile: who
       // they are, where they have been with Aerva, and what others have
       // said. Still no email, phone or spend — see the note above.
-      const profile = await buildProfile(sql, guest);
+      let viewerAbout = null;
+      try { viewerAbout = ((await sql`SELECT profile_about FROM guests WHERE id = ${guestId}`)[0] || {}).profile_about || null; } catch (e) {}
+      const profile = await buildProfile(sql, guest, { viewerAbout });
 
       return res.status(200).json({
         guest: { name: profile.name },

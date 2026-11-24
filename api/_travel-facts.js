@@ -132,7 +132,7 @@ function merge(rows) {
   });
   for (const r of rows || []) {
     if (FACTS.some(f => f.id === r.id)) continue;
-    out.push({ id: r.id, category: r.category, region: r.region || '', city: r.city || '', title: r.title, body: r.body, off: !!r.off, edited: true, builtIn: false });
+    out.push({ id: r.id, category: r.category, region: r.region || '', city: r.city || '', title: r.title, body: r.body, off: !!r.off, edited: true, builtIn: false, source: r.source || 'admin' });
   }
   return out;
 }
@@ -142,9 +142,144 @@ async function readRows(sql) {
   catch (e) { return []; }                 // table not there yet: the file's facts stand
 }
 
-async function publicList(sql) {
-  return merge(await readRows(sql)).filter(f => !f.off && CATEGORIES.includes(f.category))
-    .map(f => ({ id: f.id, category: f.category, region: f.region, city: f.city, title: f.title, body: f.body }));
+// ---- One set a week, never repeated (owner, 24 Nov 2026: "Everyweek - I
+// want these facts to be changed. no repetative fact") ----
+// A week runs Monday to Sunday, India time. Its facts are picked the first
+// time anyone asks that week, from facts never shown before, three of each
+// kind where there are enough, and recorded in travel_fact_weeks. The pick
+// is the same for everyone (it depends only on the week), so two first
+// visitors at once choose the same set. Only when every fact has been shown
+// would an old one come back — the weekly job writes new ones well before
+// that (refill below).
+const PER_WEEK = 9;
+function weekOf(d = new Date()) {
+  const ist = new Date(d.getTime() + 5.5 * 3600e3);
+  const day = (ist.getUTCDay() + 6) % 7;                 // Monday = 0
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - day)).toISOString().slice(0, 10);
+}
+const hashOf = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+const shape = (f) => ({ id: f.id, category: f.category, region: f.region, city: f.city, title: f.title, body: f.body });
+
+function pickForWeek(active, shownIds, week) {
+  const fresh = active.filter(f => !shownIds.has(f.id));
+  const order = (list) => list.slice().sort((a, b) => hashOf(week + a.id) - hashOf(week + b.id));
+  const out = [];
+  // Three of each kind first, then whatever is left, so a week is a mix.
+  CATEGORIES.forEach(c => order(fresh.filter(f => f.category === c)).slice(0, PER_WEEK / 3).forEach(f => out.push(f)));
+  order(fresh.filter(f => !out.includes(f))).forEach(f => { if (out.length < PER_WEEK) out.push(f); });
+  return out;
 }
 
-module.exports = { FACTS, CATEGORIES, merge, readRows, publicList, clean };
+async function weekList(sql, week = weekOf()) {
+  const active = merge(await readRows(sql)).filter(f => !f.off && CATEGORIES.includes(f.category));
+  let rows;
+  try { rows = await sql`SELECT week, fact_id, shown_at FROM travel_fact_weeks`; }
+  catch (e) {
+    // Before the database update: still a new set each week, in turn.
+    const n = Math.max(1, Math.ceil(active.length / PER_WEEK));
+    const idx = Math.floor(new Date(week + 'T00:00:00Z').getTime() / (7 * 864e5)) % n;
+    const ordered = active.slice().sort((a, b) => hashOf('aerva' + a.id) - hashOf('aerva' + b.id));
+    return { week, facts: ordered.slice(idx * PER_WEEK, idx * PER_WEEK + PER_WEEK).map(shape), recorded: false };
+  }
+  let mine = rows.filter(r => r.week === week).map(r => r.fact_id);
+  if (!mine.length) {
+    const shown = new Set(rows.map(r => r.fact_id));
+    let pick = pickForWeek(active, shown, week);
+    if (pick.length < PER_WEEK) {
+      // Nothing new left: the facts shown longest ago come back first.
+      const last = {}; rows.forEach(r => { if (!last[r.fact_id] || r.week > last[r.fact_id]) last[r.fact_id] = r.week; });
+      const oldest = active.filter(f => !pick.includes(f)).sort((a, b) => String(last[a.id] || '').localeCompare(String(last[b.id] || '')) || hashOf(week + a.id) - hashOf(week + b.id));
+      pick = pick.concat(oldest.slice(0, PER_WEEK - pick.length));
+    }
+    for (const f of pick) {
+      try { await sql`INSERT INTO travel_fact_weeks (week, fact_id) VALUES (${week}, ${f.id}) ON CONFLICT DO NOTHING`; } catch (e) {}
+    }
+    try { mine = (await sql`SELECT fact_id FROM travel_fact_weeks WHERE week = ${week}`).map(r => r.fact_id); }
+    catch (e) { mine = pick.map(f => f.id); }
+  }
+  const byId = Object.fromEntries(active.map(f => [f.id, f]));
+  return { week, facts: mine.map(id => byId[id]).filter(Boolean).map(shape), recorded: true };
+}
+
+async function publicList(sql) {
+  return (await weekList(sql)).facts;
+}
+
+// How many facts have never been shown (Admin, and the refill job).
+async function freshCount(sql) {
+  const active = merge(await readRows(sql)).filter(f => !f.off && CATEGORIES.includes(f.category));
+  let shown = new Set();
+  try { shown = new Set((await sql`SELECT DISTINCT fact_id FROM travel_fact_weeks`).map(r => r.fact_id)); } catch (e) {}
+  return { fresh: active.filter(f => !shown.has(f.id)).length, total: active.length, shown };
+}
+
+// ---- The weekly refill: new facts written by the AI ----
+// When fewer than two weeks' worth of unseen facts are left, the model is
+// asked for new ones, told every title already used so none repeats, and
+// held to the same rules as the built-in list: widely documented facts
+// only, legends told as legends, nothing about people's private lives.
+// They go live marked "Written by AI" in Admin → Travel facts, where they
+// can be edited or switched off. Off with TRAVEL_FACTS_AI=0.
+const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+async function refill(sql, { want = 18, deadlineMs = 20000 } = {}) {
+  if (process.env.TRAVEL_FACTS_AI === '0') return { skipped: 'switched off (TRAVEL_FACTS_AI=0)' };
+  const { fresh, shown } = await freshCount(sql);
+  if (fresh >= PER_WEEK * 2) return { skipped: `enough unseen facts (${fresh})` };
+  try { await sql`SELECT source FROM travel_fact_edits LIMIT 1`; }
+  catch (e) { return { skipped: 'apply the database updates 2026-11-24-04 and -05 first' }; }
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return { skipped: 'ANTHROPIC_API_KEY not set' };
+  const all = merge(await readRows(sql));
+  const used = all.map(f => f.title);
+  // Ask for more of whichever kind is running out, so every week stays a mix.
+  const unseenBy = {}; CATEGORIES.forEach(c => { unseenBy[c] = all.filter(f => !f.off && f.category === c && !shown.has(f.id)).length; });
+  const short = CATEGORIES.slice().sort((a, b) => unseenBy[a] - unseenBy[b]);
+  const budget = require('./_ai-budget');
+  await budget.check(sql, { kind: 'other', by: null });
+  const model = process.env.TRAVEL_FACTS_MODEL || process.env.SUPPORT_CHAT_MODEL || 'claude-haiku-4-5-20251001';
+  const system = `You write short travel facts for "Did you know?" on Aerva, a site for booking stays in India.
+Rules:
+- Only facts that are widely documented and you are certain of. If unsure, leave it out.
+- Legends and ghost stories are told as legends ("Local legend says…"), never as fact.
+- Mostly India (about 4 in 5), a few from elsewhere. No politics, religion-bashing, crime, death of named people, or anything about private individuals.
+- Each fact: a short title (under 60 characters) and one or two plain sentences (under 260 characters). English only.
+- category is exactly one of: places, weird, haunted. Fewest unseen now: ${short[0]} (${unseenBy[short[0]]}), then ${short[1]} (${unseenBy[short[1]]}), then ${short[2]} (${unseenBy[short[2]]}) — write more of the ones running out, at least ${Math.ceil(want / 4)} of each.
+- city: the nearest Indian town or city a traveller would stay in, or "" for places outside India.
+- region: the Indian state, or the country.
+- Never repeat or closely rework any of these existing titles: ${used.join(' | ')}
+Reply with JSON only: {"facts":[{"category":"","region":"","city":"","title":"","body":""}]}`;
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), deadlineMs);
+  let text = '';
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: 3000, system, messages: [{ role: 'user', content: `Write ${want} new facts.` }] })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((d.error && d.error.message) || `Anthropic API ${r.status}`);
+    await budget.record(sql, { kind: 'other', by: null, model: d.model || model, usage: d.usage || {} });
+    text = (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  } finally { clearTimeout(timer); }
+  let list = [];
+  try { list = (JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)).facts) || []; } catch (e) { return { added: 0, error: 'the reply was not readable' }; }
+  const seen = new Set(all.map(f => norm(f.title)));
+  let added = 0;
+  for (const f of list) {
+    const category = String(f.category || '').toLowerCase();
+    const title = clean(f.title, 80), body = clean(f.body, 320), region = clean(f.region, 40), city = clean(f.city, 40);
+    if (!CATEGORIES.includes(category) || title.length < 3 || body.length < 20 || /[<>]/.test(title + body + region + city)) continue;
+    if (seen.has(norm(title))) continue;
+    seen.add(norm(title));
+    const id = ('ai-' + norm(title).replace(/ /g, '-')).slice(0, 40).replace(/-+$/, '');
+    try {
+      const ins = await sql`INSERT INTO travel_fact_edits (id, category, region, city, title, body, off, source, updated_by)
+                            VALUES (${id}, ${category}, ${region}, ${city}, ${title}, ${body}, false, 'ai', 'weekly job')
+                            ON CONFLICT (id) DO NOTHING RETURNING id`;
+      if (ins.length) added++;
+    } catch (e) { /* one bad row does not stop the rest */ }
+  }
+  return { added, asked: want, before: fresh };
+}
+
+module.exports = { FACTS, CATEGORIES, PER_WEEK, merge, readRows, publicList, weekList, weekOf, freshCount, refill, clean };

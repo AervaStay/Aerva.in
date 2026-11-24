@@ -1424,7 +1424,9 @@ module.exports = async (req, res) => {
         // Same answer for "not yours" and "does not exist", so booking
         // ids cannot be probed from here.
         if (!rows[0]) return res.status(404).json({ error: 'Booking not found.' });
-        return res.status(200).json({ profile: await buildProfile(sql, rows[0]) });
+        let viewerAbout = null;
+        try { viewerAbout = ((await sql`SELECT profile_about FROM guests WHERE id = ${guestId}`)[0] || {}).profile_about || null; } catch (e) {}
+        return res.status(200).json({ profile: await buildProfile(sql, rows[0], { viewerAbout }) });
       }
 
       // ---- Guest tier ----
@@ -1962,6 +1964,10 @@ module.exports = async (req, res) => {
       // half-filled one is better than an empty one.
       if (mode === 'saveProfile') {
         const clean = sanitizeProfileInput(req.body || {});
+        // "My taste" is kept when a save does not carry it (an older page).
+        if (!clean.about.taste) {
+          try { const prev = (await sql`SELECT profile_about FROM guests WHERE id = ${guestId}`)[0]; if (prev && prev.profile_about && prev.profile_about.taste) clean.about.taste = prev.profile_about.taste; } catch (e) {}
+        }
         await sql`
           UPDATE guests SET
             profile_work = ${clean.work},
