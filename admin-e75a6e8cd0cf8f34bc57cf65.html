@@ -798,6 +798,11 @@
   .cf-sum h4{ margin:0 0 6px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:#7a4f0e; }
   .cf-sum p{ margin:2px 0; font-size:14px; } .cf-late{ color:#a3402f; font-weight:600; }
   .cf-acts{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; } .cf-msg{ font-size:13px; color:#a3402f; }
+  .mn-group-tog{ margin-left:auto; font-size:13.5px; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+  .mn-grp td{ background:#f6f1e8; border-top:2px solid #c9b48f; font-size:13.5px; padding:8px 12px !important; }
+  .mn-grp .lk-link{ margin-left:10px; }
+  .mn-grp-open{ color:#a3402f; font-weight:600; }
+  .mn-ingrp td:first-child{ padding-left:22px !important; }
 </style>
 <!-- Free OpenStreetMap/Leaflet embed, no API key or billing needed — same
      approach already used on manage-listing.html — so an admin can see
@@ -1244,7 +1249,8 @@
       <button type="button" class="approve-btn" onclick="loadTransactions()">Show</button>
       <button type="button" class="approve-btn mn-quiet" onclick="mnDownload()">Download CSV</button>
     </div>
-    <div class="mn-bar mn-bar-2"><span class="mn-chips" id="mnStateChips"></span></div>
+    <div class="mn-bar mn-bar-2"><span class="mn-chips" id="mnStateChips"></span>
+      <label class="mn-group-tog"><input type="checkbox" id="mnGroup" checked onchange="mnDraw()"> Group by booking</label></div>
     <!-- Refunded by hand in Razorpay but still booked (24 Nov 2026): on top, whatever the filters, until cleared. -->
     <div id="mnFlagged" class="mn-flagged" hidden></div>
     <div class="mn-figs" id="mnFigs"></div>
@@ -2542,14 +2548,41 @@
       if(more) more.innerHTML = '';
       return;
     }
+    // One booking, one block (owner, 25 Nov 2026: "how to understand that
+    // these all are for 1 booking?"). Every row of a booking shows the same
+    // booking code and number; grouped, the rows sit together under a line
+    // with the booking's money in, money out and what is still open.
+    const codeOf = {};
+    mnState.rows.forEach(r => { if(r.bookingId && r.booking && !/^#/.test(r.booking)) codeOf[r.bookingId] = r.booking; });
+    const grouped = !!(document.getElementById('mnGroup') || {}).checked;
+    let rows = mnState.rows, heads = {};
+    if(grouped){
+      const order = [], byB = {};
+      mnState.rows.forEach(r => { const k = r.bookingId ? 'b' + r.bookingId : 'x' + order.length; if(!byB[k]){ byB[k] = []; order.push(k); } byB[k].push(r); });
+      rows = [];
+      order.forEach(k => {
+        const g = byB[k];
+        if(k[0] === 'b' && g.length > 1){
+          const inn = g.filter(r => r.direction === 'in').reduce((t, r) => t + Number(r.amount || 0), 0);
+          const out = g.filter(r => r.direction === 'out' && mnRowState(r) !== 'mn-failed').reduce((t, r) => t + Number(r.amount || 0), 0);
+          const failed = g.filter(r => r.direction === 'out' && mnRowState(r) === 'mn-failed').reduce((t, r) => t + Number(r.amount || 0), 0);
+          const open = g.filter(r => ['mn-waiting', 'mn-failed', 'mn-moving'].includes(mnRowState(r))).length;
+          heads[rows.length] = { id: g[0].bookingId, code: codeOf[g[0].bookingId], listing: (g.find(r => r.listing) || {}).listing, n: g.length, inn, out, failed, open };
+        }
+        rows.push(...g.map(r => Object.assign({}, r, { _inGroup: k[0] === 'b' && g.length > 1 })));
+      });
+    }
+    const headRow = (h) => `<tr class="mn-grp"><td colspan="8"><b>Booking ${escAdmin(h.code || '#' + h.id)}</b>${h.code ? ` <span class="mn-note">#${Number(h.id)}</span>` : ''}${h.listing ? ` · ${escAdmin(h.listing)}` : ''}
+      · ${h.n} entries · in <b>${mnInr(h.inn)}</b> · out <b>${mnInr(h.out)}</b>${h.failed ? ` · <span class="mn-grp-open">${mnInr(h.failed)} failed to go out</span>` : ''}${h.open ? ` · <span class="mn-grp-open">${h.open} still open</span>` : ' · all settled'}
+      <button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('booking', ${Number(h.id)})">Open booking</button></td></tr>`;
     box.innerHTML = `<div class="mn-scroll"><table class="tds-table mn-table">
       <thead><tr><th>Date</th><th>Payment or payout</th><th>Who</th><th>Booking</th><th class="mn-r">Money in</th><th class="mn-r">Money out</th><th>Razorpay id</th><th>Status</th></tr></thead>
-      <tbody>${mnState.rows.map(r => `
-        <tr class="${r.direction === 'in' ? 'mn-in' : 'mn-out'} ${mnRowState(r)}">
+      <tbody>${rows.map((r, i) => `${heads[i] ? headRow(heads[i]) : ''}
+        <tr class="${r.direction === 'in' ? 'mn-in' : 'mn-out'} ${mnRowState(r)}${r._inGroup ? ' mn-ingrp' : ''}">
           <td class="mn-when">${escAdmin(mnDate(r.at))}<div class="mn-note">${escAdmin(mnTime(r.at))}</div></td>
           <td><div>${escAdmin(r.what || '')}</div>${r.note ? `<div class="mn-note">${escAdmin(r.note)}</div>` : ''}${r.listing ? `<div class="mn-note">${escAdmin(r.listing)}</div>` : ''}</td>
           <td><div>${escAdmin(r.who || '—')}</div><div class="mn-note">${escAdmin(r.whoIs || '')}${r.whoEmail ? ' · ' + escAdmin(r.whoEmail) : ''}</div></td>
-          <td>${r.bookingId ? `<button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('booking', ${Number(r.bookingId)})">${escAdmin(r.booking || '#' + r.bookingId)}</button>` : '<span style="opacity:0.5;">—</span>'}</td>
+          <td>${r.bookingId ? `<button type="button" class="lk-link" onclick="switchTab('lookup'); lkOpen('booking', ${Number(r.bookingId)})">${escAdmin(codeOf[r.bookingId] || r.booking || '#' + r.bookingId)}</button><div class="mn-note">#${Number(r.bookingId)}</div>` : '<span style="opacity:0.5;">—</span>'}</td>
           <td class="mn-r mn-amt">${r.direction === 'in' ? mnInr(r.amount) : ''}</td>
           <td class="mn-r mn-amt">${r.direction === 'out' ? mnInr(r.amount) : ''}</td>
           <td class="mn-id">${mnIds(r)}</td>
