@@ -39,7 +39,8 @@ const ATTRIBUTION = 'Places: © OpenStreetMap contributors (ODbL)';
 const WIKI_ATTRIBUTION = 'Descriptions and photos: Wikipedia and Wikivoyage (CC BY-SA)';
 // Bumped when the shape of a cached answer changes: an older one is asked
 // again, so every listing gets the richer details within a day of use.
-const DATA_VERSION = 4;   // 3: food, bus stops; 4: essentials — hospital, pharmacy, ATM, grocery (24 Nov 2026)
+const DATA_VERSION = 5;   // 5: malls (24 Nov 2026)
+// (was 4)   // 3: food, bus stops; 4: essentials — hospital, pharmacy, ATM, grocery (24 Nov 2026)
 const WIKI_TIMEOUT_MS = 6000;
 
 function km(aLat, aLng, bLat, bLng) {
@@ -65,6 +66,7 @@ function queryLocal(lat, lng) {
   nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(bus_station|taxi)$"];
   nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(hospital|clinic|pharmacy|atm)$"];
   nwr${at(LOCAL_RADIUS_M)}["shop"~"^(supermarket|convenience)$"]["name"];
+  nwr${at(TRANSPORT_RADIUS_M)}["shop"~"^(mall|department_store)$"]["name"];
 );out center tags 300;`;
 }
 function queryWide(lat, lng) {
@@ -123,7 +125,8 @@ function build(lat, lng, elements) {
     // Essentials (owner, 24 Nov 2026: "restaurants, landmarks and other
     // important things in the map"): a hospital, a chemist, cash, groceries.
     const ess = t.amenity === 'hospital' ? 'Hospital' : t.amenity === 'clinic' ? 'Clinic' : t.amenity === 'pharmacy' ? 'Pharmacy'
-      : t.amenity === 'atm' ? 'ATM' : t.shop === 'supermarket' ? 'Supermarket' : t.shop === 'convenience' ? 'Grocery' : '';
+      : t.amenity === 'atm' ? 'ATM' : t.shop === 'mall' ? 'Mall' : t.shop === 'department_store' ? 'Mall'
+      : t.shop === 'supermarket' ? 'Supermarket' : t.shop === 'convenience' ? 'Grocery' : '';
     if (ess) {
       if (!name && !/ATM|Pharmacy|Hospital/.test(ess)) continue;
       const brand = t.operator || t.brand || '';
@@ -153,7 +156,7 @@ function build(lat, lng, elements) {
     things: things.slice(0, MAX_THINGS).map(({ rank, ...x }) => x),
     food: near(food, MAX_FOOD).map(({ _wiki, _wikidata, ...x }) => x),
     // The nearest two of each kind, so one busy street of ATMs does not hide the hospital.
-    essentials: ['Hospital', 'Pharmacy', 'ATM', 'Grocery'].flatMap(k => near(essentials.filter(x => x.kind === k), 2)).map(({ _wiki, _wikidata, kind, ...x }) => x),
+    essentials: ['Hospital', 'Pharmacy', 'ATM', 'Grocery', 'Mall'].flatMap(k => near(essentials.filter(x => x.kind === k), 2)).map(({ _wiki, _wikidata, kind, ...x }) => x),
     transport: { metro: near(transport.metro, 3), train: near(transport.train, 2), bus: near(transport.bus, 3), taxi: near(transport.taxi, 2), airport: near(transport.airport, 2) },
     // Ride-hailing apps: the guest's own app, picked up at the property.
     taxiApps: [
