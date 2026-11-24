@@ -5032,3 +5032,27 @@ header nav.wrap{ max-width:min(1440px, calc(100vw - 48px)); }
 .gk-historic{ background:#f6e9dc; color:#8a4b22; } .gk-science{ background:#e4eef8; color:#2a5a8a; }
 .gk-activity{ background:#e6f1e3; color:#2f5a2b; } .gk-nature{ background:#e8f3ee; color:#2e6b55; } .gk-culture{ background:#efe9f7; color:#5a3f8c; }
 .guide-bubble p:not(.guide-meta){ font-family:'Bodoni Moda', Georgia, serif; font-size:14.5px; }
+.foot-credits{ display:block; margin-top:4px; font-size:11.5px; opacity:.6; }
+/* Frozen while scrolled away (24 Nov 2026): no motion in the photos and map. */
+body.hero-frozen #heroSplit *, body.hero-frozen #heroSplit *::before, body.hero-frozen #heroSplit *::after{ animation-play-state:paused !important; transition:none !important; }
+body.hero-frozen #spotlight{ content-visibility:auto; contain-intrinsic-size:auto 560px; }
+/* The slim search bar pinned under the header once the search scrolls away. */
+.pin-search{ position:fixed; left:0; right:0; z-index:140; display:flex; justify-content:center; padding:8px 16px; pointer-events:none; animation:pin-in .22s ease; }
+.pin-search[hidden]{ display:none; }
+@keyframes pin-in{ from{ transform:translateY(-8px); opacity:0; } to{ transform:none; opacity:1; } }
+.pin-inner{ pointer-events:auto; display:flex; align-items:center; gap:4px; background:#fff; border:1px solid #e6dccd; border-radius:999px; padding:5px 5px 5px 10px; box-shadow:0 8px 24px rgba(28,26,23,0.14); max-width:720px; width:100%; }
+.pin-field{ flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:1px; background:none; border:none; border-right:1px solid #eee5d8; padding:4px 14px; cursor:pointer; text-align:left; font:inherit; }
+.pin-field:nth-child(3){ border-right:none; }
+.pin-field:hover .pin-v{ color:#8a6c39; }
+.pin-k{ font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:#8a6c39; font-weight:600; }
+.pin-v{ font-size:14px; color:#1c1a17; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+.pin-go{ flex:0 0 auto; display:inline-flex; align-items:center; gap:6px; background:#8a6a3a; color:#fff; border:none; border-radius:999px; padding:10px 16px; font:inherit; font-size:14px; cursor:pointer; }
+@media (max-width:600px){
+  .pin-search{ padding:6px 10px; }
+  .pin-inner{ padding:4px 4px 4px 6px; }
+  .pin-field{ padding:3px 8px; }
+  .pin-k{ font-size:9.5px; }
+  .pin-v{ font-size:13px; }
+  .pin-go span{ display:none; }
+  .pin-go{ padding:10px 12px; }
+}

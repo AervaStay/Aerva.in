@@ -6307,6 +6307,56 @@
     }
   })();
 
+  // LIGHTER WHILE SCROLLING (owner, 24 Nov 2026: "when someone scrolls
+  // down ... calendar, frame and map should remain frozen ... keep things
+  // little lighter"). Once the photos, map and search have scrolled away:
+  //   * they are frozen — the photo slideshow stops (spState.visible), CSS
+  //     motion in them pauses, and the map is not redrawn;
+  //   * a slim search bar stays pinned under the header: where, dates and
+  //     guests at a glance, and one tap back to change them.
+  (function wirePinnedSearch(){
+    const hero = document.getElementById('heroSplit'), bar = document.getElementById('filterBgWrap');
+    if(!hero || !bar || !('IntersectionObserver' in window)) return;
+    const pin = document.createElement('div');
+    pin.id = 'pinSearch'; pin.className = 'pin-search'; pin.hidden = true;
+    pin.innerHTML = `<div class="pin-inner">
+        <button type="button" class="pin-field" data-pin="where"><span class="pin-k">Where</span><span class="pin-v" data-pin-v="where"></span></button>
+        <button type="button" class="pin-field" data-pin="when"><span class="pin-k">When</span><span class="pin-v" data-pin-v="when"></span></button>
+        <button type="button" class="pin-field" data-pin="who"><span class="pin-k">Who</span><span class="pin-v" data-pin-v="who"></span></button>
+        <button type="button" class="pin-go" data-pin="where" aria-label="Change search"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span>Search</span></button>
+      </div>`;
+    document.body.appendChild(pin);
+    const txt = (id, ph) => { const el = document.getElementById(id); const v = el ? String(el.value != null && el.tagName === 'INPUT' ? el.value : el.textContent).trim() : ''; return v && !/^Add (dates|guests)$/i.test(v) ? v : ph; };
+    const fill = () => {
+      pin.querySelector('[data-pin-v="where"]').textContent = (txt('searchCity', 'Anywhere').split(',')[0]);
+      pin.querySelector('[data-pin-v="when"]').textContent = txt('dateRangeBtn', 'Any dates');
+      pin.querySelector('[data-pin-v="who"]').textContent = txt('guestsTriggerBtn', 'Add guests');
+    };
+    const headerBottom = () => { const h = document.querySelector('header'); return h ? Math.max(0, h.getBoundingClientRect().bottom) : 0; };
+    let heroOn = true, barOn = true;
+    const update = () => {
+      const show = !barOn && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
+      if(show){ fill(); pin.style.top = headerBottom() + 'px'; }
+      pin.hidden = !show;
+      document.body.classList.toggle('hero-frozen', !heroOn);
+    };
+    new IntersectionObserver(es => { es.forEach(en => { heroOn = en.isIntersecting; }); update(); }).observe(hero);
+    new IntersectionObserver(es => { es.forEach(en => { barOn = en.isIntersecting; }); update(); }, { rootMargin: '-80px 0px 0px 0px' }).observe(bar);
+    window.addEventListener('resize', () => { if(!pin.hidden) pin.style.top = headerBottom() + 'px'; }, { passive: true });
+    // Tapping a part goes back up to the search and opens that part.
+    pin.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pin]'); if(!b) return;
+      const which = b.dataset.pin;
+      bar.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => {
+        if(which === 'when'){ const d = document.getElementById('dateRangeBtn'); if(d) d.click(); }
+        else if(which === 'who'){ const g = document.getElementById('guestsTriggerBtn'); if(g) g.click(); }
+        else { const c = document.getElementById('searchCity'); if(c) c.focus(); }
+      }, 450);
+    });
+    window.aervaPinSearchRefresh = () => { if(!pin.hidden) fill(); };
+  })();
+
   // ---- The map itself, made once ----
   function mrEnsureMap(){
     if(mrState.map) return mrState.map;
@@ -8010,9 +8060,10 @@
   }
   // A few lines about a city and 3–4 things to do there, for Arya (owner,
   // 24 Nov 2026: "she must tell few things about that place and also things
-  // to do in that city ... historic, scientific, activities"). From
-  // Wikipedia and Wikivoyage, free (get-listings.js ?cityGuide=), kept on
-  // this device for a week.
+  // to do in that city ... historic, scientific, activities"). Saved when a
+  // home in the city is approved (get-listings.js ?cityGuide=), kept on this
+  // device for a week. No source line on Arya's cards (owner, 24 Nov 2026:
+  // "don't disclose the source"); the licence's credit is the footer line.
   const FOX_GUIDE_TTL = 7 * 86400e3, foxGuideMem = {}, foxGuideLoading = {};
   function foxGuideNow(city){
     const k = fyNorm(city); if(!k) return null;
@@ -8042,8 +8093,7 @@
     if(!about && !things.length) return '';
     return `${about ? `<p class="guide-about">${escapeMessageHtml(about)}</p>` : ''}
       ${things.length ? `<div class="guide-todo"><span class="guide-stays-t">Things to do in ${escapeMessageHtml(city)}</span><ul>
-        ${things.map(t => `<li><em class="gk gk-${escapeMessageHtml(t.kind || 'culture')}">${escapeMessageHtml(t.kindWord || 'See')}</em><b>${escapeMessageHtml(t.name)}</b>${t.about ? `<span>${escapeMessageHtml(t.about)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
-      <a class="guide-credit" href="${escapeMessageHtml(g.guideLink || g.link || 'https://en.wikivoyage.org/')}" target="_blank" rel="noopener">From Wikipedia and Wikivoyage</a>`;
+        ${things.map(t => `<li><em class="gk gk-${escapeMessageHtml(t.kind || 'culture')}">${escapeMessageHtml(t.kindWord || 'See')}</em><b>${escapeMessageHtml(t.name)}</b>${t.about ? `<span>${escapeMessageHtml(t.about)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
   }
   // Our homes nearest to a place (or simply in the city), for "Stay nearby".
   function foxStayNear(city, t){
@@ -8134,7 +8184,6 @@
         <h4>${escapeMessageHtml(t.name)}</h4>
         <p class="guide-meta">${escapeMessageHtml(t.label)}${t.km ? ' · ' + (t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km') + ' from our home' : ''}</p>
         ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
-        ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}
         ${foxGuideHtml(c.city, { skip: t.name, noAbout: true })}
         ${foxStaysHtml('Stay nearby', foxStayNear(c.city, t))}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
