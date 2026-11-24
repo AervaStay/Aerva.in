@@ -51,6 +51,8 @@ async function createInquiry(sql, { guestId, listingId, text, arrival, departure
   const clean = typeof text === 'string' ? text.replace(/\r/g, '').trim().slice(0, MAX_TEXT) : '';
   if (!listingId) throw userError('Which listing is this about?');
   if (clean.length < 5) throw userError('Please write your question first.');
+  // Asking to book or pay outside Aerva: not sent (_message-guard.js).
+  { const G = require('./_message-guard'); if (G.offPlatformIntent(clean)) throw userError(G.OFF_PLATFORM_TEXT); }
   const a = isDay(arrival) ? arrival : null, d = isDay(departure) ? departure : null;
   if ((a && !d) || (d && !a)) throw userError('Please choose both a check-in and a check-out date, or neither.');
   if (a && d && d <= a) throw userError('Check-out must be after check-in.');

@@ -2142,6 +2142,11 @@ module.exports = async (req, res) => {
         if (photos.length && !(await require('./_message-guard').photosAllowed(sql, conversationId))) {
           return res.status(400).json({ error: 'Photos can be shared once the booking is confirmed, until the review period closes.' });
         }
+        // Booking or paying outside Aerva: not sent at all (_message-guard.js).
+        if (rawText && require('./_message-guard').offPlatformIntent(rawText)) {
+          console.warn('off-platform message blocked: conversation', conversationId, 'from', senderType);
+          return res.status(400).json({ error: require('./_message-guard').OFF_PLATFORM_TEXT, offPlatform: true });
+        }
         // Contact details in this message, or built up over the sender's
         // recent messages (_message-guard.js). Earlier pieces lose them too.
         const guard = rawText ? await guardMessage(sql, { conversationId, senderType, text: rawText }) : { displayText: '', wasRedacted: false, rewrite: [], by: null };
