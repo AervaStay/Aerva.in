@@ -451,6 +451,20 @@ function timedSendWindow(row) {
   return { at, until: before ? anchor : at + 12 * 3600000 };
 }
 
+// Booked after a "before check-in" / "check-in day" message was due
+// (owner, 25 Nov 2026): it goes out straight away instead of never, until
+// check-out, unless the host turned that off for the message.
+const LATE_TRIGGERS = ['before_checkin', 'checkin_day'];
+function bookedLate(row, w, now = Date.now()) {
+  if (!LATE_TRIGGERS.includes(row.send_trigger) || row.send_if_late === false) return false;
+  const made = row.created_at ? new Date(row.created_at).getTime() : NaN;
+  if (!Number.isFinite(made) || made < w.at) return false;          // booked in time: its window was there to use
+  const tz = (row.timezone && String(row.timezone).trim()) || 'Asia/Kolkata';
+  const out = parseClock(row.check_out_time) || DEFAULT_CHECKOUT;
+  const end = zonedToUtc(isoDate(row.departure), out[0], out[1], tz);
+  return now < end;
+}
+
 // Hours-/days-based templates that are due now. orderId limits it to one
 // booking (used right after a booking is confirmed). Never throws.
 async function sendTimedTemplates(sql, { orderId = null, deadlineMs = 7000 } = {}) {
@@ -460,7 +474,7 @@ async function sendTimedTemplates(sql, { orderId = null, deadlineMs = 7000 } = {
   try {
     const load = (withMinutes) => withMinutes
       ? sql`SELECT t.id AS template_id, t.title, t.body, t.send_trigger, t.send_offset_days, t.send_offset_minutes, t.send_offset_unit,
-                   to_jsonb(t)->>'send_at_time' AS send_at_time, t.auto_send_listing_ids,
+                   to_jsonb(t)->>'send_at_time' AS send_at_time, COALESCE((to_jsonb(t)->>'send_if_late')::boolean, true) AS send_if_late, t.auto_send_listing_ids,
                    o.id AS order_id, o.listing_id, o.arrival, o.departure, o.created_at, l.check_in_time, l.check_out_time, l.timezone
             FROM message_templates t
             JOIN guests owner ON owner.id = t.host_id AND owner.host_id IS NOT NULL
@@ -494,7 +508,8 @@ async function sendTimedTemplates(sql, { orderId = null, deadlineMs = 7000 } = {
     if (Date.now() - started > deadlineMs) break;
     if (!appliesToListing(row, row.listing_id)) continue;
     const w = timedSendWindow(row);
-    if (!w || now < w.at || now > w.until) continue;
+    if (!w || now < w.at) continue;
+    if (now > w.until && !bookedLate(row, w, now)) continue;
     try {
       const ctx = await loadBookingContext(sql, row.order_id);
       if (!ctx) continue;
@@ -539,7 +554,10 @@ function checkinDue(row, plan, ms = Date.now()) {
     send_offset_unit: plan.unit, send_at_time: plan.atTime, arrival: row.arrival, departure: row.departure,
     check_in_time: row.check_in_time, timezone: row.timezone, created_at: row.created_at });
   if (!w) return 'late';
-  return ms < w.at ? 'early' : ms > w.until ? 'late' : 'due';
+  if (ms < w.at) return 'early';
+  if (ms <= w.until) return 'due';
+  // Booked after its moment had passed: sent now rather than never (owner, 25 Nov 2026).
+  return bookedLate({ send_trigger: plan.trigger, created_at: row.created_at, departure: row.departure, check_out_time: row.check_out_time, timezone: row.timezone }, w, ms) ? 'due' : 'late';
 }
 // Once per booking and kind. Before the database update adds the table,
 // the old behaviour (send on confirmation, no guard) carries on.
@@ -596,12 +614,58 @@ async function sendScheduledCheckinInfo(sql, { deadlineMs = 3000 } = {}) {
 // Everything scheduled: the timed templates above, plus the morning-of
 // messages (check-in day / check-out day), which wait until 07:30 in the
 // property's time zone so frequent runs never send them at midnight.
+// ---- Messages a host scheduled (owner, 25 Nov 2026) ----
+// Due ones are taken (one job at a time, SKIP LOCKED), checked again —
+// messaging still open, nothing about booking or paying outside Aerva,
+// contact details removed as for a typed message — and posted as the host.
+async function sendScheduledHostMessages(sql, { deadlineMs = 3000 } = {}) {
+  const started = Date.now();
+  const out = { sent: 0, failed: 0 };
+  let due;
+  try {
+    // One stuck mid-send (a job cut off) goes back in the queue after 10 minutes.
+    await sql`UPDATE scheduled_messages SET status = 'pending' WHERE status = 'sending' AND picked_at < now() - interval '10 minutes'`;
+    due = await sql`UPDATE scheduled_messages SET status = 'sending', picked_at = now()
+                    WHERE id IN (SELECT id FROM scheduled_messages WHERE status = 'pending' AND send_at <= now()
+                                 ORDER BY send_at LIMIT 20 FOR UPDATE SKIP LOCKED)
+                    RETURNING id, conversation_id, body, photo_urls`;
+  } catch (err) { return out; }   // before the database update
+  const G = require('./_message-guard');
+  for (const m of due) {
+    if (Date.now() - started > deadlineMs) { await sql`UPDATE scheduled_messages SET status = 'pending' WHERE id = ${m.id} AND status = 'sending'`; continue; }
+    const fail = async (why) => { out.failed++; await sql`UPDATE scheduled_messages SET status = 'failed', fail_reason = ${why} WHERE id = ${m.id}`; };
+    try {
+      if (await G.messagingClosed(sql, m.conversation_id)) { await fail('Messages on this booking have closed.'); continue; }
+      const text = String(m.body || '');
+      if (text && G.offPlatformIntent(text)) { await fail('Not sent: bookings and payments stay on Aerva.'); continue; }
+      let photos = Array.isArray(m.photo_urls) ? m.photo_urls : [];
+      if (photos.length && !(await G.photosAllowed(sql, m.conversation_id))) photos = [];
+      if (!text && !photos.length) { await fail('Photos can no longer be shared on this booking.'); continue; }
+      const guard = text ? await G.guardMessage(sql, { conversationId: m.conversation_id, senderType: 'host', text }) : { displayText: '', wasRedacted: false, rewrite: [] };
+      for (const r of guard.rewrite) await sql`UPDATE messages SET display_text = ${r.display_text}, was_redacted = true WHERE id = ${r.id} AND conversation_id = ${m.conversation_id}`;
+      const ins = photos.length
+        ? await sql`INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted, photo_urls, original_photo_urls)
+                    VALUES (${m.conversation_id}, 'host', ${text}, ${guard.displayText}, ${guard.wasRedacted}, ${JSON.stringify(photos)}::jsonb, ${JSON.stringify(photos)}::jsonb) RETURNING id`
+        : await sql`INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted)
+                    VALUES (${m.conversation_id}, 'host', ${text}, ${guard.displayText}, ${guard.wasRedacted}) RETURNING id`;
+      await sql`UPDATE scheduled_messages SET status = 'sent', sent_at = now(), message_id = ${ins[0].id} WHERE id = ${m.id}`;
+      out.sent++;
+    } catch (err) {
+      console.error('scheduled message failed:', m.id, err.message);
+      await fail('Could not be sent. Please send it again.').catch(() => {});
+    }
+  }
+  return out;
+}
+
 async function sendScheduledTemplates(sql, { deadlineMs = 7000 } = {}) {
   const started = Date.now();
   const timed = await sendTimedTemplates(sql, { deadlineMs });
   const checkin = await sendScheduledCheckinInfo(sql, { deadlineMs: Math.max(1000, deadlineMs - (Date.now() - started)) });
-  const out = { sent: timed.sent + checkin.sent, failed: timed.failed + checkin.failed, held: (timed.held || 0) + (checkin.held || 0) };
+  let own = { sent: 0, failed: 0 };
+  try { own = await sendScheduledHostMessages(sql, { deadlineMs: Math.max(1000, deadlineMs - (Date.now() - started)) }); } catch (e) { console.error('scheduled host messages:', e.message); }
+  const out = { sent: timed.sent + checkin.sent + own.sent, failed: timed.failed + checkin.failed + own.failed, held: (timed.held || 0) + (checkin.held || 0) };
   return out;
 }
 
-module.exports = { missingDetails, atClock, checkinPlan, checkinDue, sendScheduledCheckinInfo, resolveTemplateText, resolveTemplateForSend, buildCheckinInstructionsText, buildCheckinStepsText, sendBookingConfirmedTemplates, sendScheduledTemplates, sendTimedTemplates, timedSendWindow, parseClock, zonedToUtc, loadBookingContext };
+module.exports = { bookedLate, sendScheduledHostMessages, missingDetails, atClock, checkinPlan, checkinDue, sendScheduledCheckinInfo, resolveTemplateText, resolveTemplateForSend, buildCheckinInstructionsText, buildCheckinStepsText, sendBookingConfirmedTemplates, sendScheduledTemplates, sendTimedTemplates, timedSendWindow, parseClock, zonedToUtc, loadBookingContext };

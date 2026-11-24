@@ -326,6 +326,7 @@ module.exports = async (req, res) => {
                experience_price_unit, commission_rate,
                check_in_time, check_out_time, wifi_name, wifi_password, access_code,
                COALESCE((to_jsonb(listings)->>'included_guests')::int, 2) AS included_guests, COALESCE((to_jsonb(listings)->>'extra_guest_fee')::int, 1500) AS extra_guest_fee,
+               to_jsonb(listings)->'delivery_info' AS delivery_info,
                auto_send_checkin_instructions, checkin_photos, status, rooms_pending_review, status_before_compliance_block, admin_status_reason, timezone,
                COALESCE(to_jsonb(listings)->>'cancellation_policy', 'flexible') AS cancellation_policy,
                -- the host's choice (2026-11-10-06-free-cancel-optin.sql); missing = off
@@ -824,6 +825,20 @@ module.exports = async (req, res) => {
         RETURNING id, property_name, host_email, max_guests
       `;
       const listing = updated[0];
+      // Deliveries and home services (2026-11-25-01): kept apart so a save
+      // still works before the database update adds the column.
+      if (req.body && req.body.deliveryInfo && typeof req.body.deliveryInfo === 'object') {
+        const d = req.body.deliveryInfo;
+        const APPS = ['blinkit', 'zepto', 'instamart', 'bigbasket', 'swiggy', 'zomato', 'urban_company', 'amazon_now'];
+        const clean = {
+          apps: Array.isArray(d.apps) ? [...new Set(d.apps.filter(a => APPS.includes(a)))] : [],
+          doorstep: ['door', 'gate', 'ask'].includes(d.doorstep) ? d.doorstep : null,
+          hours: typeof d.hours === 'string' ? d.hours.trim().slice(0, 60) : '',
+          note: typeof d.note === 'string' ? require('./_redact').redactContactInfo(d.note.trim().slice(0, 300)).displayText : ''
+        };
+        try { await sql`UPDATE listings SET delivery_info = ${JSON.stringify(clean)}::jsonb WHERE id = ${listingId}`; }
+        catch (e) { if (e.code !== '42703') throw e; }
+      }
       const specialSaved = await special.saveSpecial(sql, listingId, specialIn.values);
       if (extraGuestSetting) {
         try {

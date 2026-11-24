@@ -117,7 +117,7 @@ async function stayFor(sql, orderId) {
     SELECT o.id, o.status, o.suite_name, o.arrival, o.departure, o.nights, o.guests, o.guest_id, o.guest_email,
            o.razorpay_order_id, to_jsonb(o)->>'confirmation_code' AS confirmation_code,
            to_jsonb(o)->>'group_booking_id' AS group_booking_id, to_jsonb(o)->>'transfer_change_id' AS transfer_change_id,
-           l.id AS listing_id, l.property_name, l.city, to_jsonb(l)->>'area' AS area, l.formatted_address, l.host_id,
+           l.id AS listing_id, l.property_name, l.city, to_jsonb(l)->>'area' AS area, l.formatted_address, l.latitude, l.longitude, l.host_id,
            l.check_in_time, l.check_out_time, l.timezone, l.host_email, l.cover_photo_url,
            COALESCE(l.listing_type, 'stay') AS listing_type,
            -- A transferred booking is several rows on this payment: the gift lasts until the last part still booked ends.
@@ -562,7 +562,7 @@ async function decorateBookings(sql, guestId, bookings) {
         gift_id: g.id, gift_accepted: accepted, suite_name: s.property_name, listing_id: s.listing_id, listing_type: s.listing_type,
         arrival: dateStr(s.arrival), departure: dateStr(s.departure), nights: s.nights, guests: s.guests, status: s.status,
         confirmation_code: accepted ? s.confirmation_code : null, listing_name: s.property_name, listing_city: s.city, listing_area: s.area,
-        listing_address: accepted ? s.formatted_address : null, check_in_time: s.check_in_time, check_out_time: s.check_out_time,
+        listing_address: accepted ? s.formatted_address : null, exact_lat: accepted && s.status === 'paid' ? s.latitude : null, exact_lng: accepted && s.status === 'paid' ? s.longitude : null, check_in_time: s.check_in_time, check_out_time: s.check_out_time,
         local_today: dateStr(s.local_today), can_change: false, can_cancel_request: false, can_report: false, review_state: null,
         // The guest staying may report a problem on arrival (check-in day, until 10 AM the next day).
         can_report_arrival: accepted && s.status === 'paid' && (s.listing_type || 'stay') === 'stay' && dateStr(s.local_today) >= dateStr(s.arrival)

@@ -1,3 +1,63 @@
+// ---- What guests do (owner, 25 Nov 2026: Admin → Guest behaviour) ----
+// Searches, homes opened, compare, wishlist, map, checkout and paid, each
+// with the clicks so far this visit (so Admin sees how many clicks a
+// booking takes). A random id per tab session; the account only when
+// signed in (api/get-listings.js ?track). Sent in small batches, never in
+// the way of anything.
+(function aervaTracker(){
+  let sid = null;
+  try{ sid = sessionStorage.getItem('aerva_sid'); if(!sid){ sid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)); sessionStorage.setItem('aerva_sid', sid); } }catch(e){ sid = 'x' + Math.random().toString(36).slice(2, 14); }
+  let clicks = 0; try{ clicks = Number(sessionStorage.getItem('aerva_clicks')) || 0; }catch(e){}
+  const started = (() => { try{ const v = Number(sessionStorage.getItem('aerva_t0')); if(v) return v; const n = Date.now(); sessionStorage.setItem('aerva_t0', String(n)); return n; }catch(e){ return Date.now(); } })();
+  const queue = [];
+  const api = () => (window.AERVA_API || 'https://aerva-in.vercel.app') + '/api/get-listings?track=1';
+  function flush(){
+    if(!queue.length) return;
+    const events = queue.splice(0, 40);
+    let tok = null; try{ tok = localStorage.getItem('aerva_guest_session'); }catch(e){}
+    try{
+      fetch(api(), { method: 'POST', keepalive: true, headers: Object.assign({ 'Content-Type': 'application/json' }, tok ? { 'Authorization': 'Bearer ' + tok } : {}),
+        body: JSON.stringify({ sid, events }) }).catch(() => {});
+    }catch(e){}
+  }
+  function track(kind, f){
+    try{
+      f = f || {};
+      const data = Object.assign({}, f.data || {}, { clicks, secs: Math.round((Date.now() - started) / 1000), mobile: window.innerWidth < 760 });
+      queue.push({ kind, listingId: f.listingId || null, city: f.city || null, data });
+      if(kind === 'paid' || kind === 'checkout' || queue.length >= 15) flush();
+    }catch(e){}
+  }
+  window.aervaTrack = track;
+  document.addEventListener('click', (e) => {
+    if(!e.target.closest || !e.target.closest('a, button, [role="button"], .suite-card, .dest-card, input, select')) return;
+    clicks++; try{ sessionStorage.setItem('aerva_clicks', String(clicks)); }catch(err){}
+  }, true);
+  setInterval(flush, 10000);
+  document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flush(); });
+  // The first page of a visit: where they came from (the site only, never the full address).
+  try{
+    if(!sessionStorage.getItem('aerva_visit')){
+      sessionStorage.setItem('aerva_visit', '1');
+      let from = ''; try{ from = document.referrer ? new URL(document.referrer).hostname : ''; }catch(e){}
+      track('visit', { data: { from: from && from !== location.hostname ? from : '', view: new URLSearchParams(location.search).get('view') || 'home' } });
+    }
+  }catch(e){}
+  // Booking requests: what is being paid for (create-order, not quotes).
+  const realFetch = window.fetch;
+  window.fetch = function(input, init){
+    try{
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      if(url.indexOf('/api/create-order') !== -1 && init && typeof init.body === 'string'){
+        const b = JSON.parse(init.body);
+        const st = Array.isArray(b.stays) ? b.stays : [];
+        if(!b.quoteOnly && st.length) track('checkout', { listingId: st[0].listingId, data: { guests: st[0].guests, adults: st[0].adults, children: st[0].children || 0, arrival: st[0].arrival, departure: st[0].departure, homes: st.length, group: !!b.group } });
+      }
+    }catch(e){}
+    return realFetch.apply(this, arguments);
+  };
+})();
+
 // SMALLER PHOTOS (owner, 24 Nov 2026: "Use smaller photos for cards and
 // slideshows"). Photos are stored at full size in Vercel Blob; cards,
 // thumbnails and the slideshow now ask Vercel's image service for a copy at
@@ -4498,6 +4558,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }catch(err){ /* the device copy is used */ }
   }
   function toggleFavoriteId(listingId, btnEl){
+    try{ window.aervaTrack('wishlist', { listingId: Number(listingId) }); }catch(e){}
     // Saving a home is personal, so it needs an account — logged out, the
     // heart asks you to log in instead of quietly saving on this device.
     if(storageOwner === 'anon'){ window.location.href = 'guest-login.html?next=' + encodeURIComponent(location.pathname.replace(/^\//, '') + location.search); return; }
@@ -6339,6 +6400,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const body = room.querySelector('.mr-body');
     (body || controls).appendChild(seg);
     const setView = (v) => {
+      try{ if(setView.ready && window.aervaTrack) window.aervaTrack('map', { data: { view: v } }); setView.ready = true; }catch(e){}
       room.classList.toggle('mr-view-list', v === 'list');
       seg.querySelectorAll('[data-mr-view]').forEach(b => { const on = b.dataset.mrView === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
       if(v === 'map'){ try{ if(mrState.map) setTimeout(() => mrState.map.invalidateSize(), 30); }catch(e){} }
@@ -6835,6 +6897,27 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     try{ const g = foxGuideNow(city); const t = g && (g.things || [])[0]; if(t) tip = ` Don't miss ${t.name}.`; }catch(e){}
     return base + tip;
   }
+  const destArya = { order: [], i: 0, timer: null };
+  function destAryaMark(name){
+    document.querySelectorAll('#destBoard .dest-card').forEach(c => {
+      const b = c.querySelector('.dest-t b');
+      c.classList.toggle('is-said', !!b && fyNorm(b.textContent) === fyNorm(name));
+    });
+  }
+  function destAryaNext(){
+    const box = document.getElementById('destBoard');
+    if(!box || box.hidden || !box.isConnected || document.hidden || destArya.order.length < 2) return;
+    if(document.body.classList.contains('hero-frozen')) return;          // out of sight: no work
+    const say = box.querySelector('.dest-say'); if(!say) return;
+    destArya.i = (destArya.i + 1) % destArya.order.length;
+    const name = destArya.order[destArya.i];
+    say.classList.remove('is-new'); void say.offsetWidth;
+    say.textContent = destAryaLine(name); say.classList.add('is-new');
+    destAryaMark(name);
+    // Her tip for the place after this one, ready before she gets there.
+    const after = destArya.order[(destArya.i + 1) % destArya.order.length];
+    if(after && !foxGuideNow(after)) foxGuide(after).catch(() => {});
+  }
   function renderDestinations(){
     const sec = document.getElementById('spotlight'), box = document.getElementById('destBoard');
     if(!sec || !box) return false;
@@ -6863,7 +6946,12 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         }).join('')}</div>`;
       // Arya's line comes alive once her guide for that city is in.
       if(!foxGuideNow(pick.name)) foxGuide(pick.name).then(g => { if(g && box.isConnected){ const s = box.querySelector('.dest-say'); if(s) s.textContent = destAryaLine(pick.name); } }).catch(() => {});
+      // Arya moves on to the next place every 10 seconds (owner, 25 Nov 2026).
+      const order = [pick.name].concat(list.map(d => d.name).filter(n => n !== pick.name && (!near || fyNorm(n) !== fyNorm(near))));
+      destArya.order = order; destArya.i = 0;
+      destAryaMark(pick.name);
     }
+    if(!destArya.timer) destArya.timer = setInterval(destAryaNext, 10000);
     box.hidden = false; sec.classList.add('is-dest');
     return true;
   }
@@ -7079,6 +7167,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     return `<button type="button" class="cmp-tick${on ? ' is-on' : ''}" data-cmp="${listing.id}" aria-pressed="${on}"><span class="cmp-box" aria-hidden="true"></span>Compare</button>`;
   }
   function cmpToggle(id){
+    try{ window.aervaTrack('compare', { listingId: Number(id) }); }catch(e){}
     id = String(id);
     if(cmpIds.includes(id)) cmpIds = cmpIds.filter(x => x !== id);
     else if(cmpIds.length >= CMP_MAX){ cmpDrawTray(`You can compare ${CMP_MAX} homes at a time. Remove one to add this.`); return; }
@@ -7792,14 +7881,22 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     try{
       // The set changes every Monday (India time): the cache is per week.
       const cached = sessionStorage.getItem('aerva_dyk:' + dykWeek());
-      if(cached){ dykFacts = JSON.parse(cached); renderDidYouKnow(); return; }
+      const list = cached ? JSON.parse(cached) : null;
+      if(Array.isArray(list) && list.length){ dykFacts = list; renderDidYouKnow(); return; }
     }catch(e){}
     try{
       const r = await fetch(SUITES_API_BASE + '/api/get-listings?travelFacts=1');
       const d = await r.json();
       dykFacts = Array.isArray(d.facts) ? d.facts : [];
-      try{ sessionStorage.setItem('aerva_dyk:' + (d.week || dykWeek()), JSON.stringify(dykFacts)); }catch(e){}
+      // An empty answer is never kept: the next page (or the retry below) asks again.
+      if(dykFacts.length) try{ sessionStorage.setItem('aerva_dyk:' + (d.week || dykWeek()), JSON.stringify(dykFacts)); }catch(e){}
     }catch(e){ dykFacts = []; }
+    // Nothing came back (a slow or failed answer): try once more shortly,
+    // so Ollie still turns up (owner, 25 Nov 2026).
+    if(!dykFacts.length && !loadDidYouKnow.retried){
+      loadDidYouKnow.retried = true;
+      setTimeout(() => { dykAsked = false; dykFacts = null; loadDidYouKnow().then(() => { try{ sideGuides(); }catch(e){} }); }, 8000);
+    }
     renderDidYouKnow();
   }
   function dykWeek(){
@@ -8090,7 +8187,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       l.addEventListener('click', (e) => { if(e.target.closest('[data-owl-next]')) l._touched = Date.now(); });
       r.addEventListener('click', (e) => { if(e.target.closest('[data-fox-next]')) r._touched = Date.now(); });
       setInterval(() => { if(showing(l)){ owlStep(1); drawOwl(true); } }, 10000);
-      setInterval(() => { if(showing(r)) foxStep(); }, 15000);
+      setInterval(() => { if(showing(r)) foxStep(); }, 10000);   // every 10 seconds (owner, 25 Nov 2026)
     }
     return { l, r };
   }
@@ -8881,7 +8978,25 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     return head + note + (list ? ` Try ${list}.` : '');
   }
 
+  // A search as the guest left it (1.5 s after the last change): place,
+  // dates, party, price filter and how many homes it found.
+  function trackSearchNow(){
+    try{
+      const city = (document.getElementById('searchCity').value || '').trim();
+      const n = (id) => Number((document.getElementById(id) || {}).textContent) || 0;
+      const adults = n('guestCountAdults'), children = n('guestCountChildren');
+      const minP = (document.getElementById('minPrice') || {}).value || '', maxP = (document.getElementById('maxPrice') || {}).value || '';
+      const nights = searchArrivalDate && searchDepartureDate ? Math.round((new Date(searchDepartureDate) - new Date(searchArrivalDate)) / 864e5) : null;
+      const key = [city, searchArrivalDate, searchDepartureDate, adults, children, minP, maxP].join('|');
+      if(key === trackSearchNow.last || key === '|||0|0||' || key.replace(/\|/g, '') === '00') return;
+      trackSearchNow.last = key;
+      const found = document.querySelectorAll('#suitesContainer .suite-card').length;
+      window.aervaTrack('search', { city: city ? city.split(',')[0] : null, data: { arrival: searchArrivalDate || null, nights, lead: searchArrivalDate ? Math.round((new Date(searchArrivalDate) - new Date(new Date().toDateString())) / 864e5) : null,
+        adults, children, min: minP ? Number(minP) : null, max: maxP ? Number(maxP) : null, found } });
+    }catch(e){}
+  }
   function applyFiltersAndRender(){
+    try{ clearTimeout(applyFiltersAndRender.t); applyFiltersAndRender.t = setTimeout(trackSearchNow, 1500); }catch(e){}
     const container = document.getElementById('suitesContainer');
     // Guards against a cached copy of this page that still has the old
     // .reveal class on the grid: without .in it would stay at opacity 0.
@@ -10926,8 +11041,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
               <div class="listing-meta">${dateLine} · ${b.guests} guest${b.guests === 1 ? '' : 's'} · ${statusBadgeHtmlGuest(completed ? 'completed' : b.status)}</div>
               ${b.status === 'cancelled' || b.status === 'refunded' ? `<p class="booking-cancel-line">Cancelled${b.cancelled_at ? ` on ${new Date(b.cancelled_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}${b.cancellation_reason ? ` · ${escapeMessageHtml(b.cancellation_reason)}` : ''}${b.refunded && b.refunded.amount > 0 ? ` · ${moneyBoth(b.refunded.amount)} ${b.refunded.pending ? 'is being refunded' : 'refunded'}` : ''}</p>` : ''}
               ${codeHtml}
+              ${b.status === 'paid' ? `<p class="bk-id-line">Booking ID <strong>${Number(b.id)}</strong></p>` : ''}
               ${aervaOwnBookingExtrasHtml(b)}
-              <div class="booking-actions">${chatBtnHtml}${dirHtml}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
+              <div class="booking-actions">${chatBtnHtml}${dirHtml}${b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : ''}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
               ${promiseHtml}
               ${upcoming && b.status === 'paid' ? aervaBookingGlance(b) : ''}
               ${upcoming && b.status === 'paid' && b.listing_id ? `<div class="sx-slot sx-compact" data-suggest-exp-for="${Number(b.listing_id)}" onclick="event.stopPropagation()"></div>` : ''}
@@ -11732,6 +11848,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     inboxCurrentConversationId = conversationId;
     inboxCurrentOrderId = conv.order_id || null;
     inboxCurrentRole = conv.my_role || 'host';
+    try{ inboxSchedulePanel(false); }catch(e){}
     inboxTranslationCache = {}; // fresh conversation, fresh cache
     document.getElementById('inboxPanel').classList.add('chat-open'); // mobile: swap to chat pane
     document.getElementById('inboxPanel').classList.remove('details-open'); // stale details for the PREVIOUS conversation shouldn't linger
@@ -11755,6 +11872,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     else { avatarEl.style.display = 'none'; }
     renderInboxConversationList(); // refresh active-card highlight
     await refreshInboxMessages();
+    loadInboxScheduled();
   }
   document.getElementById('inboxChatBackBtn').addEventListener('click', () => {
     // Mobile only (see the .inbox-chat-back-btn media query) — returns
@@ -12970,7 +13088,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     });
   }
 
-  async function sendInboxMessage(){
+  async function sendInboxMessage(opts){
+    const sendAt = opts && typeof opts === 'object' && typeof opts.sendAt === 'string' ? opts.sendAt : null;
     const input = document.getElementById('inboxChatInput');
     const rawText = input.value.trim();
     const photos = inboxPicker && inboxPicker.allowed ? inboxPicker.urls() : [];
@@ -12994,7 +13113,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const res = await fetch(SUITES_API_BASE + '/api/guest-profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-        body: JSON.stringify({ mode: 'send', conversationId: inboxCurrentConversationId, text, role: inboxCurrentRole, photos })
+        body: JSON.stringify(Object.assign({ mode: 'send', conversationId: inboxCurrentConversationId, text, role: inboxCurrentRole, photos }, sendAt ? { sendAt } : {}))
       });
       // The reason a message was refused (e.g. a template whose details are
       // not set yet), shown under the box instead of the message silently
@@ -13012,8 +13131,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         if(inboxPicker) inboxPicker.clear();
         document.getElementById('inboxChatWarning').style.display = 'none';
         if(errEl) errEl.style.display = 'none';
-        await refreshInboxMessages();
-        loadInboxConversations(); // refreshes last-message preview in the list
+        if(sendAt){ inboxSchedulePanel(false); await loadInboxScheduled(); }
+        else {
+          await refreshInboxMessages();
+          loadInboxConversations(); // refreshes last-message preview in the list
+        }
       } else if(errEl){
         const d = await res.json().catch(() => ({}));
         errEl.textContent = d.error || 'This message could not be sent. Please try again.';
@@ -13023,7 +13145,99 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     input.disabled = false;
     input.focus();
   }
-  document.getElementById('inboxChatSendBtn').addEventListener('click', sendInboxMessage);
+  document.getElementById('inboxChatSendBtn').addEventListener('click', () => sendInboxMessage());
+
+  // ---- Send later (owner, 25 Nov 2026: "option to host to send schedule
+  // message"). Hosts only: a clock beside Send picks a time; the message
+  // waits above the box (with Cancel) and goes out at that time. ----
+  const schedFmt = (d) => new Date(d).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const localInput = (d) => { const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  function inboxScheduleUi(){
+    const send = document.getElementById('inboxChatSendBtn'); if(!send) return {};
+    let btn = document.getElementById('inboxScheduleBtn');
+    if(!btn){
+      btn = document.createElement('button');
+      btn.type = 'button'; btn.id = 'inboxScheduleBtn'; btn.className = 'sched-btn'; btn.setAttribute('aria-label', 'Send later'); btn.title = 'Send later';
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+      send.parentNode.insertBefore(btn, send);
+      btn.addEventListener('click', () => { const p = document.getElementById('inboxSchedulePanel'); inboxSchedulePanel(!p || p.hidden); });
+    }
+    const row = send.closest('.inbox-input-row');
+    let list = document.getElementById('inboxScheduledList');
+    if(!list && row){ list = document.createElement('div'); list.id = 'inboxScheduledList'; list.className = 'sched-list'; list.hidden = true; row.parentNode.insertBefore(list, row); }
+    let panel = document.getElementById('inboxSchedulePanel');
+    if(!panel && row){
+      panel = document.createElement('div'); panel.id = 'inboxSchedulePanel'; panel.className = 'sched-panel'; panel.hidden = true;
+      row.parentNode.insertBefore(panel, row);
+      panel.addEventListener('click', (e) => {
+        const q = e.target.closest('[data-sched-at]'); if(q){ panel.querySelector('#schedWhen').value = q.dataset.schedAt; panel.querySelectorAll('[data-sched-at]').forEach(b => b.classList.toggle('on', b === q)); return; }
+        if(e.target.closest('[data-sched-close]')){ inboxSchedulePanel(false); return; }
+        if(e.target.closest('[data-sched-go]')){
+          const v = panel.querySelector('#schedWhen').value; const msg = panel.querySelector('.sched-msg');
+          const at = v ? new Date(v) : null;
+          if(!at || isNaN(at)){ msg.textContent = 'Choose a date and time.'; return; }
+          if(at.getTime() < Date.now() + 5 * 60000){ msg.textContent = 'Choose a time at least 5 minutes from now, or press Send.'; return; }
+          const input = document.getElementById('inboxChatInput');
+          if(!input.value.trim() && !(inboxPicker && inboxPicker.allowed && inboxPicker.urls().length)){ msg.textContent = 'Write the message first.'; input.focus(); return; }
+          msg.textContent = '';
+          sendInboxMessage({ sendAt: at.toISOString() });
+        }
+      });
+    }
+    return { btn, panel, list };
+  }
+  function inboxSchedulePanel(open){
+    const { panel } = inboxScheduleUi(); if(!panel) return;
+    if(!open){ panel.hidden = true; return; }
+    const conv = inboxConversations.find(c => c.id === inboxCurrentConversationId) || {};
+    const at = (day, h, m) => { const d = day ? new Date(String(day).slice(0, 10) + 'T00:00:00') : new Date(); d.setHours(h, m || 0, 0, 0); return d; };
+    const picks = [];
+    const tom = at(null, 9); tom.setDate(tom.getDate() + 1); picks.push(['Tomorrow, 9:00 AM', tom]);
+    if(conv.arrival){
+      const before = at(conv.arrival, 10); before.setDate(before.getDate() - 1); picks.push(['Day before check-in, 10:00 AM', before]);
+      picks.push(['Check-in day, 9:00 AM', at(conv.arrival, 9)]);
+    }
+    if(conv.departure){ const ev = at(conv.departure, 19); ev.setDate(ev.getDate() - 1); picks.push(['Evening before check-out, 7:00 PM', ev]); }
+    const soon = Date.now() + 5 * 60000;
+    const ok = picks.filter(([, d]) => d.getTime() > soon);
+    const min = localInput(new Date(soon + 60000));
+    panel.innerHTML = `<div class="sched-head"><strong>Send later</strong><button type="button" class="sched-x" data-sched-close aria-label="Close">✕</button></div>
+      ${ok.length ? `<div class="sched-picks">${ok.map(([t, d]) => `<button type="button" data-sched-at="${localInput(d)}">${t}<span>${schedFmt(d)}</span></button>`).join('')}</div>` : ''}
+      <label class="sched-custom">Or pick a time <input type="datetime-local" id="schedWhen" min="${min}" value="${ok.length ? localInput(ok[0][1]) : min}"></label>
+      <p class="sched-note">Write the message in the box below, then schedule it. It goes out within a few minutes of the time, with the same checks as a message you send now.</p>
+      <p class="sched-msg" role="alert"></p>
+      <button type="button" class="btn solid sched-go" data-sched-go>Schedule message</button>`;
+    if(ok.length) panel.querySelector('[data-sched-at]').classList.add('on');
+    panel.hidden = false;
+  }
+  async function loadInboxScheduled(){
+    const { btn, list } = inboxScheduleUi(); if(!list) return;
+    const isHost = inboxCurrentRole === 'host';
+    if(btn) btn.hidden = !isHost;
+    if(!isHost || !inboxCurrentConversationId){ list.hidden = true; inboxSchedulePanel(false); return; }
+    const cid = inboxCurrentConversationId;
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=scheduledMessages&conversationId=' + encodeURIComponent(cid), { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
+      const d = await r.json();
+      if(cid !== inboxCurrentConversationId) return;
+      const rows = r.ok ? (d.scheduled || []) : [];
+      list.hidden = !rows.length;
+      list.innerHTML = rows.map(m => `<div class="sched-item${m.status === 'failed' ? ' is-failed' : ''}">
+          <span class="sched-when">${m.status === 'failed' ? 'Not sent' : 'Scheduled'} · ${escapeMessageHtml(schedFmt(m.send_at))}</span>
+          <span class="sched-text">${escapeMessageHtml(String(m.body || (m.photos ? m.photos + ' photo' + (m.photos === 1 ? '' : 's') : '')).slice(0, 140))}${m.status === 'failed' && m.fail_reason ? ` <em>${escapeMessageHtml(m.fail_reason)}</em>` : ''}</span>
+          ${m.status === 'sending' ? '<span class="sched-sending">Sending…</span>' : `<button type="button" class="sched-cancel" data-sched-cancel="${Number(m.id)}">${m.status === 'failed' ? 'Dismiss' : 'Cancel'}</button>`}
+        </div>`).join('');
+    }catch(e){ list.hidden = true; }
+  }
+  document.addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-sched-cancel]'); if(!c) return;
+    c.disabled = true; c.textContent = '…';
+    try{
+      await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
+        body: JSON.stringify({ mode: 'cancelScheduled', id: Number(c.dataset.schedCancel) }) });
+    }catch(err){}
+    loadInboxScheduled();
+  });
   document.getElementById('inboxChatInput').addEventListener('input', function(){
     const live = inboxPicker && inboxPicker.allowed;
     document.getElementById('inboxChatWarning').style.display = (live ? /\b(instagram|insta|facebook|whatsapp|telegram)\b/i.test(this.value) : looksLikeContactInfo(this.value)) ? 'block' : 'none';
@@ -13136,20 +13350,38 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // delete), and the editor with "Send" timing. Server: guest-profile.js
   // (templates / saveTemplate / deleteTemplate); timed sending:
   // _template-scheduling.js.
+  // auto: part of "Smooth check-in & check-out" (owner, 25 Nov 2026: "Add
+  // more templates that enables user to have smooth check in and check out
+  // process. This can be enabled by host automatically").
   const TEMPLATE_LIBRARY = [
-    { title: 'Booking confirmed', trigger: 'booking_confirmed', days: 0,
+    { title: 'Booking confirmed', trigger: 'booking_confirmed', days: 0, auto: true,
       body: 'Hi @guestname,\n\nThank you for booking @listing for @nights night(s), @arrival to @departure. I look forward to hosting you.\n\nI’ll send check-in details before you arrive. Message me here any time.\n\n@hostname' },
-    { title: 'Check-in details', trigger: 'before_checkin', days: 2, unit: 'days',
-      body: 'Hi @guestname,\n\nYour stay at @listing starts on @arrival.\n\nCheck-in: from @checkin\nCheck-out: by @checkout\nAddress: @location\nMap: @maplink\n\n@checkinsteps\n\nPlease carry a government photo ID for every adult guest.\n\nSee you soon,\n@hostname' },
-    { title: 'Welcome on check-in day', trigger: 'checkin_day', days: 0,
-      body: 'Welcome, @guestname! Today is check-in day at @listing.\n\nCheck-in: from @checkin\n@wifi\n\nMessage me here if you need anything.' },
-    { title: 'Check-out reminder', trigger: 'checkout_day', days: 0,
+    { title: 'Plan your arrival', trigger: 'before_checkin', days: 3, unit: 'days', at: '11:00', auto: true, late: false,
+      body: 'Hi @guestname,\n\nYour stay at @listing is coming up on @arrival.\n\nCheck-in is from @checkin. What time do you expect to arrive, and how many of you are coming? If you are driving, let me know and I’ll share parking details.\n\nLooking forward to it,\n@hostname' },
+    { title: 'Check-in details', trigger: 'before_checkin', days: 1, unit: 'days', at: '10:00', auto: true,
+      body: 'Hi @guestname,\n\nYour stay at @listing starts on @arrival.\n\nCheck-in: from @checkin\nCheck-out: by @checkout\nAddress: @location\nMap: @maplink\n\n@checkinsteps\n\nPlease carry a government photo ID for every adult. Message me here if anything changes.' },
+    { title: 'Welcome on check-in day', trigger: 'checkin_day', days: 0, at: '08:00', auto: true,
+      body: 'Welcome, @guestname! Today is check-in day at @listing.\n\nCheck-in: from @checkin\n@wifi\n\nMessage me here if you need anything on the way.' },
+    { title: 'Settling in?', trigger: 'after_checkin', days: 3, unit: 'hours', auto: true,
+      body: 'Hi @guestname, I hope you have settled in well at @listing.\n\nIs everything as you expected? If anything is missing or not working, tell me here and I’ll sort it out.' },
+    { title: 'Check-out tomorrow', trigger: 'before_checkout', days: 1, unit: 'days', at: '19:00', auto: true,
+      body: 'Hi @guestname,\n\nJust a reminder: check-out is tomorrow by @checkout.\n\nIf you would like a later check-out, ask me here and I’ll see what I can do. Please make sure nothing is left behind.' },
+    { title: 'Check-out reminder', trigger: 'checkout_day', days: 0, at: '07:30', auto: true,
       body: 'Good morning, @guestname. Check-out is by @checkout today.\n\nBefore you leave: close windows and doors, switch off lights and AC, and leave the keys as agreed.\n\nThank you for staying. Safe travels!' },
-    { title: 'Thank you', trigger: 'after_checkout', days: 1, unit: 'days',
+    { title: 'Thank you', trigger: 'after_checkout', days: 1, unit: 'days', at: '11:00', auto: true,
       body: 'Hi @guestname,\n\nThank you for staying at @listing. I hope you had a lovely time.\n\nPlease leave a review on Aerva. It helps other guests and me.\n\nYou’re always welcome back,\n@hostname' },
     { title: 'Directions', trigger: 'manual', days: 0,
       body: 'Here is how to find @listing:\n@location\n@maplink' },
-    { title: 'WiFi', trigger: 'manual', days: 0, body: '@wifi' }
+    { title: 'WiFi', trigger: 'manual', days: 0, body: '@wifi' },
+    { title: 'Early check-in', trigger: 'manual', days: 0,
+      body: 'Hi @guestname, check-in is from @checkin. If the home is ready earlier I’ll let you know here. You are welcome to leave your bags with me before then.' },
+    { title: 'Late check-out', trigger: 'manual', days: 0,
+      body: 'Hi @guestname, check-out is by @checkout. I can keep the home for you a little longer if no one is arriving after you. I’ll confirm here.' },
+    { title: 'Running late?', trigger: 'manual', days: 0,
+      body: 'No problem, @guestname. Take your time and travel safely. @checkinsteps\n\nMessage me here when you are close.' },
+    { title: 'House guidance', trigger: 'manual', days: 0, body: '@guidance' },
+    { title: 'Left something behind?', trigger: 'manual', days: 0,
+      body: 'Hi @guestname, I found something you may have left at @listing. Tell me here how you would like to get it back.' }
   ];
   const TIMED_TRIGGER_WORDS = { before_checkin: 'before check-in', after_checkin: 'after check-in', before_checkout: 'before check-out', after_checkout: 'after check-out' };
   // "18:00" → "6:00 pm"
@@ -13177,6 +13409,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
 
   function syncTemplateTriggerFields(){
     const trig = document.getElementById('tplTrigger').value;
+    { const lw = document.getElementById('tplLateWrap'); if(lw) lw.style.display = trig === 'before_checkin' || trig === 'checkin_day' ? '' : 'none'; }
     const needsDays = !!TIMED_TRIGGER_WORDS[trig];
     const dayOf = trig === 'checkin_day' || trig === 'checkout_day';
     const confirm = trig === 'booking_confirmed';
@@ -13230,6 +13463,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     document.getElementById('tplDays').value = 2;
     document.getElementById('tplUnit').value = 'days';
     document.getElementById('tplAt').value = '';
+    { const lt = document.getElementById('tplLate'); if(lt) lt.checked = true; }
     document.querySelectorAll('.inbox-template-schedule-listing').forEach(cb => { cb.checked = false; });
     syncTemplateTriggerFields();
   }
@@ -13245,6 +13479,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     document.getElementById('tplUnit').value = ['minutes', 'hours'].includes(t.send_offset_unit) ? t.send_offset_unit : 'days';
     document.getElementById('tplDays').value = t.send_trigger === 'booking_confirmed' ? (Number(t.send_offset_value) || 0) : (Number(t.send_offset_value) || Number(t.send_offset_days) || 2);
     document.getElementById('tplAt').value = t.send_at_time || '';
+    { const lt = document.getElementById('tplLate'); if(lt) lt.checked = t.send_if_late !== false; }
     await syncTemplateTriggerFields();
     const ids = (t.auto_send_listing_ids || []).map(Number);
     document.querySelectorAll('.inbox-template-schedule-listing').forEach(cb => { cb.checked = ids.includes(Number(cb.value)); });
@@ -13267,7 +13502,38 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     el.style.color = good ? '#3a7d44' : '#a3402f';
   }
 
-  function renderTemplateLibrary(){ /* ready-made templates now live in Create → Start from */ }
+  // "Smooth check-in & check-out": every automatic message of the set in
+  // one tap; each can still be edited or deleted like any other.
+  function renderTemplateLibrary(){
+    const list = document.getElementById('inboxTemplateListContainer'); if(!list) return;
+    let box = document.getElementById('tplAutoSet');
+    if(!box){ box = document.createElement('div'); box.id = 'tplAutoSet'; box.className = 'tpl-autoset'; list.parentNode.insertBefore(box, list); }
+    const have = new Set(templateList.map(t => String(t.title || '').trim().toLowerCase()));
+    const set = TEMPLATE_LIBRARY.filter(t => t.auto);
+    const missing = set.filter(t => !have.has(t.title.toLowerCase()));
+    const esc = escapeMessageHtml;
+    box.innerHTML = `<div class="tpl-autoset-head"><strong>Smooth check-in &amp; check-out</strong>
+        <span>${missing.length ? `${set.length - missing.length} of ${set.length} automatic messages on` : 'All automatic messages are on'}</span></div>
+      <ol class="tpl-autoset-list">${set.map(t => `<li class="${have.has(t.title.toLowerCase()) ? 'on' : ''}"><b>${esc(t.title)}</b><span>${esc(templateWhen({ send_trigger: t.trigger, send_offset_value: t.days, send_offset_days: t.unit === 'days' ? t.days : 0, send_offset_unit: t.trigger === 'checkin_day' || t.trigger === 'checkout_day' ? null : (t.unit || null), send_at_time: t.at || null }))}</span></li>`).join('')}</ol>
+      ${missing.length ? `<button type="button" class="tpl-btn primary" id="tplAutoOn">Turn on ${missing.length === set.length ? 'all ' + set.length : 'the other ' + missing.length}</button>` : ''}
+      <p class="tpl-hint">Sent on their own, for every property. Booked late? Check-in messages go out as soon as the booking is confirmed. Edit any of them below.</p>
+      <p class="tpl-hint tpl-autoset-msg" role="status"></p>`;
+    const btn = box.querySelector('#tplAutoOn');
+    if(btn) btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Turning on…';
+      const msg = box.querySelector('.tpl-autoset-msg');
+      let done = 0;
+      for(const t of missing){
+        try{
+          await saveTemplatePayload({ title: t.title, body: t.body, sendTrigger: t.trigger, sendOffsetValue: t.days, sendOffsetUnit: t.unit || 'days',
+            sendOffsetDays: (t.unit || 'days') === 'days' ? t.days : undefined, sendAtTime: t.at || '', autoSendListingIds: [], sendIfLate: t.late !== false });
+          done++;
+        }catch(err){ msg.textContent = err.message || 'Could not turn one of them on.'; }
+      }
+      if(done) showTemplateMsg(`${done} automatic message${done === 1 ? '' : 's'} turned on.`, true);
+      loadInboxTemplateManager();
+    });
+  }
 
   async function loadInboxTemplateManager(){
     const container = document.getElementById('inboxTemplateListContainer');
@@ -13345,6 +13611,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       document.getElementById('tplTrigger').value = t.trigger;
       document.getElementById('tplDays').value = t.days || 2;
       document.getElementById('tplUnit').value = t.unit || 'days';
+      document.getElementById('tplAt').value = t.at || '';
       syncTemplateTriggerFields();
     });
     document.getElementById('tplCreateBtn').addEventListener('click', () => { resetTemplateForm(); openTemplateForm(); });
@@ -13376,7 +13643,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const btn = document.getElementById('inboxAddTemplateBtn');
       btn.disabled = true;
       try{
-        await saveTemplatePayload({ templateId: templateEditingId || undefined, title, body, sendTrigger: trigger, sendOffsetValue: days, sendOffsetUnit: unit, sendOffsetDays: unit === 'days' ? days : undefined, sendAtTime: atTime || undefined, autoSendListingIds: ids });
+        await saveTemplatePayload({ templateId: templateEditingId || undefined, title, body, sendTrigger: trigger, sendOffsetValue: days, sendOffsetUnit: unit, sendOffsetDays: unit === 'days' ? days : undefined, sendAtTime: atTime || undefined, autoSendListingIds: ids , sendIfLate: !!(document.getElementById('tplLate') || {}).checked});
         const msg = templateEditingId ? 'Changes saved.' : 'Template created.';
         closeTemplateForm();
         showTemplateMsg(msg, true);
@@ -14147,6 +14414,17 @@ function aervaAmenityGridHtml(list, opts = {}){
     const amenitiesHtml = includedList.length
       ? `<div class="listing-modal-section-title">What's included</div>${aervaAmenityGridHtml(includedList)}`
       : '';
+    // Deliveries and home services, as the host set them (Manage listing).
+    const DL_APPS = { blinkit: 'Blinkit', zepto: 'Zepto', instamart: 'Swiggy Instamart', bigbasket: 'BigBasket', amazon_now: 'Amazon Now', swiggy: 'Swiggy', zomato: 'Zomato', urban_company: 'Urban Company' };
+    const DL_DOOR = { door: 'Pre-approved: delivered to your door, any time.', gate: 'Delivered to the gate or security; you collect it.', ask: 'Tell your host before ordering: security needs the name in advance.' };
+    const di = listing.delivery_info && typeof listing.delivery_info === 'object' ? listing.delivery_info : null;
+    const dlApps = di && Array.isArray(di.apps) ? di.apps.filter(a => DL_APPS[a]) : [];
+    const deliveryHtml = di && (dlApps.length || di.doorstep) ? `<div class="listing-modal-section-title">Deliveries &amp; home services</div>
+      <div class="dl-box">${dlApps.length ? `<div class="dl-apps">${dlApps.map(a => `<span class="dl-app">${escapeMessageHtml(DL_APPS[a])}</span>`).join('')}</div>` : ''}
+        ${di.doorstep ? `<p class="dl-line"><b>${di.doorstep === 'door' ? '✓ ' : ''}</b>${escapeMessageHtml(DL_DOOR[di.doorstep] || '')}</p>` : ''}
+        ${di.hours ? `<p class="dl-line">Deliveries: ${escapeMessageHtml(di.hours)}</p>` : ''}
+        ${di.note ? `<p class="dl-line">${escapeMessageHtml(di.note)}</p>` : ''}
+        <p class="dl-src">As told by the host.</p></div>` : '';
 
     const paidAmenities = Array.isArray(listing.paid_amenities) ? listing.paid_amenities : [];
     const paidAmenitiesHtml = paidAmenities.length
@@ -14254,7 +14532,7 @@ function aervaAmenityGridHtml(list, opts = {}){
               <div class="listing-modal-section-title" style="margin-top:16px;">Photos</div>
               <div id="resortPhotosContainer" data-listing-id="${listing.id}"></div>
               ${buildWalkthroughTeaserHtml(listing)}
-              <div class="listing-included">${amenitiesHtml}</div>
+              <div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>
               <p class="desc" style="margin-top:16px;">${escapeMessageHtml(listing.description)}</p>
               <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
             </div>
@@ -14389,7 +14667,7 @@ function aervaAmenityGridHtml(list, opts = {}){
             ${photosHtml}
             ${buildWalkthroughTeaserHtml(listing)}
             ${/* What's included first, then the description (owner, 24 Nov 2026). */''}
-            <div class="listing-included">${amenitiesHtml}</div>
+            <div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>
             <p class="desc" style="margin-top:16px;">${escapeMessageHtml(listing.description)}</p>
             <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
           </div>
@@ -14564,6 +14842,7 @@ function aervaAmenityGridHtml(list, opts = {}){
   }
 
   function openListingDetail(listingId){
+    try{ const l = listingsById[listingId] || (approvedListings || []).find(x => String(x.id) === String(listingId)); window.aervaTrack('view', { listingId: Number(listingId), city: l ? (l.city || null) : null, data: { price: l ? Number(l.nightly_rate) || null : null, from: openListingDetail.from || 'card', dates: !!(searchArrivalDate && searchDepartureDate) } }); openListingDetail.from = null; }catch(e){}
     // Saved homes come from their own list (renderWishlist), not the search results.
     const listing = listingsById[listingId] || (typeof wishlistListingsById !== 'undefined' && wishlistListingsById && wishlistListingsById[listingId]);
     if(!listing){ location.href = 'index.html?listing=' + encodeURIComponent(listingId); return; }
@@ -16824,6 +17103,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       bookedOn ? ['Booked on', esc(bookedOn)] : null,
       policyName ? ['Refund policy', `${esc(policyName)} · <a href="index.html?view=policies&doc=${policyDoc}" target="_blank" rel="noopener">Read it</a>`] : null,
       b.razorpay_payment_id ? ['Payment ID', `<code>${esc(b.razorpay_payment_id)}</code>`] : null,
+      ['Booking ID', `<strong>${Number(b.id)}</strong>`],
       b.razorpay_order_id ? ['Booking reference', `<code>${esc(b.razorpay_order_id)}</code>`] : null
     ].filter(Boolean);
 
@@ -18022,6 +18302,53 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(menuCollection && isHost) setTimeout(() => { menuCollection.style.display = 'none'; }, 0);
   }
 
+  // The host's day at a glance, on the Today page (owner, 25 Nov 2026:
+  // "Move this to right section. My collection seems to be incorrect
+  // section"): arriving, staying, leaving, this month, and what needs them.
+  const todayInr = (n) => { const v = Number(n); return Number.isFinite(v) && v > 0 ? '₹' + Math.round(v).toLocaleString('en-IN') : '₹—'; };
+  function renderTodaySummary(data){
+    let box = document.getElementById('todaySummary');
+    if(!box){ const list = document.getElementById('todayList'); if(!list) return; box = document.createElement('div'); box.id = 'todaySummary'; box.className = 'host-today'; list.parentNode.insertBefore(box, list); }
+    const t = data.today || {}, list = data.listings || [], bookings = data.bookings || [];
+    const n = (a) => (Array.isArray(a) ? a.length : 0);
+    const names = (a) => (Array.isArray(a) ? a : []).map(x => String(x.guest_name || x.guestName || '').trim().split(/\s+/)[0]).filter(Boolean).slice(0, 2).join(', ');
+    const day = (d) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); return isNaN(x) ? null : x; };
+    const now = new Date(new Date().toDateString()), in30 = new Date(now.getTime() + 30 * 864e5);
+    // This month: stays that start in it, paid; what they pay you.
+    const m0 = new Date(now.getFullYear(), now.getMonth(), 1), m1 = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const month = bookings.filter(b => String(b.status) === 'paid' && day(b.arrival) && day(b.arrival) >= m0 && day(b.arrival) < m1);
+    const monthPay = month.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
+    const monthNights = month.reduce((a, b) => a + (Number(b.nights) || 0), 0);
+    const soon = bookings.filter(b => ['paid', 'confirmed'].includes(String(b.status)) && day(b.arrival) && day(b.arrival) > now && day(b.arrival) <= in30);
+    const soonPay = soon.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
+    const stays = list.filter(l => (l.listing_type || 'stay') === 'stay');
+    const fixes = [];
+    stays.filter(l => l.status === 'approved' && !String(l.cover_photo_url || '').trim()).slice(0, 2).forEach(l => fixes.push({ text: `Choose a cover photo for ${l.property_name || 'your home'}: it is the first thing guests see.`, id: l.id, type: 'stay', go: 'Open', lift: 'Up to +20% bookings', why: 'photos' }));
+    const photoCount = (l) => (Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls.length : 0) + (Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls.length : 0);
+    stays.filter(l => l.status === 'approved' && l.property_type !== 'Resort' && photoCount(l) < 6).slice(0, 2).forEach(l => fixes.push({ text: `${l.property_name || 'A home'} has ${photoCount(l)} photo${photoCount(l) === 1 ? '' : 's'}. Homes with 6 or more get more bookings.`, href: (typeof l.manageLink === 'string' ? l.manageLink + '#photos' : ''), go: 'Add photos', lift: 'Up to +20% bookings', why: 'photos' }));
+    list.filter(l => l.status === 'rejected').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A listing'} was sent back: fix it and send it again.`, id: l.id, type: (l.listing_type || 'stay') === 'experience' ? 'experience' : 'stay', go: 'See why', lift: 'Not bookable until fixed', why: 'live' }));
+    list.filter(l => l.status === 'draft').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A draft'} is not sent for review yet.`, id: l.id, type: 'stay', go: 'Continue', lift: 'From 0 bookings to bookable', why: 'live' }));
+    const waiting = ((data.waitingForDetails && data.waitingForDetails.waiting) || []).length;
+    if(waiting) fixes.push({ text: `${waiting} guest${waiting === 1 ? '' : 's'} still need${waiting === 1 ? 's' : ''} to finish their details before arriving.`, go: '' });
+    const cell = (num, label, sub) => `<div class="ht-cell"><b>${num}</b><span>${label}</span>${sub ? `<em>${escapeMessageHtml(sub)}</em>` : ''}</div>`;
+    const anything = n(t.arrivals) || n(t.staying) || n(t.departures) || soon.length || fixes.length;
+    if(!anything && !stays.some(l => l.status === 'approved')){ box.hidden = true; return; }
+    box.innerHTML = `<div class="ht-head"><h2>At a glance</h2><span>${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+      <div class="ht-grid">
+        ${cell(n(t.arrivals), 'arriving', names(t.arrivals))}
+        ${cell(n(t.staying), 'staying', names(t.staying))}
+        ${cell(n(t.departures), 'leaving', names(t.departures))}
+        ${cell(soon.length, 'booked, next 30 days', soonPay ? todayInr(soonPay) + ' to you' : '')}
+      </div>
+      <div class="ht-month"><span class="ht-fix-t">${new Date().toLocaleDateString('en-IN', { month: 'long' })}</span>
+        <div class="ht-month-row"><span><b>${month.length}</b> booking${month.length === 1 ? '' : 's'}</span><span><b>${monthNights}</b> night${monthNights === 1 ? '' : 's'}</span><span><b>${monthPay ? todayInr(monthPay) : '₹0'}</b> your earnings</span>
+        <a href="host-earnings.html">All earnings →</a></div></div>
+      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Take action</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escapeMessageHtml(f.text)}${f.lift ? ` <em class="ht-lift ht-lift-${f.why}" title="${f.why === 'photos' ? 'Industry figures: Airbnb found listings with professional photos got about 19% more bookings; a Carnegie Mellon study found about 9% more demand from better photos. Not a promise: your own result will show here once Aerva has enough of your bookings.' : 'A home that is not live gets no bookings at all.'}">${escapeMessageHtml(f.lift)}</em>` : ''}</span>${f.id ? `<a class="mg-btn" href="host-dashboard.html">${f.go}</a>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escapeMessageHtml(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
+        : '<p class="ht-ok">Nothing needs you right now.</p>'}
+      ${fixes.some(f => f.why === 'photos') ? '<p class="ht-note">Photo estimates come from industry studies (Airbnb: about 19% more bookings with professional photos; Carnegie Mellon: about 9% more demand from better photos). They are a guide, not a promise.</p>' : ''}
+      `;
+    box.hidden = false;
+  }
   async function showTodayView(){
     document.body.classList.remove('showing-hero');
     hideMainViews();
@@ -18041,6 +18368,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       const data = await res.json();
       if(!res.ok) throw new Error(data.error || 'Could not load today.');
       renderTodayView(data.today);
+      try{ renderTodaySummary(data); }catch(e){ console.error('today summary', e); }
     } catch(err){
       document.getElementById('todayList').innerHTML =
         '<p class="today-empty">Could not load today just now. Please refresh.</p>';
@@ -19970,6 +20298,7 @@ window.aervaDownloadBookingPdf = aervaDownloadBookingPdf;
 // at check-in, each booking's dates and guests, what was paid, and where the
 // confirmation email went. Built only from what verify-payment.js returns.
 function aervaShowBookingSuccess(summary, codes, opts){
+  try{ const its = (summary && summary.items) || []; window.aervaTrack && window.aervaTrack('paid', { data: { orders: its.map(i => i.orderId).filter(Boolean), nights: its.reduce((t, i) => t + (Number(i.nights) || 0), 0), guests: its[0] && its[0].guests, total: summary && summary.paid } }); }catch(e){}
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const day = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const money = (n, cur) => (cur && cur !== 'INR' ? cur + ' ' : '₹') + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -22404,7 +22733,12 @@ function aervaSharedBookingCard(b){
   const checkin = (b.shared === 'group' || b.gift_accepted) && b.status === 'paid'
     ? `<div class="ag-checkin">${b.confirmation_code ? `<div class="confirm-code"><span class="confirm-code-label">Confirmation code</span><span class="confirm-code-value">${esc(b.confirmation_code)}</span><button type="button" class="confirm-code-copy" data-copy-code="${esc(b.confirmation_code)}">Copy</button></div>` : ''}
         ${b.listing_address ? `<p><strong>Address:</strong> ${esc(b.listing_address)}</p>` : ''}
-        <p>Check-in from ${esc(b.check_in_time || '2:00 PM')} · check-out by ${esc(b.check_out_time || '11:00 AM')}. Carry a government photo ID.</p></div>` : '';
+        <p>Check-in from ${esc(b.check_in_time || '2:00 PM')} · check-out by ${esc(b.check_out_time || '11:00 AM')}. Carry a government photo ID.</p>
+        <p class="bk-id-line">Booking ID <strong>${Number(b.id)}</strong></p></div>` : '';
+  // Directions and the PDF, as on the guest's own bookings (owner, 25 Nov 2026).
+  const destS = (b.shared === 'group' || b.gift_accepted) && upcoming && window.aervaBookingDestination ? window.aervaBookingDestination(b) : null;
+  const extraBtns = (destS ? `<a class="filter-clear" href="${esc(destS.go)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Get directions</a>` : '')
+    + ((b.shared === 'group' || b.gift_accepted) && b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : '');
   return `<div class="listing-card booking-card ag-mb" style="margin-bottom:14px;"><div class="listing-info">
     <h3>${esc(b.suite_name || '')}</h3>
     <div class="listing-meta">${when} · ${b.guests} guest${b.guests === 1 ? '' : 's'} · ${b.status === 'paid' ? (upcoming ? 'Confirmed' : 'Completed') : 'Cancelled'}</div>
@@ -22412,7 +22746,7 @@ function aervaSharedBookingCard(b){
     ${b.shared === 'group' ? aervaMyGroupMoneyHtml(b) : ''}
     ${b.gift_message ? `<blockquote class="ag-quote ag-quote-sm">“${esc(b.gift_message)}”</blockquote>` : ''}
     ${checkin}
-    <div class="booking-actions">${accept}${canChat ? `<button type="button" class="filter-clear" data-order-id="${b.id}" data-listing-name="${esc(b.suite_name || '')}">${upcoming ? 'Message host' : 'View messages'}</button>` : ''}${b.can_report_arrival ? `<button type="button" class="filter-clear" data-report-problem="${b.id}" data-listing-name="${esc(b.suite_name || '')}" data-arrival-only="1">Report a problem on arrival</button>` : ''}</div>
+    <div class="booking-actions">${accept}${canChat ? `<button type="button" class="filter-clear" data-order-id="${b.id}" data-listing-name="${esc(b.suite_name || '')}">${upcoming ? 'Message host' : 'View messages'}</button>` : ''}${extraBtns}${b.can_report_arrival ? `<button type="button" class="filter-clear" data-report-problem="${b.id}" data-listing-name="${esc(b.suite_name || '')}" data-arrival-only="1">Report a problem on arrival</button>` : ''}</div>
     <p class="ag-help">${b.shared === 'gift' ? esc(b.gift_from) : esc(b.group.organiserFirstName || 'The organiser')} manages this booking (changes and cancellations).</p>
   </div></div>`;
 }

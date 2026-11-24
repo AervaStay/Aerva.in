@@ -609,15 +609,19 @@ module.exports = async (req, res) => {
             FROM orders o LEFT JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = ${guestId}
             WHERE o.id = ${orderId} AND o.status = 'paid'`)[0];
           if (!o) return res.status(404).json({ error: 'Booking not found.' });
-          let group = null;
+          let group = null, giftCopy = false;
           if (Number(o.guest_id) !== Number(guestId)) {
             let mine = [];
             try {
               mine = o.group_booking_id ? await sql`SELECT c.places, c.amount, gb.places AS total FROM group_claims c JOIN group_bookings gb ON gb.id = c.group_id
                                                     WHERE c.group_id = ${o.group_booking_id} AND c.guest_id = ${guestId} AND c.status = 'paid'` : [];
             } catch (e) { mine = []; }
-            if (!mine.length) return res.status(404).json({ error: 'Booking not found.' });
-            group = { paid: mine.reduce((t, c) => t + Number(c.amount || 0), 0), places: mine.reduce((t, c) => t + Number(c.places || 0), 0), total: Number(mine[0].total) || 0 };
+            if (!mine.length) {
+              // A gift's accepted recipient: the PDF without prices' shares.
+              let role = null; try { role = await require('./_gifts').sharedRole(sql, guestId, orderId); } catch (e) { role = null; }
+              if (role !== 'recipient') return res.status(404).json({ error: 'Booking not found.' });
+              giftCopy = true;   // a gift never shows its price
+            } else group = { paid: mine.reduce((t, c) => t + Number(c.amount || 0), 0), places: mine.reduce((t, c) => t + Number(c.places || 0), 0), total: Number(mine[0].total) || 0 };
           } else if (o.group_booking_id) {
             try {
               const mine = await sql`SELECT c.places, c.amount, gb.places AS total FROM group_claims c JOIN group_bookings gb ON gb.id = c.group_id
@@ -639,7 +643,7 @@ module.exports = async (req, res) => {
           const { generateBookingConfirmationPdf } = require('./_confirm-booking');
           const pdf = await generateBookingConfirmationPdf(isStay ? [item] : [], isStay ? [] : [item], o.razorpay_order_id || ('AERVA-' + o.id),
             o.charge_currency || 'INR', n(o.coupon_discount), codes,
-            { sql, guestName: (o.g_first || String(o.g_name || '').split(' ')[0]) || null, group });
+            { sql, guestName: (o.g_first || String(o.g_name || '').split(' ')[0]) || null, group, noPrices: giftCopy, bookingIds: [o.id] });
           res.setHeader('Content-Type', 'application/pdf');
           res.setHeader('Content-Disposition', `attachment; filename="aerva-booking-${String(o.confirmation_code || o.id).replace(/[^A-Za-z0-9-]/g, '')}.pdf"`);
           res.setHeader('Cache-Control', 'private, no-store');
@@ -648,6 +652,20 @@ module.exports = async (req, res) => {
           console.error('bookingPdf failed:', err);
           return res.status(500).json({ error: 'Could not make the PDF right now. Please try again.' });
         }
+      }
+      // GET ?mode=scheduledMessages&conversationId= — the host's messages
+      // waiting to go out in this conversation (and any that could not go).
+      if (mode === 'scheduledMessages') {
+        const cid = Number(req.query.conversationId) || 0;
+        const conv = (await sql`SELECT host_id FROM conversations WHERE id = ${cid}`)[0];
+        if (!conv || myHostId == null || Number(conv.host_id) !== Number(myHostId)) return res.status(404).json({ error: 'Conversation not found.' });
+        try {
+          const rows = await sql`SELECT id, body, send_at, status, fail_reason, COALESCE(jsonb_array_length(photo_urls), 0) AS photos
+                                 FROM scheduled_messages WHERE conversation_id = ${cid}
+                                   AND (status IN ('pending', 'sending') OR (status = 'failed' AND send_at > now() - interval '3 days'))
+                                 ORDER BY send_at LIMIT 30`;
+          return res.status(200).json({ scheduled: rows });
+        } catch (err) { return res.status(200).json({ scheduled: [], notReady: true }); }
       }
       if (mode === 'bookedHostListings') {
         try {
@@ -1073,6 +1091,7 @@ module.exports = async (req, res) => {
           send_offset_unit: t.send_offset_unit || (Number(t.send_offset_days) > 0 ? 'days' : null),
           send_offset_value: t.send_offset_minutes ? (t.send_offset_unit === 'minutes' ? Number(t.send_offset_minutes) : t.send_offset_unit === 'hours' ? Math.round(t.send_offset_minutes / 60) : Math.round(t.send_offset_minutes / 1440)) : (Number(t.send_offset_days) || 0),
           send_at_time: t.send_at_time || null,
+          send_if_late: t.send_if_late !== false,
           send_on_booking_confirmed: !!t.send_on_booking_confirmed,
           auto_send_listing_ids: t.auto_send_listing_ids || []
         })) });
@@ -2232,6 +2251,29 @@ module.exports = async (req, res) => {
           console.warn('off-platform message blocked: conversation', conversationId, 'from', senderType);
           return res.status(400).json({ error: require('./_message-guard').OFF_PLATFORM_TEXT, offPlatform: true });
         }
+        // Send later (owner, 25 Nov 2026: "option to host to send schedule
+        // message"): the same checks as now, then kept until its time. The
+        // 5-minute job sends it (_template-scheduling.js), checking it again.
+        if ((req.body || {}).sendAt) {
+          if (senderType !== 'host') return res.status(403).json({ error: 'Only the host can schedule messages.' });
+          const at = new Date(String(req.body.sendAt));
+          if (isNaN(at)) return res.status(400).json({ error: 'Please choose when to send it.' });
+          if (at.getTime() < Date.now() + 4 * 60000) return res.status(400).json({ error: 'Choose a time at least 5 minutes from now, or send it now.' });
+          if (at.getTime() > Date.now() + 90 * 864e5) return res.status(400).json({ error: 'Messages can be scheduled up to 90 days ahead.' });
+          try {
+            const pend = await sql`SELECT count(*)::int AS n FROM scheduled_messages WHERE conversation_id = ${conversationId} AND status = 'pending'`;
+            if ((pend[0] || {}).n >= 20) return res.status(400).json({ error: 'This conversation already has 20 scheduled messages.' });
+            const row = (await sql`INSERT INTO scheduled_messages (conversation_id, created_by, body, photo_urls, send_at)
+                                   VALUES (${conversationId}, ${guestId}, ${rawText}, ${photos.length ? JSON.stringify(photos) : null}::jsonb, ${at.toISOString()})
+                                   RETURNING id, body, send_at, photo_urls AS photos`)[0];
+            await logAudit(sql, { action: 'message_scheduled', success: true, actorType: 'host', actorIdentifier: String(guestId),
+              targetType: 'conversation', targetId: conversationId, metadata: { scheduledId: row.id, sendAt: row.send_at } });
+            return res.status(200).json({ scheduled: row });
+          } catch (err) {
+            if (err && err.code === '42P01') return res.status(503).json({ error: 'Scheduled messages are being set up. Please try again later.' });
+            throw err;
+          }
+        }
         // Contact details in this message, or built up over the sender's
         // recent messages (_message-guard.js). Earlier pieces lose them too.
         const guard = rawText ? await guardMessage(sql, { conversationId, senderType, text: rawText }) : { displayText: '', wasRedacted: false, rewrite: [], by: null };
@@ -2289,6 +2331,18 @@ module.exports = async (req, res) => {
       // UNSEND_MINUTES of sending it. Both sides then see "This message was
       // unsent". The text is kept in the database for Aerva's records
       // (disputes, safety) and is never shown on either screen again.
+      // Cancel a scheduled message before it goes out.
+      if (mode === 'cancelScheduled') {
+        const id = Number((req.body || {}).id) || 0;
+        try {
+          const r = await sql`UPDATE scheduled_messages s SET status = 'cancelled'
+                              FROM conversations c WHERE s.id = ${id} AND c.id = s.conversation_id AND c.host_id = ${myHostId == null ? -1 : myHostId}
+                                AND s.status IN ('pending', 'failed') RETURNING s.id`;
+          if (!r.length) return res.status(404).json({ error: 'That message has already gone out or was cancelled.' });
+          return res.status(200).json({ success: true });
+        } catch (err) { return res.status(503).json({ error: 'Scheduled messages are being set up. Please try again later.' }); }
+      }
+
       if (mode === 'unsend') {
         const { conversationId, messageId, role } = req.body || {};
         const convRows = await sql`SELECT id, guest_id, host_id FROM conversations WHERE id = ${Number(conversationId) || 0}`;
@@ -2415,7 +2469,7 @@ module.exports = async (req, res) => {
       }
 
       if (mode === 'saveTemplate') {
-        const { templateId, listingId, body, sendOnBookingConfirmed, autoSendListingIds, title, sendTrigger, sendOffsetDays, sendOffsetValue, sendOffsetUnit, sendAtTime } = req.body || {};
+        const { templateId, listingId, body, sendOnBookingConfirmed, autoSendListingIds, title, sendTrigger, sendOffsetDays, sendOffsetValue, sendOffsetUnit, sendAtTime, sendIfLate } = req.body || {};
         const safeBody = typeof body === 'string' ? body.trim().slice(0, 1500) : '';
         if (!safeBody) return res.status(400).json({ error: 'Template text can\'t be empty.' });
         const safeTitle = typeof title === 'string' ? title.trim().slice(0, 80) : '';
@@ -2476,6 +2530,8 @@ module.exports = async (req, res) => {
         // database update adds the column.
         async function saveTemplateTime(id) {
           try { await sql`UPDATE message_templates SET send_at_time = ${safeAtTime} WHERE id = ${id}`; }
+          catch (e) { if (e.code !== '42703') throw e; }
+          try { await sql`UPDATE message_templates SET send_if_late = ${sendIfLate !== false} WHERE id = ${id}`; }
           catch (e) { if (e.code !== '42703') throw e; }
         }
         // The page never sends listingId: leaving it out keeps the listing

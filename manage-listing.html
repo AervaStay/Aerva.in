@@ -271,6 +271,14 @@
   .photo-tips{ border:1px solid #e3d6c0; background:#fbf7f0; border-radius:12px; padding:12px 16px; margin:0 0 16px; font-size:14px; line-height:1.5; }
   .photo-tips strong{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:17px; }
   .photo-tips ul{ margin:6px 0 0; padding-left:18px; }
+  .dl-hint{ font-size:13px; color:#5e5347; margin:4px 0 10px; }
+  .np-h{ margin:10px 0 4px !important; font-family:'Jost', sans-serif !important; font-size:12px !important; letter-spacing:.1em; text-transform:uppercase; color:#6b5a3a !important; }
+  .np-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .np-list li{ display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid #f0e8dc; font-size:14px; }
+  .np-list li small{ color:#6b5a3a; font-size:12.5px; }
+  .np-list button{ flex:none; border:1px solid #1c1a17; background:#fff; border-radius:999px; padding:4px 12px; font:500 13px 'Jost', sans-serif; cursor:pointer; }
+  .np-list button:disabled{ opacity:.5; cursor:default; }
+  .np-added{ flex:none; font-style:normal; font-size:13px; color:#2f5a2b; }
 </style>
 <!--
   Testing OpenStreetMap via Leaflet.js here ONLY (manage-listing.html) —
@@ -288,6 +296,8 @@
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 <script src="aerva-photo-location.js?v=2026-11-07a"></script>
 <script src="aerva-special.js?v=2026-11-10a"></script>
+<script src="aerva-occasions.js?v=2026-11-23b"></script>
+<script src="aerva-arya-host.js?v=2026-11-25b"></script>
 <script>
 // Light photo previews (owner, 22 Nov 2026: on an iPhone the page reloaded
 // while working with photos). A photo picked here used to be shown as the
@@ -528,6 +538,7 @@
         <div class="eyebrow">Your listing’s extras</div>
         <p style="font-size:12px; opacity:0.6; margin-top:-4px; margin-bottom:12px;">Optional. Changes go live when you save; Aerva is told what they say. Phone numbers, emails and links in the text are removed.</p>
         <div id="manageSpecialEditor"></div>
+        <div id="manageNearbyPicks"></div>
       </div>
 
       <div class="eyebrow" id="photosSection">Photos</div>
@@ -596,6 +607,30 @@
         <label class="check-item"><input type="checkbox" name="service" value="Concierge / Local Guide"> Concierge / Local Guide</label>
         <label class="check-item"><input type="checkbox" name="service" value="Spa / Massage on request"> Spa / Massage on request</label>
       </div>
+
+      <div class="eyebrow" style="margin-top:24px;">Deliveries &amp; home services <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(shown to guests)</span></div>
+      <p class="dl-hint">Which apps deliver to this home? To check, open each app and set the delivery location to this home's map pin.</p>
+      <div class="check-grid" id="deliveryAppsGrid">
+        <label class="check-item"><input type="checkbox" name="dlApp" value="blinkit"> Blinkit</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="zepto"> Zepto</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="instamart"> Swiggy Instamart</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="bigbasket"> BigBasket</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="amazon_now"> Amazon Now / Fresh</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="swiggy"> Swiggy (food)</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="zomato"> Zomato (food)</label>
+        <label class="check-item"><input type="checkbox" name="dlApp" value="urban_company"> Urban Company (salon, cleaning, repairs)</label>
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="dlDoorstep">How deliveries reach guests</label>
+        <select id="dlDoorstep">
+          <option value="">Not set</option>
+          <option value="door">Pre-approved: delivered to the door, any time</option>
+          <option value="gate">Delivered to the gate or security; the guest collects</option>
+          <option value="ask">Ask the host first (security needs the name in advance)</option>
+        </select>
+      </div>
+      <div class="field"><label for="dlHours">Delivery hours, if limited <span style="opacity:.6;">(optional)</span></label><input type="text" id="dlHours" maxlength="60" placeholder="e.g. 8 AM to 10 PM"></div>
+      <div class="field"><label for="dlNote">Anything else <span style="opacity:.6;">(optional)</span></label><input type="text" id="dlNote" maxlength="300" placeholder="e.g. Urban Company staff need a visitor pass from the gate"></div>
 
       <div class="eyebrow" style="margin-top:24px;">Pet Policy <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(separate from the free amenities above)</span></div>
       <div class="field">
@@ -993,6 +1028,44 @@
   // uploads) is the cover — shared across both categories, same pattern
   // as the listing submission form.
   let coverPhotoKey = null;
+  // Places near the home, found from its map pin (owner, 25 Nov 2026:
+  // "fetch nearby restaurants, dining etc and show to the host to add
+  // these to show why guest choose it"). Arya lists them; one tap adds a
+  // place to "Recommended by your host". The places come from
+  // OpenStreetMap through api/_nearby.js, saved when the home is approved.
+  async function loadNearbyPicks(l){
+    const box = document.getElementById('manageNearbyPicks'); const A = window.AervaAryaHost;
+    if(!box || !A || !manageSpecialEditor) return;
+    if(l.status !== 'approved'){ box.innerHTML = A.card({ title: 'Places near your home', lines: ['Once your home is approved I will find restaurants, cafés and things to do around it, and you can add the best ones here in one tap.'] }); return; }
+    box.innerHTML = A.card({ title: 'Finding places near your home…', lines: [] });
+    let d = null;
+    try{ const r = await fetch((window.AERVA_API || 'https://aerva-in.vercel.app') + '/api/get-listings?nearby=' + encodeURIComponent(l.id)); d = r.ok ? await r.json() : null; }catch(e){ d = null; }
+    const km = (x) => { const n = Number(x); return !Number.isFinite(n) ? '' : n < 1 ? Math.round(n * 1000) + ' m' : (Math.round(n * 10) / 10) + ' km'; };
+    const food = ((d && d.food) || []).slice(0, 8).map(p => ({ kind: 'food_drink', name: p.name, note: p.label || '', distance: km(p.km) }));
+    const things = ((d && d.things) || []).slice(0, 8).map(p => ({ kind: 'things_to_do', name: p.name, note: p.label || '', distance: km(p.km) }));
+    const shops = ((d && d.essentials) || []).filter(p => /Mall|Grocery|Supermarket/i.test(p.label || p.kind || '')).slice(0, 4).map(p => ({ kind: 'shopping', name: p.name, note: p.label || '', distance: km(p.km) }));
+    const picks = food.concat(things, shops).filter(p => p.name);
+    if(!picks.length){ box.innerHTML = A.card({ title: 'Places near your home', lines: ['I could not find places around your map pin yet. I will try again later; you can add your own favourites above.'] }); return; }
+    const render = () => {
+      const g = manageSpecialEditor.get();
+      const have = new Set(g.hostRecommendations.map(r => String(r.name || '').trim().toLowerCase()));
+      const full = g.hostRecommendations.length >= (window.AervaSpecial.LIMITS.recs || 10);
+      const row = (p, i) => `<li><span><b>${A.esc(p.name)}</b> <small>${A.esc([p.note, p.distance].filter(Boolean).join(' · '))}</small></span>${have.has(p.name.toLowerCase()) ? '<em class="np-added">Added</em>' : `<button type="button" data-np="${i}" ${full ? 'disabled title="Recommended by your host is full (10)"' : ''}>+ Add</button>`}</li>`;
+      const group = (title, list) => list.length ? `<p class="np-h">${title}</p><ul class="np-list">${list.map(p => row(p, picks.indexOf(p))).join('')}</ul>` : '';
+      box.innerHTML = A.card({ title: 'Places near your home guests will love', lines: ['I found these around your map pin. Add the ones you would recommend: they show on your listing under "Recommended by your host" and tell guests why to pick your home. Save to publish.'] });
+      box.querySelector('.arya-host-body').insertAdjacentHTML('beforeend', group('Food &amp; drink', food) + group('Things to do', things) + group('Shopping', shops));
+    };
+    render();
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-np]'); if(!b) return;
+      const p = picks[Number(b.dataset.np)]; if(!p) return;
+      const g = manageSpecialEditor.get();
+      manageSpecialEditor.set({ special_highlights: g.specialHighlights, special_story: g.specialStory,
+        host_recommendations: g.hostRecommendations.concat([{ kind: p.kind, name: p.name, note: p.note, distance: p.distance, link: '' }]),
+        suggested_experience_ids: g.suggestedExperienceIds });
+      render();
+    });
+  }
   let manageSpecialEditor = null; // aerva-special.js, mounted once the listing loads (stays only)
 
   // Amount and Minimum Nights are meaningless with no discount active —
@@ -2066,6 +2139,9 @@
       document.querySelectorAll('input[name="service"]').forEach(cb => {
         cb.checked = currentServices.includes(cb.value);
       });
+      { const di = l.delivery_info && typeof l.delivery_info === 'object' ? l.delivery_info : {};
+        document.querySelectorAll('input[name="dlApp"]').forEach(cb => { cb.checked = Array.isArray(di.apps) && di.apps.includes(cb.value); });
+        document.getElementById('dlDoorstep').value = di.doorstep || ''; document.getElementById('dlHours').value = di.hours || ''; document.getElementById('dlNote').value = di.note || ''; }
 
       document.getElementById('securityDeposit').value = l.security_deposit || '';
       // Extra guests: what the nightly rate covers, and the fee per extra guest (stays, not Resorts).
@@ -2078,6 +2154,7 @@
         if(!manageSpecialEditor) manageSpecialEditor = window.AervaSpecial.mountEditor(document.getElementById('manageSpecialEditor'), { idPrefix: 'manageSpecial', selfId: l.id, getCity: () => document.getElementById('listingCity').value });
         manageSpecialEditor.set(l);
         document.getElementById('manageSpecialWrap').style.display = '';
+        try{ loadNearbyPicks(l); }catch(e){ console.error('nearby picks', e); }
       }
       document.getElementById('cancellationPolicy').value = l.cancellation_policy === 'firm' ? 'firm' : 'flexible';
       // Free cancellation add-on: stays only (a Resort's rooms book without it).
@@ -2322,6 +2399,7 @@
           coverPhotoUrl: coverPhotoKey,
           amenities: Array.from(document.querySelectorAll('input[name="amenity"]:checked')).map(cb => cb.value),
           services: Array.from(document.querySelectorAll('input[name="service"]:checked')).map(cb => cb.value),
+          deliveryInfo: { apps: Array.from(document.querySelectorAll('input[name="dlApp"]:checked')).map(cb => cb.value), doorstep: document.getElementById('dlDoorstep').value, hours: document.getElementById('dlHours').value, note: document.getElementById('dlNote').value },
           paidAmenities: paidAmenityRows,
           securityDeposit: toInr(document.getElementById('securityDeposit').value),
           // Extra guests (only where the section is shown: stays, not Resorts).

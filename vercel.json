@@ -6,7 +6,7 @@
     },
     "api/get-pending-listings.js": {
       "maxDuration": 60,
-      "includeFiles": "{migrations/**,aerva-policies.js}"
+      "includeFiles": "{migrations/**,aerva-policies.js,node_modules/pdfkit/js/data/**}"
     },
     "api/approve-listing.js": {
       "maxDuration": 60
@@ -19,23 +19,37 @@
     },
     "api/guest-profile.js": {
       "maxDuration": 30,
-      "includeFiles": "aerva-policies.js"
+      "includeFiles": "{aerva-policies.js,node_modules/pdfkit/js/data/**}"
     },
     "api/host-listings.js": {
       "maxDuration": 30,
-      "includeFiles": "aerva-policies.js"
+      "includeFiles": "{aerva-policies.js,node_modules/pdfkit/js/data/**}"
     },
     "api/submit-listing.js": {
       "maxDuration": 60,
       "includeFiles": "aerva-policies.js"
+    },
+    "api/create-order.js": {
+      "includeFiles": "node_modules/pdfkit/js/data/**"
     }
   },
   "images": {
-    "sizes": [256, 640, 1080, 1920],
-    "formats": ["image/avif", "image/webp"],
+    "sizes": [
+      256,
+      640,
+      1080,
+      1920
+    ],
+    "formats": [
+      "image/avif",
+      "image/webp"
+    ],
     "minimumCacheTTL": 2592000,
     "remotePatterns": [
-      { "protocol": "https", "hostname": "*.public.blob.vercel-storage.com" }
+      {
+        "protocol": "https",
+        "hostname": "*.public.blob.vercel-storage.com"
+      }
     ]
   },
   "crons": [

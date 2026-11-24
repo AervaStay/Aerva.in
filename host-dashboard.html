@@ -768,6 +768,14 @@
   .mg-name{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:26px; line-height:1.15; margin:8px 0 4px; color:#1c1a17; overflow-wrap:anywhere; }
   .mg-meta{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#5e5347; margin:0; }
   .mg-note{ font-family:'Bodoni Moda', Georgia, serif; font-size:14px; color:#8a5a12; background:#fbf3e4; border-radius:10px; padding:8px 12px; margin:10px 0 0; }
+  .mg-needs{ margin:12px 0 0; padding:10px 12px; border:1px solid #f0d9a8; background:#fff8ea; border-radius:12px; }
+  .mg-needs-t{ font-size:12.5px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:#7a4f0e; }
+  .mg-needs ul{ list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .mg-needs li{ display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  @media (max-width:700px){ .mg-needs li{ flex-direction:column; align-items:flex-start; } }
+  .mg-needs li span{ font-family:'Bodoni Moda', Georgia, serif; font-size:15.5px; color:#1c1a17; line-height:1.45; }
+  .mg-needs .mg-btn{ height:34px; }
+  .mg-needs-pill{ display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; background:#fbe3b0; color:#6b3f08; font-size:12px; font-weight:600; letter-spacing:.04em; }
   .mg-note.is-bad{ color:#8c2f22; background:#fbeae6; }
   .mg-acts{ display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
   .mg-btn{ display:inline-flex; align-items:center; gap:7px; height:40px; padding:0 15px; border-radius:10px; border:1px solid #ddd2c2; background:#fff; color:#1c1a17;
@@ -815,6 +823,21 @@
   .ht-month-row{ display:flex; flex-wrap:wrap; gap:8px 22px; align-items:baseline; margin-top:6px; font-size:14px; color:#5e5347; }
   .ht-month-row b{ font-family:'Bodoni Moda', Georgia, serif; font-size:20px; font-weight:500; color:#1c1a17; margin-right:4px; }
   .ht-month-row a{ margin-left:auto; color:#8a6c39; font-size:14px; }
+
+  .ht-lift{ display:inline-block; margin-left:8px; font-style:normal; font-family:'Jost', sans-serif; font-size:12px; font-weight:600; border-radius:999px; padding:2px 9px; vertical-align:2px; cursor:help; }
+  .ht-lift-photos{ background:#e6f1e3; color:#2f5a2b; }
+  .ht-lift-live{ background:#fbe9e5; color:#8c2f22; }
+  .ht-note{ margin:8px 0 0; font-size:12.5px; color:#6b5f52; line-height:1.5; }
+
+  /* Easier to read (24 Nov 2026) */
+  .ht-fix-t{ font-size:13px; font-weight:600; color:#7a4f0e; }
+  .ht-fix li{ padding:12px 14px; }
+  .ht-fix li span{ font-size:17px; line-height:1.45; color:#1c1a17; font-weight:500; }
+  .ht-note{ font-size:13.5px; color:#3d342a; }
+  .ht-cell span{ font-size:14px; color:#3d342a; }
+  .ht-cell em{ font-size:14.5px; color:#6b4f1d; }
+  .ht-month-row{ font-size:15px; color:#3d342a; }
+  .ht-head span{ color:#3d342a; }
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
@@ -826,6 +849,8 @@
 <script src="aerva-id-verify.js?v=2026-11-12a"></script>
 <script src="aerva-policies.js?v=2026-11-24x"></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w"></script>
+<script src="aerva-occasions.js?v=2026-11-23b"></script>
+<script src="aerva-arya-host.js?v=2026-11-25b"></script>
 </head>
 <body>
 
@@ -1054,6 +1079,7 @@
         </div>
         <p class="cal-howto" style="font-size:12px; opacity:0.6; margin-top:-6px; margin-bottom:10px;">Tap a date, then tap another to choose a range. Tap a blocked or promoted date to remove it.</p>
         <div id="sbBlockedList"></div>
+        <div id="sbOffersGuide"></div>
         <div id="sbPromotionsList"></div>
 
         <div class="sidebar-section-title">Paid Amenities</div>
@@ -2028,6 +2054,7 @@
         <div class="listing-info">
           <h3>${escH(item.property_name || '(Untitled draft)')}</h3>
           <div class="listing-meta">${escH(item.city || 'No city yet')} · ${inrText(item.nightly_rate)}/night ${statusBadgeHtml(item.status)}</div>
+          ${(() => { const n = mgNeeds(item, false).length; return n ? `<span class="mg-needs-pill">${n === 1 ? '1 step' : n + ' steps'} to get more bookings</span>` : ''; })()}
             ${item.status === 'approved' || item.status === 'deactivated' ? cancelRateHtml(item) : ''}
           ${rejectionNoteHtml}
           ${!isResort && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0) ? `<p class="calendar-hint" data-free-cancel-needs-price style="color:#7a3b12;">Set a price to keep offering free cancellation (Manage listing). Until then guests can’t add it.</p>` : ''}
@@ -3142,7 +3169,7 @@
       const isUnread = !seen.includes('flag:' + n.id);
       const due = (n.autoBlocked || n.listingStatus === 'blocked')
         ? 'Taken down — fix to restore'
-        : (n.daysLeft <= 0 ? 'Due today' : n.daysLeft + ' day' + (n.daysLeft === 1 ? '' : 's') + ' left');
+        : (n.daysLeft < 0 ? 'Overdue — please fix' : n.daysLeft === 0 ? 'Due today' : n.daysLeft + ' day' + (n.daysLeft === 1 ? '' : 's') + ' left');
       // A link, not a button: it goes somewhere, so it should behave like
       // a link — openable in a new tab, and with the destination visible
       // on hover.
@@ -3216,7 +3243,7 @@
     };
     box.style.display = 'block';
     box.innerHTML =
-      '<p class="notice-summary">' + notices.length + ' listing' + (notices.length === 1 ? '' : 's') + ' need' + (notices.length === 1 ? 's' : '') + ' your attention. A listing left unfixed for 15 days is taken off Aerva until it is sorted.</p>'
+      '<p class="notice-summary">' + notices.length + ' listing' + (notices.length === 1 ? '' : 's') + ' need' + (notices.length === 1 ? 's' : '') + ' your attention. A listing left unfixed after 15 days may be paused by Aerva until it is sorted.</p>'
       + notices.map(n => {
           const urgent = n.autoBlocked || n.listingStatus === 'blocked' || n.daysLeft <= 3;
           return '<div class="notice-card' + (urgent ? ' notice-urgent' : '') + '">'
@@ -3302,7 +3329,7 @@
       renderListings(data.listings || []);
       loadHostReviews(data.listings || []);
       allHostBookings = data.bookings || [];
-      try{ renderHostToday(data); }catch(e){ console.error('today card', e); }
+      // The Today card now lives on the Today page (owner, 25 Nov 2026: "Move this to right section").
       renderVerification(data.verification);
       renderWaitingForDetails(data.waitingForDetails);
 
@@ -3616,6 +3643,30 @@
     const n = Number(item.host_cancel_bookings) || 0, r = Number(item.host_cancel_rate) || 0;
     return `cancellation rate ${n ? r : 0}%` + (n ? ` (${Number(item.host_cancel_count) || 0} of ${n} booking${n === 1 ? '' : 's'})` : '');
   }
+  // What each listing still needs, on the listing itself (owner, 25 Nov
+  // 2026: "Highlight this against each listing"). The same checks the
+  // Today page lists, with the likely gain in bookings where it is known.
+  function mgNeeds(item, isExp){
+    const st = item.status, out = [];
+    if(isExp) { if(st === 'draft') out.push({ text: 'Not sent for review yet.', lift: 'From 0 bookings to bookable', why: 'live' }); return out; }
+    const photos = (Array.isArray(item.exterior_photo_urls) ? item.exterior_photo_urls.length : 0) + (Array.isArray(item.interior_photo_urls) ? item.interior_photo_urls.length : 0);
+    if(st === 'draft') out.push({ text: 'Not sent for review yet: finish it to go live.', lift: 'From 0 bookings to bookable', why: 'live' });
+    if(st === 'rejected') out.push({ text: 'Sent back by Aerva: fix it and send it again.', lift: 'From 0 bookings to bookable', why: 'live' });
+    if(st === 'approved' && !String(item.cover_photo_url || '').trim()) out.push({ text: 'Choose a cover photo: it is the first thing guests see.', lift: 'Up to +20% bookings', why: 'photos', go: 'photos' });
+    if(st === 'approved' && item.property_type !== 'Resort' && photos < 6) out.push({ text: `Only ${photos} photo${photos === 1 ? '' : 's'}: add at least 6, bright and wide.`, lift: 'Up to +20% bookings', why: 'photos', go: 'photos' });
+    if(item.property_type !== 'Resort' && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0)) out.push({ text: 'Set a price to keep offering free cancellation.', go: 'details' });
+    return out;
+  }
+  const MG_LIFT_TIP = { photos: 'Industry figures: Airbnb found listings with professional photos got about 19% more bookings; a Carnegie Mellon study found about 9% more demand from better photos. A guide, not a promise.', live: 'A listing that is not live gets no bookings at all.' };
+  function mgNeedsHtml(item, isExp, manageHref){
+    const needs = mgNeeds(item, isExp); if(!needs.length) return '';
+    const id = Number(item.id);
+    const goHref = (n) => n.why === 'live' ? `index.html?view=${isExp ? 'list-experience' : 'list-property'}&edit=${id}` : manageHref ? manageHref + (n.go === 'photos' ? '#photos' : '') : '';
+    return `<div class="mg-needs"><span class="mg-needs-t">Take action to get more bookings</span><ul>${needs.map(n => {
+      const href = goHref(n);
+      return `<li><span>${escH(n.text)}${n.lift ? ` <em class="ht-lift ht-lift-${n.why}" title="${escH(MG_LIFT_TIP[n.why] || '')}">${escH(n.lift)}</em>` : ''}</span>${href ? `<a class="mg-btn" href="${escH(href)}">${n.why === 'live' ? 'Continue' : n.go === 'photos' ? 'Add photos' : 'Open'}</a>` : ''}</li>`;
+    }).join('')}</ul></div>`;
+  }
   function mgHeadHtml(item, isExp){
     const id = Number(item.id), st = item.status;
     const interior = Array.isArray(item.interior_photo_urls) ? item.interior_photo_urls : [];
@@ -3651,7 +3702,7 @@
     else if(st === 'draft') note = '<p class="mg-note">A draft: finish it and send it for review to go live.</p>';
     else if(st === 'deactivated') note = '<p class="mg-note">Hidden from guests and taking no new bookings. Bookings already made go ahead.</p>';
     else if(isResort) note = '<p class="mg-note">A resort’s dates are set room by room on the Status page.</p>';
-    else if(!isExp && st === 'approved' && !String(item.cover_photo_url || '').trim()) note = '<p class="mg-note">No cover photo chosen yet: guests see whichever photo comes first. Pick your best one in Photos &amp; details.</p>';
+
     else if(!isExp && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0)) note = '<p class="mg-note">Set a price to keep offering free cancellation (Photos &amp; details). Until then guests can’t add it.</p>';
     const tabs = st === 'approved' && !isResort
       ? `<div class="mg-tabs" role="tablist">
@@ -3663,9 +3714,26 @@
         ${photo ? `<img class="mg-photo" src="${escH(photo)}" alt="">` : `<div class="mg-photo">${escH((item.property_name || '?').charAt(0).toUpperCase())}</div>`}
         <div>${statusBadgeHtml(st)}
           <h2 class="mg-name">${escH(item.property_name || (st === 'draft' ? '(Untitled draft)' : '(Untitled)'))}</h2>
-          <p class="mg-meta">${escH(meta)}</p>${note}
+          <p class="mg-meta">${escH(meta)}</p>${note}${mgNeedsHtml(item, isExp, manageHref)}
           <div class="mg-acts">${acts.join('')}</div>
         </div></div>${tabs}`;
+  }
+  // Arya's follow-up on this home's recent changes (_arya-review.js).
+  async function mgAryaFollow(id){
+    const A = window.AervaAryaHost; if(!A) return;
+    let d = null;
+    try{ const r = await fetch(API_BASE + '/api/host-listings?aryaReviews=1&listingId=' + id, { headers: { 'Authorization': 'Bearer ' + sessionToken } }); d = r.ok ? await r.json() : null; }catch(e){ d = null; }
+    const ch = (d && d.changes) || [];
+    if(!ch.length || !mgCurrent || mgCurrent.id !== id) return;
+    const head = document.getElementById('mgHead'); if(!head) return;
+    const old = head.querySelector('.mg-arya'); if(old) old.remove();
+    const when = (v) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    const lines = ch.slice(0, 3).map(c => c.reviewed
+      ? `You ${A.esc(c.summary)} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`
+      : `You ${A.esc(c.summary)}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`);
+    const wrap = document.createElement('div'); wrap.className = 'mg-arya';
+    wrap.innerHTML = A.card({ title: 'How your changes are doing', lines });
+    const hero = head.querySelector('.mg-hero'); (hero ? hero.parentNode : head).insertBefore(wrap, hero ? hero.nextSibling : null);
   }
   function mgShow(type, id){
     const item = mgFind(type, id);
@@ -3673,6 +3741,7 @@
     if(!item){ mgCurrent = null; head.hidden = true; head.innerHTML = ''; side.classList.remove('mg-on'); return null; }
     mgCurrent = { type, id: Number(id) };
     head.innerHTML = mgHeadHtml(item, type === 'experience');
+    if(type !== 'experience') mgAryaFollow(Number(id));
     head.hidden = false; side.classList.add('mg-on');
     document.querySelectorAll('#listingsContainer .listing-card').forEach(c => {
       const cid = Number(type === 'experience' ? c.dataset.experienceId : c.dataset.listingId);
@@ -3710,7 +3779,7 @@
     document.querySelectorAll('#mgHead [data-mg-jump]').forEach(x => x.classList.toggle('on', x === j));
     const exp = mgCurrent && mgCurrent.type === 'experience';
     const target = j.dataset.mgJump === 'amenities' ? document.getElementById('sbAmenitiesList')
-      : j.dataset.mgJump === 'offers' ? document.getElementById(exp ? 'expCalGrid' : 'sbPromotionsList')
+      : j.dataset.mgJump === 'offers' ? document.getElementById(exp ? 'expCalGrid' : 'sbOffersGuide')
       : document.getElementById(exp ? 'expPriceInput' : 'sbNightlyRateInput');
     const at = target && (j.dataset.mgJump === 'amenities' ? target.previousElementSibling || target : target);
     if(at) at.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -3737,11 +3806,11 @@
     const soonPay = soon.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
     const stays = list.filter(l => (l.listing_type || 'stay') === 'stay');
     const fixes = [];
-    stays.filter(l => l.status === 'approved' && !String(l.cover_photo_url || '').trim()).slice(0, 2).forEach(l => fixes.push({ text: `Choose a cover photo for ${l.property_name || 'your home'}: it is the first thing guests see.`, id: l.id, type: 'stay', go: 'Open' }));
+    stays.filter(l => l.status === 'approved' && !String(l.cover_photo_url || '').trim()).slice(0, 2).forEach(l => fixes.push({ text: `Choose a cover photo for ${l.property_name || 'your home'}: it is the first thing guests see.`, id: l.id, type: 'stay', go: 'Open', lift: 'Up to +20% bookings', why: 'photos' }));
     const photoCount = (l) => (Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls.length : 0) + (Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls.length : 0);
-    stays.filter(l => l.status === 'approved' && l.property_type !== 'Resort' && photoCount(l) < 6).slice(0, 2).forEach(l => fixes.push({ text: `${l.property_name || 'A home'} has ${photoCount(l)} photo${photoCount(l) === 1 ? '' : 's'}. Homes with 6 or more get more bookings.`, href: (typeof l.manageLink === 'string' ? l.manageLink + '#photos' : ''), go: 'Add photos' }));
-    list.filter(l => l.status === 'rejected').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A listing'} was sent back: fix it and send it again.`, id: l.id, type: (l.listing_type || 'stay') === 'experience' ? 'experience' : 'stay', go: 'See why' }));
-    list.filter(l => l.status === 'draft').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A draft'} is not sent for review yet.`, id: l.id, type: 'stay', go: 'Continue' }));
+    stays.filter(l => l.status === 'approved' && l.property_type !== 'Resort' && photoCount(l) < 6).slice(0, 2).forEach(l => fixes.push({ text: `${l.property_name || 'A home'} has ${photoCount(l)} photo${photoCount(l) === 1 ? '' : 's'}. Homes with 6 or more get more bookings.`, href: (typeof l.manageLink === 'string' ? l.manageLink + '#photos' : ''), go: 'Add photos', lift: 'Up to +20% bookings', why: 'photos' }));
+    list.filter(l => l.status === 'rejected').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A listing'} was sent back: fix it and send it again.`, id: l.id, type: (l.listing_type || 'stay') === 'experience' ? 'experience' : 'stay', go: 'See why', lift: 'Not bookable until fixed', why: 'live' }));
+    list.filter(l => l.status === 'draft').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A draft'} is not sent for review yet.`, id: l.id, type: 'stay', go: 'Continue', lift: 'From 0 bookings to bookable', why: 'live' }));
     const waiting = ((data.waitingForDetails && data.waitingForDetails.waiting) || []).length;
     if(waiting) fixes.push({ text: `${waiting} guest${waiting === 1 ? '' : 's'} still need${waiting === 1 ? 's' : ''} to finish their details before arriving.`, go: '' });
     const cell = (num, label, sub) => `<div class="ht-cell"><b>${num}</b><span>${label}</span>${sub ? `<em>${escH(sub)}</em>` : ''}</div>`;
@@ -3757,8 +3826,9 @@
       <div class="ht-month"><span class="ht-fix-t">${new Date().toLocaleDateString('en-IN', { month: 'long' })}</span>
         <div class="ht-month-row"><span><b>${month.length}</b> booking${month.length === 1 ? '' : 's'}</span><span><b>${monthNights}</b> night${monthNights === 1 ? '' : 's'}</span><span><b>${monthPay ? inrText(monthPay) : '₹0'}</b> your earnings</span>
         <a href="host-earnings.html">All earnings →</a></div></div>
-      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Needs you</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escH(f.text)}</span>${f.id ? `<button type="button" class="mg-btn" data-ht-open="${f.type}:${Number(f.id)}">${f.go}</button>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escH(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
+      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Needs you</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escH(f.text)}${f.lift ? ` <em class="ht-lift ht-lift-${f.why}" title="${f.why === 'photos' ? 'Industry figures: Airbnb found listings with professional photos got about 19% more bookings; a Carnegie Mellon study found about 9% more demand from better photos. Not a promise: your own result will show here once Aerva has enough of your bookings.' : 'A home that is not live gets no bookings at all.'}">${escH(f.lift)}</em>` : ''}</span>${f.id ? `<button type="button" class="mg-btn" data-ht-open="${f.type}:${Number(f.id)}">${f.go}</button>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escH(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
         : '<p class="ht-ok">Nothing needs you right now.</p>'}
+      ${fixes.some(f => f.why === 'photos') ? '<p class="ht-note">Photo estimates come from industry studies (Airbnb: about 19% more bookings with professional photos; Carnegie Mellon: about 9% more demand from better photos). They are a guide, not a promise.</p>' : ''}
       ${n(t.arrivals) || n(t.staying) || n(t.departures) ? '<a class="ht-link" href="index.html?view=today">Open Today →</a>' : ''}`;
     box.hidden = false;
   }
@@ -4696,7 +4766,40 @@
     });
   }
 
+  // Arya on Offers (owner, 25 Nov 2026): how to add one, and offers she
+  // can add in one tap. They join the list like any other: Save Changes
+  // publishes them.
+  function sbRenderOffersGuide(){
+    const box = document.getElementById('sbOffersGuide'); const A = window.AervaAryaHost;
+    if(!box || !A) return;
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const taken = (a, b) => sbPromotionRows.some(p => p.startDate < b && a < p.endDate);
+    const ideas = [];
+    A.longWeekends(120, 2).forEach(w => ideas.push({ name: `${w.name} long weekend`, label: `${w.name} long weekend · 10% off`, sub: A.range(w), type: 'percentage', value: 10, min: null, start: w.arrival, end: iso(add(w.to, 1)) }));
+    ideas.push({ name: 'Last-minute offer', label: 'Last-minute · 15% off', sub: 'Next 7 days', type: 'percentage', value: 15, min: null, start: iso(add(today, 1)), end: iso(add(today, 8)) });
+    ideas.push({ name: 'Week-long stays', label: 'Week-long stays · 10% off', sub: '7+ nights, next 3 months', type: 'percentage', value: 10, min: 7, start: iso(add(today, 1)), end: iso(add(today, 91)) });
+    const open = ideas.filter(i => !taken(i.start, i.end));
+    const lines = [
+      `<ol><li>On the calendar above, tap the first night of the offer, then the last night.</li>
+        <li>Under “run a promotion”, give it a name, choose % off or ₹ off, and a minimum stay if you want one.</li>
+        <li>Tap <b>Add Promotion</b>, then <b>Save Changes</b>. Guests see the lower price on your home straight away.</li></ol>`,
+      'Start small, around 10%, and raise it if those dates stay empty. Long weekends and last-minute nights are where an offer helps most.'
+    ];
+    const acts = open.map((i, k) => `<button type="button" data-arya-offer="${k}">${A.esc(i.label)}<small>${A.esc(i.sub)}</small></button>`).join('');
+    box.innerHTML = A.card({ title: sbPromotionRows.length ? 'Want another offer?' : 'Bring in more bookings with an offer', lines: lines.concat(open.length ? ['Or let me add one for you:'] : []), actions: acts })
+      + '<p class="arya-host-done" id="sbOffersDone" hidden></p>';
+    box.querySelectorAll('[data-arya-offer]').forEach(b => b.addEventListener('click', () => {
+      const i = open[Number(b.dataset.aryaOffer)]; if(!i) return;
+      sbPromotionRows.push({ id: null, name: i.name, discountType: i.type, discountValue: i.value, minNights: i.min, startDate: i.start, endDate: i.end, isActive: true });
+      sbRenderPromotionsList(); try{ sbRenderCalendar(); }catch(e){}
+      const done = document.getElementById('sbOffersDone');
+      if(done){ done.hidden = false; done.textContent = `Added “${i.name}”. Tap Save Changes to publish it.`; }
+    }));
+  }
   function sbRenderPromotionsList(){
+    try{ sbRenderOffersGuide(); }catch(e){ console.error('offers guide', e); }
     const list = document.getElementById('sbPromotionsList');
     if(!sbPromotionRows.length){ list.innerHTML = ''; return; }
     list.innerHTML = sbPromotionRows.map((p, idx) => {
