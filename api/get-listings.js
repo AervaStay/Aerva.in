@@ -2057,8 +2057,8 @@ module.exports = async (req, res) => {
 
       try {
         const rates = await require('./_cancellations').listingCancelRates(sql, filteredExperiences.map(e => e.id));
-        filteredExperiences.forEach(e => { e.host_cancel_rate = (rates[e.id] || { rate: 0 }).rate; });
-      } catch (err) { /* shown as 0% */ }
+        filteredExperiences.forEach(e => { const x = rates[e.id] || { rate: 0, bookings: 0 }; e.host_cancel_rate = x.rate; e.host_cancel_bookings = Number(x.bookings) || 0; });
+      } catch (err) { /* left out: the card then shows nothing rather than a made-up 0% */ }
       await attachLikeCounts(filteredExperiences);
       filteredExperiences.forEach(publicLocation);
       try { const R = require('./_rates'); const now = await R.currentRates(sql); filteredExperiences.forEach(e => { e.guest_fee_rate = now.guest.Experience; }); } catch (err) { /* estimate falls back */ }
@@ -2586,11 +2586,56 @@ module.exports = async (req, res) => {
       // A badge is decoration. If this fails the listings still render.
       console.error('host tier lookup failed (non-fatal):', err);
     }
+    // Host rating and co-host rating (owner, 24 Nov 2026: "show host
+    // rating and cohost rating" when comparing). The host's: every published
+    // stay review on every home they own. A co-host's: every published stay
+    // review on the homes they co-host, whoever owns them. Same weighted
+    // score as a listing's stars. Names are first names only.
+    try {
+      const hostIds = [...new Set(filtered.map(l => l.host_id).filter(Boolean))];
+      const ids = filtered.map(l => l.id).filter(Boolean);
+      if (hostIds.length) {
+        const score = (r) => reviewScore({ hygiene: Number(r.hygiene), communication: Number(r.communication), services: Number(r.services), value: Number(r.value), location: Number(r.location) }, REVIEW_FACTORS);
+        const hr = await sql`
+          SELECT l.host_id, AVG(r.hygiene) AS hygiene, AVG(r.communication) AS communication, AVG(r.services) AS services,
+                 AVG(r.value_rating) AS value, AVG(r.location) AS location, COUNT(*) AS n
+          FROM listing_reviews r JOIN listings l ON l.id = r.listing_id
+          WHERE l.host_id = ANY(${hostIds}) AND r.published_at IS NOT NULL AND r.admin_reverted_at IS NULL AND r.hygiene IS NOT NULL
+          GROUP BY l.host_id`;
+        const byHost = {}; hr.forEach(r => { byHost[r.host_id] = { rating: Number(score(r).toFixed(2)), count: Number(r.n) || 0 }; });
+        let co = [];
+        try {
+          co = await sql`
+            WITH mine AS (
+              SELECT l.id AS listing_id, c.cohost_guest_id
+              FROM listings l JOIN cohosts c ON c.host_id = l.host_id
+              WHERE l.id = ANY(${ids}) AND c.status = 'active' AND c.cohost_guest_id IS NOT NULL AND l.id = ANY(c.listing_ids)
+            )
+            SELECT m.listing_id, m.cohost_guest_id,
+                   COALESCE(NULLIF(btrim(to_jsonb(g)->>'first_name'), ''), split_part(btrim(COALESCE(to_jsonb(g)->>'name', '')), ' ', 1)) AS first_name,
+                   AVG(r.hygiene) AS hygiene, AVG(r.communication) AS communication, AVG(r.services) AS services,
+                   AVG(r.value_rating) AS value, AVG(r.location) AS location, COUNT(r.listing_id) AS n
+            FROM mine m
+            JOIN guests g ON g.id = m.cohost_guest_id
+            LEFT JOIN cohosts c2 ON c2.cohost_guest_id = m.cohost_guest_id AND c2.status = 'active'
+            LEFT JOIN listing_reviews r ON r.listing_id = ANY(c2.listing_ids)
+                 AND r.published_at IS NOT NULL AND r.admin_reverted_at IS NULL AND r.hygiene IS NOT NULL
+            GROUP BY m.listing_id, m.cohost_guest_id, first_name`;
+        } catch (e) { co = []; }
+        const coBy = {};
+        co.forEach(r => { (coBy[r.listing_id] = coBy[r.listing_id] || []).push({ name: r.first_name || 'Co-host', count: Number(r.n) || 0, rating: Number(r.n) > 0 ? Number(score(r).toFixed(2)) : null }); });
+        filtered.forEach(l => {
+          const h = byHost[l.host_id];
+          l.host_rating = h ? h.rating : null; l.host_review_count = h ? h.count : 0;
+          l.cohosts = coBy[l.id] || [];
+        });
+      }
+    } catch (err) { console.error('host rating lookup failed (non-fatal):', err); }
     // Each property's host cancellation rate, last 12 months (_cancellations.js).
     try {
       const rates = await require('./_cancellations').listingCancelRates(sql, filtered.map(l => l.id));
-      filtered.forEach(l => { l.host_cancel_rate = (rates[l.id] || { rate: 0 }).rate; });
-    } catch (err) { /* shown as 0% */ }
+      filtered.forEach(l => { const x = rates[l.id] || { rate: 0, bookings: 0 }; l.host_cancel_rate = x.rate; l.host_cancel_bookings = Number(x.bookings) || 0; });
+    } catch (err) { /* left out: the card then shows nothing rather than a made-up 0% */ }
     // host_id is internal — never send it to a browser.
     filtered.forEach(l => { delete l.host_id; });
 

@@ -762,6 +762,13 @@
 .mn-flagged p{ margin:6px 0; font-size:13.5px; }
 .mn-flagged ul{ list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; }
 .mn-flagged li{ display:flex; justify-content:space-between; align-items:center; gap:12px; background:#fff; border:1px solid #e9cfc8; border-radius:8px; padding:8px 12px; }
+
+.lc-bar{ display:flex; gap:14px; align-items:center; margin:8px 0 12px; font-size:14px; }
+.lc-sum{ font-size:14px; margin:0 0 10px; }
+.lc-row{ display:grid; grid-template-columns:120px 1fr; gap:14px; border:1px solid #e6ded3; padding:10px 12px; margin-bottom:8px; font-size:14px; }
+.lc-row img, .lc-row .lc-none{ width:120px; height:80px; object-fit:cover; background:#f3ede4; display:flex; align-items:center; justify-content:center; font-size:12px; color:#8a7a66; }
+.lc-row ul{ margin:6px 0 0; padding-left:18px; }
+.lc-bad{ color:#a33b2b; } .lc-soft{ color:#8a6a1e; } .lc-ok{ color:#2f7a49; }
 </style>
 <!-- Free OpenStreetMap/Leaflet embed, no API key or billing needed — same
      approach already used on manage-listing.html — so an admin can see
@@ -985,6 +992,12 @@
       <h3>Manage Live Listings</h3>
       <p>Block temporarily pauses a listing (reversible); Remove is a more final takedown. Either way, guests stop seeing it immediately and nothing already booked is affected — this never deletes the listing's history.</p>
       <div id="liveListingsContainer"><p class="empty">Loading…</p></div>
+    </div>
+    <div class="deposit-section" id="launchCheckSection">
+      <h3>Before launch</h3>
+      <p>Every live stay checked for what a guest sees first: a real price, a cover photo, a name that is not a test, and a cover that is not too dark or too washed out. Brightness is measured here in your browser. Whether a photo is straight cannot be measured: look at each cover below and fix any that lean.</p>
+      <div class="lc-bar"><label><input type="checkbox" id="lcOnlyIssues" checked> Only listings that need something</label> <button type="button" class="approve-btn" id="lcRun">Check again</button></div>
+      <div id="launchCheckContainer"><p class="empty">Loading…</p></div>
     </div>
     <div class="deposit-section">
       <h3>Removed photos</h3>
@@ -3544,8 +3557,66 @@
     }catch(e){ alert('Could not restore right now.'); btn.disabled = false; btn.textContent = 'Restore photo'; }
   }
 
+
+  // ---- Before launch: price, cover, test names, cover brightness ----
+  function lcBrightness(url){
+    return new Promise(resolve => {
+      if(!url || !isBlobPhoto(url)) return resolve(null);
+      const im = new Image(); im.crossOrigin = 'anonymous';
+      const t = setTimeout(() => resolve(null), 12000);
+      im.onload = () => { clearTimeout(t); try{
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+        const x = c.getContext('2d'); x.drawImage(im, 0, 0, 64, 64);
+        const d = x.getImageData(0, 0, 64, 64).data; let sum = 0, sq = 0, n = d.length / 4;
+        for(let i = 0; i < d.length; i += 4){ const y = 0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2]; sum += y; sq += y*y; }
+        const mean = sum / n; resolve({ mean: Math.round(mean), contrast: Math.round(Math.sqrt(Math.max(0, sq / n - mean*mean))) });
+      } catch(e){ resolve(null); } };
+      im.onerror = () => { clearTimeout(t); resolve(null); };
+      im.src = url;
+    });
+  }
+  let LC_ROWS = [];
+  function lcLightIssue(b){
+    if(!b) return null;
+    if(b.mean < 70) return { text: `Cover is dark (brightness ${b.mean} of 255): brighten it or choose another`, bad: true };
+    if(b.mean > 215) return { text: `Cover is washed out (brightness ${b.mean} of 255)`, bad: true };
+    if(b.contrast < 28) return { text: `Cover looks flat or hazy (contrast ${b.contrast})`, bad: false };
+    return null;
+  }
+  function renderLaunchCheck(){
+    const box = document.getElementById('launchCheckContainer');
+    const only = document.getElementById('lcOnlyIssues').checked;
+    if(!LC_ROWS.length){ box.innerHTML = '<p class="empty">No live stays.</p>'; return; }
+    const need = LC_ROWS.filter(l => l.issues.some(i => !i.soft) || (l.light && l.light.bad));
+    const sum = `<p class="lc-sum"><strong>${need.length}</strong> of ${LC_ROWS.length} live stays need something before launch.</p>`;
+    const rows = LC_ROWS.filter(l => !only || l.issues.length || l.light).map(l => {
+      const items = l.issues.map(i => `<li class="${i.soft ? 'lc-soft' : 'lc-bad'}">${escAdmin(i.text)}</li>`);
+      if(l.light) items.push(`<li class="${l.light.bad ? 'lc-bad' : 'lc-soft'}">${escAdmin(l.light.text)}</li>`);
+      else if(l.cover && l.bright === null && isBlobPhoto(l.cover)) items.push('<li class="lc-soft">Brightness could not be measured: look at the cover</li>');
+      if(!items.length) items.push('<li class="lc-ok">Ready</li>');
+      const pic = l.cover && isBlobPhoto(l.cover) ? `<a href="${safeUrl(l.cover)}" target="_blank" rel="noopener noreferrer"><img src="${safeUrl(l.cover)}" alt="Cover"></a>` : '<span class="lc-none">No photo</span>';
+      return `<div class="lc-row">${pic}<div><strong>${escAdmin(l.name || 'Listing #' + l.id)}</strong> (#${Number(l.id)}) · ${escAdmin(l.city || '')} · ${l.nightlyRate ? '₹' + l.nightlyRate.toLocaleString('en-IN') + ' a night' : 'no price'} · ${l.photoCount} photo${l.photoCount === 1 ? '' : 's'}<br><span style="opacity:.7">${escAdmin(l.hostName || '')}${l.hostEmail ? ' (' + escAdmin(l.hostEmail) + ')' : ''}</span><ul>${items.join('')}</ul></div></div>`;
+    }).join('');
+    box.innerHTML = sum + (rows || '<p class="lc-ok">Every live stay is ready.</p>');
+  }
+  async function loadLaunchCheck(){
+    const box = document.getElementById('launchCheckContainer');
+    box.innerHTML = '<p class="empty">Checking…</p>';
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings?launchCheck=1', { headers: authHeaders() });
+      const data = await res.json();
+      if(!res.ok) throw new Error(data.error || 'failed');
+      LC_ROWS = data.listings || [];
+      renderLaunchCheck();
+      for(const l of LC_ROWS){ l.bright = await lcBrightness(l.cover); l.light = lcLightIssue(l.bright); }
+      renderLaunchCheck();
+    } catch(err){ box.innerHTML = '<p class="error">Could not check the listings. Please refresh.</p>'; }
+  }
+  document.addEventListener('change', e => { if(e.target && e.target.id === 'lcOnlyIssues') renderLaunchCheck(); });
+  document.addEventListener('click', e => { if(e.target && e.target.id === 'lcRun') loadLaunchCheck(); });
   async function loadLiveListings(){
     loadPhotoRemovals();
+    loadLaunchCheck();
     const container = document.getElementById('liveListingsContainer');
     try{
       const res = await fetch(API_BASE + '/api/get-pending-listings?liveListings=1', {

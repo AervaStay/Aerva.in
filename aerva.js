@@ -5807,12 +5807,29 @@
 
   // On every listing card: how often the host cancelled bookings here,
   // last 12 months (get-listings.js host_cancel_rate).
-  function cancelRateCardHtml(l){
-    if(l.host_cancel_rate == null) return '';
+  // A rate needs bookings behind it: a home nobody has booked yet is not
+  // "0%", it is new (owner, 24 Nov 2026: "host cancellation says 0%, what
+  // is means?"). Wording says plainly what the number is.
+  function cancelRateText(l){
+    if(l.host_cancel_rate == null) return null;
+    const n = l.host_cancel_bookings == null ? null : Number(l.host_cancel_bookings) || 0;
+    if(n === 0) return { r: null, short: 'New host: no bookings yet', long: 'No bookings here yet, so there is nothing to measure.' };
     const r = Number(l.host_cancel_rate) || 0;
-    const tone = r === 0 ? ['#e6f1e3', '#2f5a2b', '#b9d6b3'] : r <= 3 ? ['#f6ecd9', '#7a5a22', '#e3cfa6'] : ['#f8e3df', '#8c2f22', '#e9b8af'];
-    return `<div style="margin-top:8px;"><span class="host-cancel-sticker" title="Bookings here that the host cancelled, out of all bookings." style="display:inline-flex; align-items:center; gap:6px; background:${tone[0]}; color:${tone[1]}; border:1px solid ${tone[2]}; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:500; line-height:1.2;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>Host Cancellation Rate: <strong>${r}%</strong></span></div>`;
+    return { r, short: r === 0 ? 'Host has never cancelled' : `Host cancelled ${r}% of bookings`,
+      long: `In the last 12 months the host cancelled ${r}% of ${n != null ? n + ' booking' + (n === 1 ? '' : 's') : 'bookings'} here.` };
   }
+  function cancelRateCardHtml(l){
+    const t = cancelRateText(l); if(!t) return '';
+    const r = t.r;
+    const tone = r == null ? ['#f3eee6', '#6b5c48', '#e2d8c8'] : r === 0 ? ['#e6f1e3', '#2f5a2b', '#b9d6b3'] : r <= 3 ? ['#f6ecd9', '#7a5a22', '#e3cfa6'] : ['#f8e3df', '#8c2f22', '#e9b8af'];
+    return `<div style="margin-top:8px;"><span class="host-cancel-sticker" title="${escapeMessageHtml(t.long)}" style="display:inline-flex; align-items:center; gap:6px; background:${tone[0]}; color:${tone[1]}; border:1px solid ${tone[2]}; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:500; line-height:1.2;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>${escapeMessageHtml(t.short)}</span></div>`;
+  }
+  // "Our pick" above the compare table (owner, 24 Nov 2026: "when
+  // comparing add your recommendation based on factors"). Every home gets
+  // points for value, rating, fit for the group, distance, the basics, the
+  // refund policy, the host's record and the guest's taste; the reasons
+  // shown are the factors where the pick actually beats the others.
+
 
 
   function buildSuiteCard(listing, index){
@@ -6238,6 +6255,27 @@
       else { mrShowList(); mrFit(); }
     }, 0);
   }
+
+  // Option A split (owner, 24 Nov 2026): the list of homes is a small card
+  // over the map. Tapping its heading opens or closes it; a pin opens it.
+  // The map is told when its box changes size, or tiles would be missing.
+  (function wireMapRoomSplit(){
+    const room = document.getElementById('mapRoom');
+    if(!room || !room.closest('.hero-split')) return;
+    const side = room.querySelector('.mr-side'), head = room.querySelector('.mr-side-head');
+    if(head && side){
+      head.setAttribute('role', 'button'); head.setAttribute('tabindex', '0');
+      const toggle = () => { side.classList.toggle('is-open'); head.setAttribute('aria-expanded', side.classList.contains('is-open') ? 'true' : 'false'); };
+      head.addEventListener('click', toggle);
+      head.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); } });
+    }
+    const mapEl = document.getElementById('mapRoomMap');
+    if(mapEl) mapEl.addEventListener('click', (e) => { if(side && e.target.closest('.leaflet-marker-icon')) side.classList.add('is-open'); });
+    if(window.ResizeObserver && mapEl){
+      let t = null;
+      new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { try{ if(mrState.map) mrState.map.invalidateSize(); }catch(e){} }, 120); }).observe(mapEl);
+    }
+  })();
 
   // ---- The map itself, made once ----
   function mrEnsureMap(){
@@ -6757,7 +6795,8 @@
   // OLLIE THE OWL — Aerva's guide, drawn once and used everywhere: the
   // "Did you know?" guide, the tour and its ? button, and the support
   // assistant (owner, 24 Nov 2026: "keep it same everywhere").
-  const OLLIE_PARTS = `<path d="M14 16l7 9M56 16l-7 9" stroke="#a9845a" stroke-width="6" stroke-linecap="round"/><ellipse cx="35" cy="40" rx="24" ry="27" fill="#a9845a"/><ellipse cx="35" cy="47" rx="14" ry="17" fill="#e9d5b4"/><circle cx="26" cy="32" r="9" fill="#fff"/><circle cx="44" cy="32" r="9" fill="#fff"/><g class="owl-eyes"><circle cx="27" cy="33" r="4.5" fill="#2b2118"/><circle cx="45" cy="33" r="4.5" fill="#2b2118"/></g><path d="M32 41l3 5 3-5z" fill="#e39a3b"/>`;
+  // Ollie in the storybook look Arya has (owner, 24 Nov 2026: one drawing style for all).
+  const OLLIE_PARTS = `<path d="M16 15l6 10M54 15l-6 10" stroke="#9c7650" stroke-width="6.5" stroke-linecap="round"/><ellipse cx="35" cy="41" rx="24.5" ry="27" fill="#a9845a"/><ellipse cx="29" cy="31" rx="15" ry="13" fill="#fff" opacity=".12"/><ellipse cx="38" cy="58" rx="20" ry="9" fill="#5a3f26" opacity=".14"/><path d="M12 44c2 10 5 16 10 20-6-1-10-9-10-20zM58 44c-2 10-5 16-10 20 6-1 10-9 10-20z" fill="#8f6a44"/><ellipse cx="35" cy="48" rx="14" ry="17" fill="#ecdcc0"/><ellipse cx="32" cy="43" rx="7" ry="6" fill="#fff" opacity=".35"/><path d="M29 52q3 2 6 0M35 57q3 2 6 0M29 61q3 2 6 0" stroke="#d3bc96" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="26" cy="32" r="9.5" fill="#fff"/><circle cx="44" cy="32" r="9.5" fill="#fff"/><g class="owl-eyes"><circle cx="27" cy="33" r="5.6" fill="#3a2416"/><circle cx="45" cy="33" r="5.6" fill="#3a2416"/><circle cx="27" cy="33.5" r="3" fill="#120a05"/><circle cx="45" cy="33.5" r="3" fill="#120a05"/><circle cx="29" cy="30.6" r="1.9" fill="#fff"/><circle cx="47" cy="30.6" r="1.9" fill="#fff"/><circle cx="25.5" cy="35.5" r=".9" fill="#fff" opacity=".8"/><circle cx="43.5" cy="35.5" r=".9" fill="#fff" opacity=".8"/></g><ellipse cx="17.5" cy="40" rx="3.6" ry="2.2" fill="#ef8e86" opacity=".5"/><ellipse cx="52.5" cy="40" rx="3.6" ry="2.2" fill="#ef8e86" opacity=".5"/><path d="M31.5 41.5l3.5 5.5 3.5-5.5q-3.5 1.6-7 0z" fill="#e8a33f"/>`;
   const CMP_MAX = 3;
   let cmpIds = [];
   const cmpKey = () => 'aerva_compare:' + storageOwner;
@@ -6816,6 +6855,87 @@
   // would see it on its own page; nothing is worked out that is not there.
   const cmpHas = (l, re) => (Array.isArray(l.amenities) ? l.amenities : []).concat(Array.isArray(l.services) ? l.services : []).some(a => re.test(String(a)));
   const cmpMaxGuests = (l) => { const nums = String(l.max_guests || '').match(/\d+/g); return nums ? Math.max(...nums.map(Number)) : 0; };
+  // How long a home has been on Aerva, for reading a missing badge: new
+  // homes have not had the time to earn one; an older home without one has
+  // (owner, 24 Nov 2026: "if there is no badge, then may be its new and if
+  // it is old with no badge - recommendation should consider it").
+  const CMP_NEW_DAYS = 90;
+  function cmpAgeDays(l){ const t = l.created_at ? new Date(l.created_at).getTime() : NaN; return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 864e5)); }
+  function cmpAgeText(d){ if(d == null) return ''; if(d < 14) return 'listed this fortnight'; if(d < 60) return `listed ${Math.round(d / 7)} weeks ago`; const m = Math.round(d / 30.4); return m < 12 ? `listed ${m} months ago` : `listed ${Math.floor(d / 365)} year${d >= 730 ? 's' : ''} ago`; }
+  function cmpNoBadge(l){
+    const d = cmpAgeDays(l);
+    if(d != null && d < CMP_NEW_DAYS) return `<span class="cmp-newb">New on Aerva</span> <span class="cmp-sub">· ${cmpAgeText(d)}</span>`;
+    return `<span class="cmp-sub">No badge yet${d != null ? ' · ' + cmpAgeText(d) : ''}</span>`;
+  }
+  const cmpStars = (r, n, unit) => r == null ? '' : `★ ${Number(r).toFixed(1)} <span class="cmp-sub">(${n} ${unit || 'review'}${n === 1 ? '' : 's'})</span>`;
+  // A listing's property or host badge, drawn as it is on the cards.
+  function cmpBadge(l, which){
+    if(which === 'host') return l.host_tier && l.host_tier.label ? hostTierBadgeHtml(l.host_tier) : '';
+    const t = l.property_tier && l.property_tier.label ? l.property_tier : null;
+    if(t) return `<span class="ts-badge ts-badge-tier prop-${escapeMessageHtml(t.key)}">${escapeMessageHtml(t.label)}</span>`;
+    const f = l.property_flag && l.property_flag.label ? l.property_flag : null;
+    return f ? `<span class="ts-badge ts-badge-flag" title="${escapeMessageHtml(BADGE_TIPS[f.key] || '')}">${escapeMessageHtml(f.label)}</span>` : '';
+  }
+  function cmpRecommend(homes, rate, cap, rat, km){
+    const want = (guestCounts.adults || 0) + (guestCounts.children || 0);
+    const pets = (guestCounts.pets || 0) > 0;
+    const t = (typeof aervaTaste === 'function') ? aervaTaste() : null;
+    const basics = [/wi-?fi|internet/i, /kitchen/i, /air ?condition|\bac\b/i, /pool/i, /parking/i];
+    const norm = (vals, higherBetter) => { const ok = vals.filter(v => v != null); if(ok.length < 2) return vals.map(() => 0.5);
+      const lo = Math.min(...ok), hi = Math.max(...ok); return vals.map(v => v == null ? 0.3 : hi === lo ? 0.5 : (higherBetter ? (v - lo) : (hi - v)) / (hi - lo)); };
+    const perHead = homes.map((l, i) => rate[i] ? rate[i] / Math.max(1, Math.min(cap[i] || 2, want || cap[i] || 2)) : null);
+    const value = norm(perHead, false);
+    const ratingN = rat.map((r, i) => r == null ? null : r - 1.2 / Math.sqrt(Number(homes[i].review_count) || 1));
+    const ratingS = norm(ratingN, true);
+    const dist = homes.map(km), distS = norm(dist, false);
+    const kit = homes.map(l => basics.filter(re => cmpHas(l, re)).length), kitS = norm(kit, true);
+    const tasteN = homes.map(l => t ? tasteHits(t, [l.property_name, l.description, l.property_type, l.city, (l.amenities || []).join(' ')].join(' ')).length : 0);
+    const out = homes.map((l, i) => {
+      let sc = 30 * value[i] + 22 * ratingS[i] + 14 * kitS[i] + (dist.some(d => d != null) ? 10 * distS[i] : 0) + 6 * Math.min(2, tasteN[i]);
+      const flex = String(l.cancellation_policy || 'flexible').toLowerCase() !== 'firm'; if(flex) sc += 6;
+      const age = cmpAgeDays(l), hasBadge = !!((l.property_tier && l.property_tier.label) || (l.property_flag && l.property_flag.label));
+      if(l.property_tier && l.property_tier.label) sc += 8; else if(l.property_flag && l.property_flag.label) sc += 4;
+      // No badge on a new home is no mark against it; on a home that has
+      // been live a while, it is (more so the longer it has been).
+      const stale = !hasBadge && age != null && age >= CMP_NEW_DAYS;
+      if(stale) sc -= Math.min(10, 4 + Math.floor((age - CMP_NEW_DAYS) / 90) * 2);
+      if(l.host_rating != null && Number(l.host_review_count) > 0) sc += Math.max(-6, Math.min(8, (Number(l.host_rating) - 4.3) * 10));
+      if(l.host_tier && l.host_tier.key && l.host_tier.key !== 'rising_host') sc += 5;
+      const ct = cancelRateText(l); if(ct && ct.r != null) sc += ct.r === 0 ? 6 : ct.r > 3 ? -10 : 0;
+      const fits = !want || !cap[i] || cap[i] >= want; if(!fits) sc -= 60;
+      const petOk = !pets || l.pet_friendly; if(!petOk) sc -= 40;
+      return { l, i, sc, flex, ct, fits, petOk, stale, age };
+    });
+    const ranked = out.slice().sort((a, b) => b.sc - a.sc), pick = ranked[0], next = ranked[1];
+    if(!pick || !pick.fits || !pick.petOk) return '';
+    const i = pick.i, why = [];
+    const others = out.filter(o => o !== pick);
+    if(perHead[i] != null && others.every(o => perHead[o.i] == null || perHead[i] < perHead[o.i])) why.push(want ? `best value for ${want} guest${want === 1 ? '' : 's'}` : 'best value for the space');
+    if(rat[i] != null && others.every(o => rat[o.i] == null || rat[i] >= rat[o.i])) why.push(`rated ★ ${rat[i].toFixed(1)} by ${Number(pick.l.review_count)} guest${Number(pick.l.review_count) === 1 ? '' : 's'}`);
+    if(kit[i] && others.every(o => kit[i] > kit[o.i])) why.push('more of the basics (Wi-Fi, kitchen, AC, pool, parking)');
+    if(dist[i] != null && others.every(o => dist[o.i] == null || dist[i] < dist[o.i])) why.push(`closest to you (${dist[i]} km)`);
+    if(tasteN[i] && others.every(o => tasteN[i] > tasteN[o.i])) why.push('closest to your taste');
+    if(pick.l.property_tier && pick.l.property_tier.label && others.every(o => !(o.l.property_tier && o.l.property_tier.label))) why.push(`earned the ${pick.l.property_tier.label} badge`);
+    else if(pick.l.host_tier && pick.l.host_tier.label && pick.l.host_tier.key !== 'rising_host' && others.every(o => !(o.l.host_tier && o.l.host_tier.key && o.l.host_tier.key !== 'rising_host'))) why.push(`hosted by a ${pick.l.host_tier.label}`);
+    if(pick.l.host_rating != null && Number(pick.l.host_review_count) > 0 && others.every(o => !(o.l.host_rating != null && Number(o.l.host_review_count) > 0) || Number(pick.l.host_rating) > Number(o.l.host_rating))) why.push(`its host is rated ★ ${Number(pick.l.host_rating).toFixed(1)}`);
+    if(pick.ct && pick.ct.r === 0) why.push('the host has never cancelled');
+    if(pick.flex && others.some(o => !o.flex)) why.push('flexible refunds');
+    if(want && cap[i] && others.some(o => !o.fits)) why.unshift(`sleeps your group of ${want}`);
+    if(!why.length) why.push('the best balance of price, space and comfort');
+    const close = next && pick.sc - next.sc < 4;
+    const cheap = out.filter(o => rate[o.i] && o.fits).sort((a, b) => rate[a.i] - rate[b.i])[0];
+    const alt = cheap && cheap !== pick && rate[i] ? `<p class="cmp-rec-alt">On a tighter budget? <strong>${escapeMessageHtml(cheap.l.property_name || '')}</strong> is ${fmtGuest(rate[i] - rate[cheap.i])} a night less.</p>`
+      : (close ? `<p class="cmp-rec-alt">It is close: <strong>${escapeMessageHtml(next.l.property_name || '')}</strong> is nearly as good.</p>` : '');
+    const staleNote = out.filter(o => o !== pick && o.stale).map(o => `${escapeMessageHtml(o.l.property_name || '')} has been on Aerva for ${cmpAgeText(o.age).replace('listed ', '').replace(' ago', '')} without earning a badge`);
+    const newNote = pick.age != null && pick.age < CMP_NEW_DAYS && !(pick.l.property_tier || pick.l.property_flag) ? `<p class="cmp-rec-alt">It is new on Aerva, so it has not had time to earn a badge yet.</p>` : '';
+    const warn = out.filter(o => !o.fits).map(o => `${escapeMessageHtml(o.l.property_name || '')} sleeps only ${cap[o.i]}`)
+      .concat(out.filter(o => !o.petOk).map(o => `${escapeMessageHtml(o.l.property_name || '')} does not allow pets`));
+    return `<div class="cmp-rec"><div class="cmp-rec-owl" aria-hidden="true"><svg width="44" height="44" viewBox="0 0 70 70">${OLLIE_PARTS}</svg></div><div>
+      <p class="cmp-rec-k">Our pick</p><p class="cmp-rec-name">${escapeMessageHtml(pick.l.property_name || '')}</p>
+      <p class="cmp-rec-why">${escapeMessageHtml(why.slice(0, 3).join(' · ').replace(/^./, c => c.toUpperCase()))}.</p>
+      ${alt}${newNote}${staleNote.length ? `<p class="cmp-rec-alt">${staleNote.join('. ')}.</p>` : ''}${warn.length ? `<p class="cmp-rec-warn">${warn.join('. ')}.</p>` : ''}
+      <p class="cmp-rec-how">Weighed on value for your group, guest ratings, badges (and how long a home has had to earn one), host and co-host ratings, the basics, distance, refund policy, the host's record and your taste.</p></div></div>`;
+  }
   function openCompare(){
     const homes = cmpIds.map(cmpListing).filter(Boolean);
     if(homes.length < 2) return;
@@ -6827,6 +6947,12 @@
     const cap = homes.map(l => cmpMaxGuests(l) || null);
     const rat = homes.map(l => (Number(l.review_count) > 0 && l.rating != null) ? Number(l.rating) : null);
     const bRate = best(rate, 'min'), bCap = best(cap, 'max'), bRat = best(rat, 'max');
+    const PROP_ORDER = ['great_stay', 'outstanding', 'exceptional', 'aerva_exceptional'];
+    const HOST_ORDER = ['rising_host', 'established_host', 'signature_host', 'elite', 'golden_elite', 'aerva_elite'];
+    const propRank = homes.map(l => { const t = l.property_tier && l.property_tier.key; const k = PROP_ORDER.indexOf(t); return k < 0 ? (l.property_flag && l.property_flag.label ? -0.5 : null) : k; });
+    const hostRank = homes.map(l => { const k = HOST_ORDER.indexOf(l.host_tier && l.host_tier.key); return k < 0 ? null : k; });
+    const bProp = best(propRank, 'max'), bHost = best(hostRank, 'max');
+    const hRat = homes.map(l => l.host_rating != null && Number(l.host_review_count) > 0 ? Number(l.host_rating) : null), bHRat = best(hRat, 'max');
     const tag = (t) => ` <span class="cmp-best">${t}</span>`;
     const yes = '<span class="cmp-yes" aria-label="Yes">✓</span>', no = '<span class="cmp-no" aria-label="No">—</span>';
     const km = (l) => {
@@ -6841,7 +6967,12 @@
       ['Type', homes.map(l => escapeMessageHtml(l.property_type || '—'))],
       ['Sleeps', homes.map((l, i) => cap[i] ? String(cap[i]) + (cap[i] === bCap ? tag('Most space') : '') : '—')],
       ['Bedrooms', homes.map(l => Number(l.bedrooms) >= 1 ? String(Number(l.bedrooms)) : '—')],
-      ['Rating', homes.map((l, i) => rat[i] != null ? `★ ${rat[i].toFixed(1)} <span class="cmp-sub">(${Number(l.review_count)})</span>` + (rat[i] === bRat ? tag('Top rated') : '') : 'New to Aerva')],
+      ['Rating &amp; badge', homes.map((l, i) => [rat[i] != null ? `★ ${rat[i].toFixed(1)} <span class="cmp-sub">(${Number(l.review_count)})</span>` + (rat[i] === bRat ? tag('Top rated') : '') : '', cmpBadge(l, 'prop') ? cmpBadge(l, 'prop') + (propRank[i] != null && propRank[i] === bProp ? tag('Highest') : '') : cmpNoBadge(l)].filter(Boolean).join('<br>')), 'Guests\' reviews, and the badge they earned this home'],
+      // Badges side by side (owner, 24 Nov 2026: "show badges and user can
+      // compare the badges as well"). The higher rung gets "Highest".
+      ['Host badge', homes.map((l, i) => (cmpBadge(l, 'host') || '<span class="cmp-sub">Not yet earned</span>') + (hostRank[i] != null && hostRank[i] === bHost ? tag('Highest') : '')), 'What the host has earned across all their homes'],
+      ['Host rating', homes.map((l, i) => l.host_rating != null && Number(l.host_review_count) > 0 ? cmpStars(l.host_rating, Number(l.host_review_count)) + (hRat[i] === bHRat ? tag('Top host') : '') : '<span class="cmp-sub">No reviews yet</span>'), 'Guests\' reviews of every home this host runs'],
+      homes.some(l => (l.cohosts || []).length) ? ['Co-host rating', homes.map(l => (l.cohosts || []).length ? l.cohosts.map(c => `<span class="cmp-co">${escapeMessageHtml(c.name)} · ${c.rating != null ? cmpStars(c.rating, c.count) : '<span class="cmp-sub">no reviews yet</span>'}</span>`).join('') : '<span class="cmp-sub">No co-host</span>'), 'Guests\' reviews of the homes each co-host looks after'] : null,
       ['Wi-Fi', homes.map(l => cmpHas(l, /wi-?fi|internet/i) ? yes : no)],
       ['Kitchen', homes.map(l => cmpHas(l, /kitchen/i) ? yes : no)],
       ['Air conditioning', homes.map(l => cmpHas(l, /air ?condition|\bac\b/i) ? yes : no)],
@@ -6851,7 +6982,7 @@
       ['Check-in / out', homes.map(l => `${nice(l.check_in_time)} / ${nice(l.check_out_time)}`)],
       ['Refund policy', homes.map(l => String(l.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm' : 'Flexible')],
       ['Security deposit', homes.map(l => Number(l.security_deposit) > 0 ? fmtGuest(Number(l.security_deposit)) + ' <span class="cmp-sub">refundable</span>' : 'None')],
-      ['Host cancellations', homes.map(l => l.host_cancel_rate == null ? '—' : Number(l.host_cancel_rate) + '%')]
+      ['Host cancellations', homes.map(l => { const t = cancelRateText(l); return t ? escapeMessageHtml(t.short) : '—'; }), 'Bookings the host cancelled, last 12 months']
     ].filter(Boolean);
     let view = document.getElementById('cmpView');
     if(!view){
@@ -6867,6 +6998,7 @@
       document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && document.getElementById('cmpView') && !document.getElementById('cmpView').hidden) closeCompare(); });
     }
     view.innerHTML = `<div class="cmp-head"><h2>Compare stays</h2><button type="button" class="cmp-x" data-cmp-close aria-label="Close">Close ✕</button></div>
+      ${cmpRecommend(homes, rate, cap, rat, km)}
       <div class="cmp-scroll"><table class="cmp-table" style="--cmp-n:${homes.length}">
         <thead><tr><th scope="col"><span class="sr-only">Detail</span></th>${homes.map(l => {
           const ph = spPhoto(l);
@@ -7454,41 +7586,53 @@
   const BAT = (x, y, s, c) => `<g transform="translate(${x} ${y}) scale(${s})"><g class="dyk-bat" style="--d:${(x % 7) / 10}s"><path d="M17 8C13 0 6 2 0 6c6 0 7 4 9 8 2-4 5-4 8-1 3-3 6-3 8 1 2-4 3-8 9-8-6-4-13-6-17 2z" fill="${c}"/></g></g>`;
   const DYK_ART = {
     haunted: [
-      // a ghost
-      () => `<svg viewBox="0 0 200 140">${BAT(28, 22, 1, '#8f7fd6')}${BAT(150, 36, 0.7, '#8f7fd6')}
-        <g class="dyk-ghost"><path d="M62 78c0-40 76-40 76 0v44l-12-9-12 12-13-12-13 12-13-12-13 9z" fill="#f4f1ff"/>
-        <ellipse class="dyk-eye" cx="88" cy="76" rx="6.5" ry="8.5" fill="#1f1b2e"/><ellipse class="dyk-eye" cx="112" cy="76" rx="6.5" ry="8.5" fill="#1f1b2e"/>
-        <ellipse class="dyk-mouth" cx="100" cy="96" rx="6" ry="4.5" fill="#1f1b2e"/></g></svg>`,
+      // a ghost, soft and a little shy
+      () => `<svg viewBox="0 0 200 140">${BAT(28, 22, 1, '#9d8fe0')}${BAT(150, 36, 0.7, '#9d8fe0')}
+        <g class="dyk-ghost"><ellipse cx="100" cy="128" rx="30" ry="4" fill="#000" opacity=".18"/>
+        <path d="M62 78c0-40 76-40 76 0v44l-12-9-12 12-13-12-13 12-13-12-13 9z" fill="#f6f3ff"/>
+        <path d="M70 70c2-22 18-32 34-30-12 4-22 14-24 32z" fill="#fff" opacity=".8"/><path d="M128 82v38l-12-9 4-30z" fill="#d9d2f2" opacity=".7"/>
+        <g class="dyk-eye"><ellipse cx="88" cy="76" rx="7" ry="8.6" fill="#2a2440"/><ellipse cx="112" cy="76" rx="7" ry="8.6" fill="#2a2440"/>
+        <circle cx="90.4" cy="72.8" r="2.4" fill="#fff"/><circle cx="114.4" cy="72.8" r="2.4" fill="#fff"/><circle cx="86.5" cy="79.5" r="1" fill="#fff" opacity=".8"/><circle cx="110.5" cy="79.5" r="1" fill="#fff" opacity=".8"/></g>
+        <ellipse cx="78" cy="88" rx="5" ry="2.8" fill="#f2a0b4" opacity=".55"/><ellipse cx="122" cy="88" rx="5" ry="2.8" fill="#f2a0b4" opacity=".55"/>
+        <ellipse class="dyk-mouth" cx="100" cy="95" rx="5" ry="4" fill="#2a2440"/></g></svg>`,
       // a full moon, a ruined tower and bats
-      () => `<svg viewBox="0 0 200 140"><circle class="dyk-moon" cx="128" cy="50" r="30" fill="#f3e9c6"/><circle cx="118" cy="44" r="5" fill="#e3d6a8"/><circle cx="136" cy="60" r="3.5" fill="#e3d6a8"/>
-        <path d="M40 140V78l8-8 8 8v-6h10v6l8-8 8 8v62z" fill="#2a2440"/><rect x="58" y="96" width="8" height="12" rx="4" fill="#f3d36b" class="dyk-window"/>
-        <path d="M0 140c40-16 80-16 120-6s60 8 80 0v6z" fill="#2a2440"/>
-        ${BAT(92, 28, 1, '#8f7fd6')}${BAT(150, 92, 0.75, '#8f7fd6')}${BAT(20, 50, 0.6, '#8f7fd6')}</svg>`
+      () => `<svg viewBox="0 0 200 140"><circle cx="128" cy="50" r="40" fill="#f3e9c6" opacity=".12"/><circle class="dyk-moon" cx="128" cy="50" r="30" fill="#f6edcd"/>
+        <circle cx="120" cy="42" r="12" fill="#fff" opacity=".35"/><circle cx="118" cy="46" r="5" fill="#e6d9ab"/><circle cx="138" cy="60" r="3.5" fill="#e6d9ab"/><circle cx="133" cy="40" r="2.5" fill="#e6d9ab"/>
+        <path d="M40 140V78l8-8 8 8v-6h10v6l8-8 8 8v62z" fill="#2f2848"/><path d="M40 140V78l8-8v70z" fill="#3a3258"/>
+        <rect x="58" y="96" width="8" height="12" rx="4" fill="#f6d77a" class="dyk-window"/><rect x="56" y="94" width="12" height="16" rx="6" fill="#f6d77a" opacity=".25"/>
+        <path d="M0 140c40-16 80-16 120-6s60 8 80 0v6z" fill="#2f2848"/>
+        ${BAT(92, 28, 1, '#9d8fe0')}${BAT(150, 92, 0.75, '#9d8fe0')}${BAT(20, 50, 0.6, '#9d8fe0')}</svg>`
     ],
     weird: [
-      // a chameleon
-      () => `<svg viewBox="0 0 200 140"><g class="dyk-cham"><path d="M44 92c0-34 50-44 80-24 18 12 20 30 4 37-14 6-34 2-49 6-15 4-35 0-35-19z" fill="#5fbf7a"/>
-        <path d="M58 104q-16 10-5 21 11 6 15-5" stroke="#5fbf7a" stroke-width="8" fill="none" stroke-linecap="round"/>
+      // a chameleon with big glossy eyes
+      () => `<svg viewBox="0 0 200 140"><ellipse cx="88" cy="126" rx="44" ry="4" fill="#000" opacity=".12"/>
+        <g class="dyk-cham"><path d="M58 104q-16 10-5 21 11 6 15-5" stroke="#55b06f" stroke-width="8" fill="none" stroke-linecap="round"/>
         <path d="M72 106l-4 16M104 104l4 16" stroke="#3f9a5a" stroke-width="7" stroke-linecap="round"/>
-        <circle cx="120" cy="78" r="13" fill="#fff"/><circle class="dyk-eye" cx="123" cy="78" r="6" fill="#173a24"/>
-        <path class="dyk-tongue" d="M134 92q18 0 16 10" stroke="#e0607a" stroke-width="4" fill="none" stroke-linecap="round"/></g>
-        <circle class="dyk-fly" cx="164" cy="56" r="3" fill="#173a24"/></svg>`,
+        <path d="M44 92c0-34 50-44 80-24 18 12 20 30 4 37-14 6-34 2-49 6-15 4-35 0-35-19z" fill="#62c27e"/>
+        <path d="M52 84c6-16 30-22 52-16-20 0-38 6-48 20z" fill="#fff" opacity=".28"/><path d="M50 100c14 6 40 4 70 0-14 8-50 12-70 0z" fill="#2f7a49" opacity=".3"/>
+        <circle cx="70" cy="88" r="3" fill="#8ad49e"/><circle cx="84" cy="84" r="2.4" fill="#8ad49e"/><circle cx="96" cy="90" r="2.8" fill="#8ad49e"/>
+        <circle cx="120" cy="78" r="13.5" fill="#fff"/><g class="dyk-eye"><circle cx="123" cy="78" r="6.6" fill="#1e4a2d"/><circle cx="123" cy="78.4" r="3.4" fill="#0b2214"/><circle cx="125.4" cy="75.2" r="2.2" fill="#fff"/></g>
+        <ellipse cx="132" cy="92" rx="4" ry="2.2" fill="#f08a8a" opacity=".5"/>
+        <path class="dyk-tongue" d="M134 94q18 0 16 10" stroke="#e8708a" stroke-width="4" fill="none" stroke-linecap="round"/></g>
+        <circle class="dyk-fly" cx="164" cy="56" r="3" fill="#2a3a2e"/></svg>`,
       // Ollie the owl, the same everywhere on Aerva (owner, 24 Nov 2026)
-      () => `<svg viewBox="0 0 200 140"><path d="M40 122h120" stroke="#8a6a3a" stroke-width="6" stroke-linecap="round"/>
+      () => `<svg viewBox="0 0 200 140"><path d="M40 122h120" stroke="#8a6a3a" stroke-width="6" stroke-linecap="round"/><path d="M60 119h80" stroke="#a9845a" stroke-width="2" stroke-linecap="round" opacity=".6"/>
         <g class="dyk-owl"><svg x="58" y="30" width="84" height="84" viewBox="0 0 70 70">${OLLIE_PARTS}</svg></g></svg>`
     ],
     places: [
-      // mountains and a rising sun
-      () => `<svg viewBox="0 0 200 140"><circle class="dyk-sun" cx="100" cy="80" r="24" fill="#ffb347"/>
-        <path d="M0 140l52-68 30 34 26-44 40 56 22-22 30 44z" fill="#a0603a"/><path d="M108 62l11 15-11-4-10 6z" fill="#fff6e8"/>
-        <path d="M0 140c50-18 120-18 200-4v4z" fill="#7f8f5a"/>
-        <g class="dyk-cloud"><ellipse cx="40" cy="36" rx="18" ry="8" fill="#fff"/><ellipse cx="54" cy="32" rx="12" ry="9" fill="#fff"/></g>
+      // mountains and a rising sun, soft light
+      () => `<svg viewBox="0 0 200 140"><circle cx="100" cy="80" r="40" fill="#ffd28a" opacity=".35"/><circle class="dyk-sun" cx="100" cy="80" r="24" fill="#ffb44f"/><circle cx="94" cy="74" r="10" fill="#fff" opacity=".3"/>
+        <path d="M0 140l52-68 30 34 26-44 40 56 22-22 30 44z" fill="#a8663f"/><path d="M52 72l30 34-50 34z" fill="#c98454" opacity=".55"/><path d="M108 62l40 56-40-30z" fill="#7d4a2c" opacity=".35"/>
+        <path d="M108 62l11 15-11-4-10 6z" fill="#fff8ec"/><path d="M52 72l8 10-8-2-7 4z" fill="#fff8ec"/>
+        <path d="M0 140c50-18 120-18 200-4v4z" fill="#86965f"/><path d="M0 140c50-12 120-12 200-2" stroke="#a3b37a" stroke-width="3" fill="none" opacity=".6"/>
+        <g class="dyk-cloud"><ellipse cx="40" cy="36" rx="18" ry="8" fill="#fff"/><ellipse cx="54" cy="32" rx="12" ry="9" fill="#fff"/><ellipse cx="44" cy="40" rx="16" ry="4" fill="#e9e2d6" opacity=".8"/></g>
         <path class="dyk-bird" d="M150 34q5-5 10 0q5-5 10 0" stroke="#5a3a1d" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>`,
-      // a hot-air balloon
-      () => `<svg viewBox="0 0 200 140"><g class="dyk-cloud"><ellipse cx="44" cy="96" rx="20" ry="8" fill="#fff"/><ellipse cx="160" cy="40" rx="16" ry="7" fill="#fff"/></g>
-        <g class="dyk-balloon"><path d="M100 14c-26 0-40 20-40 38 0 20 22 36 32 46h16c10-10 32-26 32-46 0-18-14-38-40-38z" fill="#e0603a"/>
-        <path d="M100 14c-10 0-16 20-16 38 0 20 8 36 10 46h12c2-10 10-26 10-46 0-18-6-38-16-38z" fill="#ffb347"/>
-        <path d="M92 98l2 14M108 98l-2 14" stroke="#5a3a1d" stroke-width="2"/><rect x="91" y="112" width="18" height="12" rx="2" fill="#8a5a2b"/></g></svg>`
+      // a hot-air balloon with soft shading
+      () => `<svg viewBox="0 0 200 140"><g class="dyk-cloud"><ellipse cx="44" cy="96" rx="20" ry="8" fill="#fff"/><ellipse cx="48" cy="100" rx="16" ry="4" fill="#e9e2d6" opacity=".8"/><ellipse cx="160" cy="40" rx="16" ry="7" fill="#fff"/></g>
+        <g class="dyk-balloon"><path d="M100 14c-26 0-40 20-40 38 0 20 22 36 32 46h16c10-10 32-26 32-46 0-18-14-38-40-38z" fill="#e2673f"/>
+        <path d="M100 14c-10 0-16 20-16 38 0 20 8 36 10 46h12c2-10 10-26 10-46 0-18-6-38-16-38z" fill="#ffb44f"/>
+        <path d="M74 30c6-10 16-14 24-14-10 6-18 18-20 34z" fill="#fff" opacity=".35"/><path d="M126 50c0 18-18 34-26 46 10-14 20-26 20-46z" fill="#9c3f22" opacity=".3"/>
+        <path d="M92 98l2 14M108 98l-2 14" stroke="#5a3a1d" stroke-width="2"/><rect x="91" y="112" width="18" height="12" rx="3" fill="#8a5a2b"/><rect x="91" y="112" width="18" height="4" rx="2" fill="#a8743f"/></g></svg>`
     ]
   };
   // Characters take turns within each kind, so two cards side by side do
@@ -7649,6 +7793,18 @@
       });
       window.addEventListener('resize', () => { try{ sideGuides(); }catch(e){} });
       window.addEventListener('scroll', sidePlace, { passive: true });
+      // They move on by themselves too (owner, 24 Nov 2026: "even owl should
+      // keep on showing next automatically"): Ollie every 10 seconds, Arya
+      // every 15 (owner, 24 Nov 2026: "10 sec and 15 sec") — but not while the pointer rests on a card, while it is
+      // out of sight (hidden, off the white page, or another tab), or right
+      // after someone pressed Next on it (8 seconds).
+      const hovering = new Set();
+      [l, r].forEach(el => { el.addEventListener('mouseenter', () => hovering.add(el)); el.addEventListener('mouseleave', () => hovering.delete(el)); el.addEventListener('focusin', () => hovering.add(el)); el.addEventListener('focusout', () => hovering.delete(el)); });
+      const showing = (el) => !el.hidden && !el.classList.contains('is-off') && !document.hidden && !hovering.has(el) && Date.now() - (el._touched || 0) > 8000;
+      l.addEventListener('click', (e) => { if(e.target.closest('[data-owl-next]')) l._touched = Date.now(); });
+      r.addEventListener('click', (e) => { if(e.target.closest('[data-fox-next]')) r._touched = Date.now(); });
+      setInterval(() => { if(showing(l)){ owlStep(1); drawOwl(true); } }, 10000);
+      setInterval(() => { if(showing(r)) foxStep(); }, 15000);
     }
     return { l, r };
   }
@@ -7790,43 +7946,97 @@
     const d = (l) => (t && t.lat && t.lng && l.latitude && l.longitude) ? haversineDistanceKm(t.lat, t.lng, +l.latitude, +l.longitude) : 9999;
     return homes.slice().sort((x, y) => d(x) - d(y) || (Number(x.nightly_rate) || 0) - (Number(y.nightly_rate) || 0)).slice(0, 2).map(l => ({ l, km: d(l) }));
   }
-  // Moves to the next place, or the next city once a city is done.
+  // ARYA'S CARDS, one at a time (owner, 24 Nov 2026: "clicking next place
+  // should show places picked for the user or nearby getaways"). For each
+  // city, in turn:
+  //   1. things to see around it (from our homes' "Location & nearby");
+  //   2. places picked for this guest ("Picked for you"; signed in only);
+  //   3. getaways: other towns with Aerva homes, nearest first.
+  // Then the next city. A city with no places fetched yet goes straight to
+  // the picks and getaways, so "Next place" always shows something new.
+  function foxTowns(){
+    const t = {};
+    approvedListings.filter(l => (l.listing_type || 'stay') !== 'experience' && l.latitude && l.longitude && fyCity(l)).forEach(l => {
+      const k = fyNorm(fyCity(l)); const x = t[k] || (t[k] = { name: fyCity(l), lat: 0, lng: 0, n: 0, homes: [] });
+      x.lat += +l.latitude; x.lng += +l.longitude; x.n++; x.homes.push(l);
+    });
+    return Object.values(t).map(x => ({ ...x, lat: x.lat / x.n, lng: x.lng / x.n }));
+  }
+  function foxGetaways(city){
+    const towns = foxTowns(), from = towns.find(x => fyNorm(x.name) === fyNorm(city)); if(!from) return [];
+    return towns.filter(x => x !== from).map(x => ({ kind: 'getaway', from: from.name, town: x.name, km: haversineDistanceKm(from.lat, from.lng, x.lat, x.lng), homes: x.homes }))
+      .sort((p, q) => p.km - q.km)
+      // Getaways are within a long drive (500 km); if none is, the nearest
+      // one, called "further afield".
+      .filter((x, i) => x.km <= 500 || i === 0).map(x => Object.assign(x, { far: x.km > 500 })).slice(0, 4);
+  }
+  function foxPicks(city){
+    try{
+      const sig = fySignals(); if(!sig) return [];
+      return fyBuild(sig).places.filter(p => fyNorm(p.title) !== fyNorm(city)).slice(0, 3)
+        .map(p => ({ kind: 'pick', town: p.title, why: p.why, homes: foxHomesIn(p.title) }));
+    }catch(e){ return []; }
+  }
+  async function foxDeck(c){
+    const things = (await foxThings(c.home)).map(t => ({ kind: 'thing', t }));
+    const seen = new Set([fyNorm(c.city)]), rest = [];
+    foxPicks(c.city).concat(foxGetaways(c.city)).forEach(x => { const k = fyNorm(x.town); if(!seen.has(k)){ seen.add(k); rest.push(x); } });
+    // No places fetched for the city yet: its own homes first, then the rest.
+    return (things.length ? things : [{ kind: 'stay' }]).concat(rest);
+  }
+  // Moves to the next card, or the next city once a city's cards are done.
   async function foxStep(){
     const cities = foxCityList(); if(!cities.length) return;
     let st = sideStore('aerva_fox') || {};
     let ci = Math.max(0, cities.findIndex(c => fyNorm(c.city) === fyNorm(st.city || '')));
     let idx = st.city ? (st.idx || 0) + 1 : 0;
     for(let tries = 0; tries < Math.min(cities.length, 6); tries++){
-      const things = await foxThings(cities[ci].home);
-      if(idx < things.length){ sideStore('aerva_fox', { city: cities[ci].city, idx }); drawFox(true); return; }
+      const deck = await foxDeck(cities[ci]);
+      if(idx < deck.length){ sideStore('aerva_fox', { city: cities[ci].city, idx }); drawFox(true); return; }
       ci = (ci + 1) % cities.length; idx = 0;
     }
     sideStore('aerva_fox', { city: cities[ci].city, idx: 0 }); drawFox(true);
   }
+  const foxStaysHtml = (title, list) => list.length ? `<div class="guide-stays"><span class="guide-stays-t">${title}</span>
+      ${list.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(Number(x.l.nightly_rate)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
   async function drawFox(animate){
     const el = document.getElementById('sideFox'); if(!el) return;
     if(!sideMoved.fox){ sideMoved.fox = true; await foxStep(); return; }      // a visit moves on once
     const cities = foxCityList();
     const st = sideStore('aerva_fox') || {};
     const c = cities.find(x => fyNorm(x.city) === fyNorm(st.city || '')) || cities[0]; if(!c) return;
-    const things = await foxThings(c.home);
-    const t = things[st.idx || 0];
-    const about = t && t.about ? (t.about.length > 150 ? t.about.slice(0, 147).replace(/\s+\S*$/, '') + '…' : t.about) : '';
-    const homesHere = foxHomesIn(c.city).length;
-    const stays = foxStayNear(c.city, t);
-    const stayHtml = stays.length ? `<div class="guide-stays"><span class="guide-stays-t">${t ? 'Stay nearby' : 'Our homes in ' + escapeMessageHtml(c.city)}</span>
-        ${stays.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(Number(x.l.nightly_rate)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
+    const deck = await foxDeck(c);
+    const card = deck[st.idx || 0] || null;
+    let body;
+    if(card && card.kind === 'thing'){
+      const t = card.t;
+      const about = t.about ? (t.about.length > 150 ? t.about.slice(0, 147).replace(/\s+\S*$/, '') + '…' : t.about) : '';
+      const homesHere = foxHomesIn(c.city).length;
+      body = `<span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span>
+        <h4>${escapeMessageHtml(t.name)}</h4>
+        <p class="guide-meta">${escapeMessageHtml(t.label)}${t.km ? ' · ' + (t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km') + ' from our home' : ''}</p>
+        ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
+        ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}
+        ${foxStaysHtml('Stay nearby', foxStayNear(c.city, t))}
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
+    } else if(card && card.kind !== 'stay'){
+      const n = card.homes.length;
+      const from = Math.min(...card.homes.map(l => Number(l.nightly_rate) || Infinity));
+      body = `<span class="dyk-k">${card.kind === 'pick' ? 'Picked for you' : (card.far ? 'Further afield from ' : 'A getaway from ') + escapeMessageHtml(card.from)}</span>
+        <h4>${escapeMessageHtml(card.town)}</h4>
+        <p class="guide-meta">${card.kind === 'getaway' ? Math.round(card.km) + ' km away · ' : ''}${n} home${n === 1 ? '' : 's'}${isFinite(from) ? ' from ' + fmtGuest(from) + ' a night' : ''}</p>
+        ${card.kind === 'pick' && card.why ? `<p>${escapeMessageHtml(card.why)}</p>` : `<p>${card.km < 250 ? 'Close enough for a weekend away.' : 'Worth the journey for a longer break.'}</p>`}
+        ${foxStaysHtml('Where to stay', foxStayNear(card.town, null))}
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(card.town)}">All ${n} home${n === 1 ? '' : 's'} in ${escapeMessageHtml(card.town)} →</button>`;
+    } else {
+      const homesHere = foxHomesIn(c.city).length;
+      body = `<span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span><h4>${escapeMessageHtml(c.city)}</h4>
+        <p>Here is where you can stay in ${escapeMessageHtml(c.city)}.</p>
+        ${foxStaysHtml('Our homes in ' + escapeMessageHtml(c.city), foxStayNear(c.city, null))}
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
+    }
     el.querySelector('.side-inner').innerHTML = `
-      <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">
-        <span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span>
-        ${t ? `<h4>${escapeMessageHtml(t.name)}</h4>
-          <p class="guide-meta">${escapeMessageHtml(t.label)}${t.km ? ' · ' + (t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km') + ' from our home' : ''}</p>
-          ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
-          ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}`
-        : `<h4>${escapeMessageHtml(c.city)}</h4><p>I am still finding places to see around ${escapeMessageHtml(c.city)}. Meanwhile, here is where you can stay.</p>`}
-        ${stayHtml}
-        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>
-      </div>
+      <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">${body}</div>
       <div class="guide-who">${FOX_SVG(86)}<span>Arya, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
     sidePlace();
   }
