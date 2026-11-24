@@ -737,6 +737,58 @@
   /* The host's commission and payout per night are the host's earnings:
      a co-host sees the price they set, never what the host takes home. */
   body.is-cohosting .host-money{ display:none !important; }
+
+  /* ================= MANAGE: OPTION C (owner, 24 Nov 2026) =================
+     A slim list on the left to pick a home; the chosen home opens on the
+     right with every action as a labelled button across its top, then
+     jump-tabs for its sections. Descriptions and paragraphs use the
+     heading font; only the size differs (owner, 24 Nov 2026). */
+  .listings-layout{ grid-template-columns:340px minmax(0, 1fr); }
+  @media (max-width:1180px){ .listings-layout{ grid-template-columns:300px minmax(0, 1fr); } }
+  @media (max-width:880px){ .listings-layout{ grid-template-columns:minmax(0, 1fr); } }
+  #listingsContainer{ border:1px solid #ece4d8; border-radius:16px; padding:8px; background:#fff; }
+  #listingsContainer .listing-card{ border:none; box-shadow:none; margin:0 0 2px; padding:10px; gap:12px; border-radius:12px; align-items:center; flex-direction:row !important; flex-wrap:nowrap; }
+  #listingsContainer .listing-card:hover{ background:#faf6ef; box-shadow:none; }
+  #listingsContainer .listing-card.selected{ background:#f7f1e6; box-shadow:inset 3px 0 0 #8a6c39; }
+  #listingsContainer .listing-thumb, #listingsContainer .listing-thumb-placeholder{ width:56px !important; height:56px !important; border-radius:10px; flex:0 0 56px; }
+  #listingsContainer .listing-thumb-placeholder{ display:flex; align-items:center; justify-content:center; font-family:'Bodoni Moda', Georgia, serif; font-size:22px; color:#8a6c39; background:#f3ece1; }
+  #listingsContainer .listing-info{ min-width:0; flex:1; }
+  #listingsContainer .listing-info h3{ font-size:16.5px; margin:0 0 2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #listingsContainer .listing-info h3 span{ display:none; }
+  #listingsContainer .listing-meta{ font-family:'Bodoni Moda', Georgia, serif; font-size:13.5px; color:#6b5f52; }
+  #listingsContainer .listing-meta .status-badge{ font-family:'Jost', sans-serif; font-size:10.5px; padding:2px 8px; margin-left:4px; }
+  #listingsContainer .card-actions, #listingsContainer .calendar-hint, #listingsContainer .listing-info > .listing-meta + .listing-meta,
+  #listingsContainer .listing-info p{ display:none !important; }
+  #listingsContainer .empty{ padding:18px 12px; font-family:'Bodoni Moda', Georgia, serif; }
+  .listing-sidebar.mg-on #sidebarListingName, .listing-sidebar.mg-on #expCalendarExpName, .listing-sidebar.mg-on .sidebar-sub{ display:none; }
+  .listing-sidebar .sidebar-sub, .sidebar-placeholder, .calendar-hint, #myListingsSection .empty, #listingSidebar p{ font-family:'Bodoni Moda', Georgia, serif; }
+  #mgHead{ margin:-4px -4px 18px; }
+  .mg-hero{ display:grid; grid-template-columns:200px minmax(0, 1fr); gap:20px; align-items:start; }
+  .mg-photo{ width:200px; height:140px; border-radius:12px; object-fit:cover; background:#f3ece1; display:flex; align-items:center; justify-content:center; font-family:'Bodoni Moda', Georgia, serif; font-size:44px; color:#8a6c39; }
+  .mg-name{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:26px; line-height:1.15; margin:8px 0 4px; color:#1c1a17; overflow-wrap:anywhere; }
+  .mg-meta{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#5e5347; margin:0; }
+  .mg-note{ font-family:'Bodoni Moda', Georgia, serif; font-size:14px; color:#8a5a12; background:#fbf3e4; border-radius:10px; padding:8px 12px; margin:10px 0 0; }
+  .mg-note.is-bad{ color:#8c2f22; background:#fbeae6; }
+  .mg-acts{ display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+  .mg-btn{ display:inline-flex; align-items:center; gap:7px; height:40px; padding:0 15px; border-radius:10px; border:1px solid #ddd2c2; background:#fff; color:#1c1a17;
+    font-family:'Jost', sans-serif; font-size:14px; letter-spacing:0; text-transform:none; text-decoration:none; cursor:pointer; white-space:nowrap; transition:border-color .15s ease, background .15s ease; }
+  .mg-btn:hover{ border-color:#8a6c39; }
+  .mg-btn svg{ width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; flex:0 0 auto; }
+  .mg-btn.is-gold{ background:#8a6a3a; border-color:#8a6a3a; color:#fff; }
+  .mg-btn.is-dark{ background:#1c1a17; border-color:#1c1a17; color:#fff; }
+  .mg-btn.is-amber{ color:#8a5a12; border-color:#ead6b4; }
+  .mg-btn.is-red{ color:#a33b2b; border-color:#ecc9c1; }
+  .mg-btn.is-red:hover{ background:#fdf3f1; }
+  .mg-btn[disabled]{ opacity:.5; cursor:default; }
+  .mg-tabs{ display:flex; gap:22px; border-bottom:1px solid #f0e9de; margin:20px -22px 0; padding:0 22px; overflow-x:auto; scrollbar-width:none; }
+  .mg-tabs button, .mg-tabs a{ background:none; border:none; border-bottom:2px solid transparent; padding:12px 0; font-family:'Jost', sans-serif; font-size:14.5px; color:#6b5f52; cursor:pointer; white-space:nowrap; text-decoration:none; }
+  .mg-tabs .on{ color:#1c1a17; border-bottom-color:#1c1a17; }
+  @media (max-width:1180px){ .mg-hero{ grid-template-columns:1fr; } .mg-photo{ width:100%; height:180px; } }
+  @media (max-width:600px){
+    .mg-btn{ height:42px; flex:1 1 calc(50% - 8px); justify-content:center; }
+    .mg-name{ font-size:23px; }
+    .mg-tabs{ margin:16px -16px 0; padding:0 16px; }
+  }
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
@@ -921,7 +973,8 @@
         </div>
       </div>
       <div class="listing-sidebar" id="listingSidebar">
-        <div class="sidebar-placeholder" id="sidebarPlaceholder">Click one of your live listings or experiences to manage it here.</div>
+        <div id="mgHead" hidden></div>
+        <div class="sidebar-placeholder" id="sidebarPlaceholder">Choose a home on the left to see its buttons, price, dates and offers here.</div>
 
         <!-- Stay sidebar: full toolset (dates + promotions + amenities). -->
         <div id="sidebarContent" style="display:none;">
@@ -2081,6 +2134,13 @@
     if(expCalListingId != null){
       const selectedCard = container.querySelector(`.listing-card[data-experience-id="${expCalListingId}"]`);
       if(selectedCard) selectedCard.classList.add('selected');
+    }
+    // The open home's head follows its listing (deactivated, removed…).
+    if(mgCurrent){
+      const it = mgFind(mgCurrent.type, mgCurrent.id);
+      if(!it){ mgShow(null, null); document.getElementById('sidebarContent').style.display = 'none'; document.getElementById('expCalendarContent').style.display = 'none'; document.getElementById('sidebarPlaceholder').style.display = ''; }
+      else if(it.status !== 'approved' && (sbListingId != null || expCalListingId != null) && ((mgCurrent.type === 'stay' && sbListingId === mgCurrent.id) || (mgCurrent.type === 'experience' && expCalListingId === mgCurrent.id))) mgShowOnly(mgCurrent.type, mgCurrent.id);
+      else mgShow(mgCurrent.type, mgCurrent.id);
     }
   }
 
@@ -3255,7 +3315,15 @@
     }
     if(e.target.closest('a.manage-link')) return;
     const card = e.target.closest('.listing-card');
-    if(!card || !card.dataset.href) return;
+    if(!card) return;
+    // Option C: every home opens on the right with its buttons; only an
+    // approved stay (not a resort) or experience also gets its calendar.
+    const mgType = card.dataset.listingType === 'experience' ? 'experience' : 'stay';
+    const mgId = Number(mgType === 'experience' ? card.dataset.experienceId : card.dataset.listingId);
+    const withCalendar = card.dataset.status === 'approved' && card.dataset.calendar !== 'off';
+    if(!withCalendar){ mgShowOnly(mgType, mgId); mgScrollIntoViewOnPhone(); return; }
+    mgScrollIntoViewOnPhone();
+    if(!card.dataset.href) return;
     // data-calendar="off" is set for Resorts (see the card renderer) —
     // they get no sidebar calendar at all, so the click falls through to
     // the same Manage page the card's own Manage link points at rather
@@ -3494,6 +3562,126 @@
     if(e.target.id === 'bookingDetailsOverlay') document.getElementById('bookingDetailsOverlay').style.display = 'none';
   });
 
+
+  // ================= MANAGE: OPTION C =================
+  // The chosen home, with its actions, at the top of the right-hand panel.
+  // Every listing in the list opens here — drafts and inactive ones too —
+  // so its buttons are always in view; only approved homes get the
+  // calendar below.
+  let mgCurrent = null;   // { type: 'stay'|'experience', id }
+  const MG_ICON = {
+    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
+    clone: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></svg>',
+    pause: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 9v6M14 9v6"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l5 3.5-5 3.5z"/></svg>',
+    bin: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>'
+  };
+  function mgFind(type, id){
+    return (type === 'experience' ? currentExperiences : currentListings).find(x => Number(x.id) === Number(id)) || null;
+  }
+  function mgCancelText(item){
+    if(item.host_cancel_rate == null) return '';
+    const n = Number(item.host_cancel_bookings) || 0, r = Number(item.host_cancel_rate) || 0;
+    return `cancellation rate ${n ? r : 0}%` + (n ? ` (${Number(item.host_cancel_count) || 0} of ${n} booking${n === 1 ? '' : 's'})` : '');
+  }
+  function mgHeadHtml(item, isExp){
+    const id = Number(item.id), st = item.status;
+    const interior = Array.isArray(item.interior_photo_urls) ? item.interior_photo_urls : [];
+    const exterior = Array.isArray(item.exterior_photo_urls) ? item.exterior_photo_urls : [];
+    const photo = safeImgSrc(item.cover_photo_url || interior[0] || exterior[0]);
+    const manageHref = (typeof item.manageLink === 'string' && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=[\w.\-~%]+$/.test(item.manageLink)) ? item.manageLink : '';
+    const isResort = !isExp && item.property_type === 'Resort';
+    const owner = !window.AervaCohostActive;
+    const btn = (cls, icon, label, attrs) => `<button type="button" class="mg-btn ${cls}" ${attrs}>${MG_ICON[icon]}${label}</button>`;
+    const link = (cls, icon, label, href, extra) => `<a class="mg-btn ${cls}" href="${escH(href)}" ${extra || ''}>${MG_ICON[icon]}${label}</a>`;
+    const acts = [];
+    if(st === 'approved') acts.push(link('is-gold', 'eye', 'See as a guest', `index.html?${isExp ? 'experience' : 'listing'}=${id}`, 'target="_blank" rel="noopener"'));
+    if(isExp){
+      if(st === 'pending') acts.push(btn('', 'edit', 'Awaiting review', 'disabled'));
+      else acts.push(link(st === 'approved' ? '' : 'is-dark', 'edit', st === 'approved' ? 'Name, photos &amp; details' : 'Manage', `index.html?view=list-experience&edit=${id}`));
+    } else if(st === 'draft') acts.push(link('is-dark', 'edit', 'Continue editing', `index.html?view=list-property&edit=${id}`));
+    else if(st === 'rejected') acts.push(link('is-dark', 'edit', 'Edit &amp; resubmit', `index.html?view=list-property&edit=${id}`));
+    else if(st === 'pending') acts.push(btn('', 'edit', 'Awaiting review', 'disabled'));
+    else if(manageHref) acts.push(link(st === 'approved' && !isResort ? '' : 'is-dark', 'edit', isResort ? 'Manage rooms &amp; details' : 'Photos &amp; details', manageHref));
+    if(!isExp && st === 'approved' && manageHref) acts.push(btn('', 'cal', 'Copy calendar link', `data-mg="cal" data-id="${id}" title="Paste it into another site's Import calendar"`));
+    if(!isExp) acts.push(btn('', 'clone', 'Clone', `data-mg="clone" data-id="${id}"`));
+    if(owner && st === 'approved') acts.push(btn('is-amber', 'pause', 'Deactivate', `data-mg="deactivate" data-id="${id}"`));
+    if(owner && st === 'deactivated') acts.push(btn('is-dark', 'play', 'Reactivate', `data-mg="reactivate" data-id="${id}"`));
+    if(owner && ['approved', 'deactivated', 'rejected'].includes(st)) acts.push(btn('is-red', 'bin', 'Remove', `data-mg="remove" data-id="${id}" data-name="${escH(item.property_name || '')}"`));
+    const price = item.nightly_rate ? inrText(item.nightly_rate) + (isExp ? (item.experience_price_unit === 'per_person' ? ' a person' : '') : ' a night') : 'no price yet';
+    const where = isExp ? (item.experience_type === 'with_stay' ? 'Experience with a stay' : 'Experience') : (item.city || 'No city yet');
+    const meta = [where, price, (st === 'approved' || st === 'deactivated') ? mgCancelText(item) : ''].filter(Boolean).join(' · ');
+    let note = '';
+    if(st === 'rejected' && item.rejection_reason) note = `<p class="mg-note is-bad">Not approved: ${escH(item.rejection_reason)}</p>`;
+    else if(st === 'pending') note = '<p class="mg-note">Aerva is reviewing this. Price, dates and offers open here once it is approved.</p>';
+    else if(st === 'draft') note = '<p class="mg-note">A draft: finish it and send it for review to go live.</p>';
+    else if(st === 'deactivated') note = '<p class="mg-note">Hidden from guests and taking no new bookings. Bookings already made go ahead.</p>';
+    else if(isResort) note = '<p class="mg-note">A resort’s dates are set room by room on the Status page.</p>';
+    else if(!isExp && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0)) note = '<p class="mg-note">Set a price to keep offering free cancellation (Photos &amp; details). Until then guests can’t add it.</p>';
+    const tabs = st === 'approved' && !isResort
+      ? `<div class="mg-tabs" role="tablist">
+          <button type="button" class="on" data-mg-jump="price">Price &amp; dates</button>
+          <button type="button" data-mg-jump="offers">Offers</button>
+          ${isExp ? '' : '<button type="button" data-mg-jump="amenities">Paid amenities</button>'}
+        </div>` : '';
+    return `<div class="mg-hero">
+        ${photo ? `<img class="mg-photo" src="${escH(photo)}" alt="">` : `<div class="mg-photo">${escH((item.property_name || '?').charAt(0).toUpperCase())}</div>`}
+        <div>${statusBadgeHtml(st)}
+          <h2 class="mg-name">${escH(item.property_name || (st === 'draft' ? '(Untitled draft)' : '(Untitled)'))}</h2>
+          <p class="mg-meta">${escH(meta)}</p>${note}
+          <div class="mg-acts">${acts.join('')}</div>
+        </div></div>${tabs}`;
+  }
+  function mgShow(type, id){
+    const item = mgFind(type, id);
+    const head = document.getElementById('mgHead'), side = document.getElementById('listingSidebar');
+    if(!item){ mgCurrent = null; head.hidden = true; head.innerHTML = ''; side.classList.remove('mg-on'); return null; }
+    mgCurrent = { type, id: Number(id) };
+    head.innerHTML = mgHeadHtml(item, type === 'experience');
+    head.hidden = false; side.classList.add('mg-on');
+    document.querySelectorAll('#listingsContainer .listing-card').forEach(c => {
+      const cid = Number(type === 'experience' ? c.dataset.experienceId : c.dataset.listingId);
+      c.classList.toggle('selected', c.dataset.listingType === type && cid === Number(id));
+    });
+    return item;
+  }
+  // A home with no calendar here (draft, pending, inactive, resort): its
+  // head and a short line, nothing below.
+  function mgShowOnly(type, id){
+    if(!mgShow(type, id)) return;
+    sbListingId = null; expCalListingId = null;
+    document.getElementById('sidebarContent').style.display = 'none';
+    document.getElementById('expCalendarContent').style.display = 'none';
+    document.getElementById('sidebarPlaceholder').style.display = 'none';
+  }
+  function mgScrollIntoViewOnPhone(){
+    if(window.innerWidth > 880) return;
+    const side = document.getElementById('listingSidebar');
+    if(side) side.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.getElementById('mgHead').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mg]');
+    if(b){
+      const id = Number(b.dataset.id);
+      if(b.dataset.mg === 'cal') copyCalendarLink(id, b);
+      else if(b.dataset.mg === 'clone') cloneListing(id);
+      else if(b.dataset.mg === 'deactivate') setListingActive(id, false);
+      else if(b.dataset.mg === 'reactivate') setListingActive(id, true);
+      else if(b.dataset.mg === 'remove') removeListing(id, b.dataset.name || '');
+      return;
+    }
+    const j = e.target.closest('[data-mg-jump]');
+    if(!j) return;
+    document.querySelectorAll('#mgHead [data-mg-jump]').forEach(x => x.classList.toggle('on', x === j));
+    const exp = mgCurrent && mgCurrent.type === 'experience';
+    const target = j.dataset.mgJump === 'amenities' ? document.getElementById('sbAmenitiesList')
+      : j.dataset.mgJump === 'offers' ? document.getElementById(exp ? 'expCalGrid' : 'sbPromotionsList')
+      : document.getElementById(exp ? 'expPriceInput' : 'sbNightlyRateInput');
+    const at = target && (j.dataset.mgJump === 'amenities' ? target.previousElementSibling || target : target);
+    if(at) at.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
   async function selectListingForSidebar(listingId){
     const listing = currentListings.find(l => l.id === listingId);
     if(!listing || !listing.manageLink) return;
@@ -3504,7 +3692,7 @@
     // one room's worth of dates while appearing to act on the whole
     // property — silently wrong, which is worse than not opening.
     if(listing.property_type === 'Resort') return;
-
+    mgShow('stay', listingId);
     document.querySelectorAll('.listing-card').forEach(c => c.classList.toggle('selected', c.dataset.listingId != null && Number(c.dataset.listingId) === listingId && c.dataset.listingType === 'stay'));
     document.getElementById('sidebarPlaceholder').style.display = 'none';
     document.getElementById('expCalendarContent').style.display = 'none';
@@ -3672,7 +3860,7 @@
   async function selectExperienceForCalendar(experienceId){
     const exp = currentExperiences.find(e => e.id === experienceId);
     if(!exp || !exp.manageLink) return;
-
+    mgShow('experience', experienceId);
     document.querySelectorAll('.listing-card').forEach(c => c.classList.toggle('selected', c.dataset.experienceId != null && Number(c.dataset.experienceId) === experienceId));
     document.getElementById('sidebarPlaceholder').style.display = 'none';
     document.getElementById('sidebarContent').style.display = 'none';

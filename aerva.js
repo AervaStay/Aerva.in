@@ -5813,17 +5813,19 @@
   function cancelRateText(l){
     if(l.host_cancel_rate == null) return null;
     const n = l.host_cancel_bookings == null ? null : Number(l.host_cancel_bookings) || 0;
-    if(n === 0) return { r: null, short: 'New host: no bookings yet', long: 'No bookings here yet, so there is nothing to measure.' };
+    // Shown as a plain percentage (owner, 24 Nov 2026: "Just say 0%"); r is
+    // null when there are no bookings yet, so the pick does not count it.
+    if(n === 0) return { r: null, short: '0%', long: 'No bookings here yet.' };
     const r = Number(l.host_cancel_rate) || 0;
-    return { r, short: r === 0 ? 'Host has never cancelled' : `Host cancelled ${r}% of bookings`,
-      long: `In the last 12 months the host cancelled ${r}% of ${n != null ? n + ' booking' + (n === 1 ? '' : 's') : 'bookings'} here.` };
+    return { r, short: r + '%', long: `In the last 12 months the host cancelled ${r}% of ${n != null ? n + ' booking' + (n === 1 ? '' : 's') : 'bookings'} here.` };
   }
   function cancelRateCardHtml(l){
     const t = cancelRateText(l); if(!t) return '';
-    const r = t.r;
-    const tone = r == null ? ['#f3eee6', '#6b5c48', '#e2d8c8'] : r === 0 ? ['#e6f1e3', '#2f5a2b', '#b9d6b3'] : r <= 3 ? ['#f6ecd9', '#7a5a22', '#e3cfa6'] : ['#f8e3df', '#8c2f22', '#e9b8af'];
-    return `<div style="margin-top:8px;"><span class="host-cancel-sticker" title="${escapeMessageHtml(t.long)}" style="display:inline-flex; align-items:center; gap:6px; background:${tone[0]}; color:${tone[1]}; border:1px solid ${tone[2]}; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:500; line-height:1.2;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>${escapeMessageHtml(t.short)}</span></div>`;
+    const r = t.r || 0;
+    const tone = r === 0 ? ['#e6f1e3', '#2f5a2b', '#b9d6b3'] : r <= 3 ? ['#f6ecd9', '#7a5a22', '#e3cfa6'] : ['#f8e3df', '#8c2f22', '#e9b8af'];
+    return `<div style="margin-top:8px;"><span class="host-cancel-sticker" title="${escapeMessageHtml(t.long)}" style="display:inline-flex; align-items:center; gap:6px; background:${tone[0]}; color:${tone[1]}; border:1px solid ${tone[2]}; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:500; line-height:1.2;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>Host Cancellation Rate: <strong>${escapeMessageHtml(t.short)}</strong></span></div>`;
   }
+
   // "Our pick" above the compare table (owner, 24 Nov 2026: "when
   // comparing add your recommendation based on factors"). Every home gets
   // points for value, rating, fit for the group, distance, the basics, the
@@ -6162,6 +6164,13 @@
     { name: 'Delhi', lat: 28.6139, lng: 77.209 }, { name: 'Ahmedabad', lat: 23.0225, lng: 72.5714 },
     { name: 'Chennai', lat: 13.0827, lng: 80.2707 }, { name: 'Kolkata', lat: 22.5726, lng: 88.3639 }
   ];
+  function mrSearchPlace(){
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const name = String(v('searchCity') || '').split(',')[0].trim();
+    const c = (typeof searchCenter !== 'undefined' && searchCenter) ? searchCenter : { lat: v('searchPlaceLat'), lng: v('searchPlaceLng') };
+    const lat = Number(c.lat), lng = Number(c.lng);
+    return name && isFinite(lat) && isFinite(lng) && (lat || lng) ? { id: 'search', name, lat, lng } : null;
+  }
   function mrOrigins(){
     const homes = approvedListings.filter(l => isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && (Number(l.latitude) || Number(l.longitude)));
     // Cities sorted by how many homes are within 3 hours of them, so the
@@ -6171,6 +6180,9 @@
       .sort((a, b) => b.n - a.n);
     if(!homes.length) return [];
     if(guestLocation) list.unshift({ id: 'me', name: 'Your location', lat: Number(guestLocation.lat), lng: Number(guestLocation.lng) });
+    // The place searched for, first (owner, 24 Nov 2026: the map stays
+    // while searching, and starts from where they are looking).
+    const sp = mrSearchPlace(); if(sp) list.unshift(sp);
     return list;
   }
 
@@ -6179,14 +6191,17 @@
     if(!sec) return;
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     const origins = mrOrigins();
-    if(searching || currentCategoryFilter === 'experiences' || !origins.length || typeof L === 'undefined'){ sec.hidden = true; return; }
+    if(currentCategoryFilter === 'experiences' || !origins.length || typeof L === 'undefined'){ sec.hidden = true; return; }
     sec.hidden = false;
+    // A new search moves the map to the searched place; clearing it goes back.
+    const sp = mrSearchPlace(), spKey = sp ? sp.name + '@' + sp.lat + ',' + sp.lng : '';
+    if(spKey !== (mrState.searchKey || '')){ mrState.searchKey = spKey; mrState.userChose = false; mrState.from = sp ? 'search' : null; mrState.focus = null; mrState.only = null; }
 
     // Where from: the guest's choice, else their location, else the city
     // with the most homes.
     const sel = document.getElementById('mapRoomFrom');
     if(!mrState.from || !origins.some(o => o.id === mrState.from)) mrState.from = (guestLocation && !mrState.userChose) ? 'me' : origins[0].id;
-    if(guestLocation && !mrState.userChose) mrState.from = 'me';
+    if(guestLocation && !mrState.userChose && mrState.from !== 'search') mrState.from = 'me';
     sel.innerHTML = origins.map(o => `<option value="${escapeMessageHtml(o.id)}"${o.id === mrState.from ? ' selected' : ''}>${escapeMessageHtml(o.name)}</option>`).join('');
     const from = origins.find(o => o.id === mrState.from);
 
@@ -6256,21 +6271,36 @@
     }, 0);
   }
 
-  // Option A split (owner, 24 Nov 2026): the list of homes is a small card
-  // over the map. Tapping its heading opens or closes it; a pin opens it.
-  // The map is told when its box changes size, or tiles would be missing.
+  // Map OR list, one at a time (owner, 24 Nov 2026: option C, after the
+  // list card sat over the map and could not be minimised). A "Map | List"
+  // switch floats at the bottom of the box: Map shows the map with nothing
+  // over it; List fills the same box with the homes, two across. A pin
+  // opens its home in the list view; Map brings the map back.
   (function wireMapRoomSplit(){
     const room = document.getElementById('mapRoom');
     if(!room || !room.closest('.hero-split')) return;
-    const side = room.querySelector('.mr-side'), head = room.querySelector('.mr-side-head');
-    if(head && side){
-      head.setAttribute('role', 'button'); head.setAttribute('tabindex', '0');
-      const toggle = () => { side.classList.toggle('is-open'); head.setAttribute('aria-expanded', side.classList.contains('is-open') ? 'true' : 'false'); };
-      head.addEventListener('click', toggle);
-      head.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); } });
-    }
-    const mapEl = document.getElementById('mapRoomMap');
-    if(mapEl) mapEl.addEventListener('click', (e) => { if(side && e.target.closest('.leaflet-marker-icon')) side.classList.add('is-open'); });
+    const controls = room.querySelector('.mr-controls'), mapEl = document.getElementById('mapRoomMap');
+    const seg = document.createElement('div');
+    seg.className = 'mr-seg'; seg.setAttribute('role', 'tablist'); seg.setAttribute('aria-label', 'Show the map or the list');
+    seg.innerHTML = '<button type="button" role="tab" data-mr-view="map" aria-selected="true">Map</button><button type="button" role="tab" data-mr-view="list" aria-selected="false">List<span class="mr-seg-n"></span></button>';
+    const body = room.querySelector('.mr-body');
+    (body || controls).appendChild(seg);
+    const setView = (v) => {
+      room.classList.toggle('mr-view-list', v === 'list');
+      seg.querySelectorAll('[data-mr-view]').forEach(b => { const on = b.dataset.mrView === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+      if(v === 'map'){ try{ if(mrState.map) setTimeout(() => mrState.map.invalidateSize(), 30); }catch(e){} }
+    };
+    seg.addEventListener('click', (e) => { const b = e.target.closest('[data-mr-view]'); if(b) setView(b.dataset.mrView); });
+    setView('map');
+    // The count on the List button follows the heading ("7 homes within…").
+    const count = document.getElementById('mapRoomCount'), n = seg.querySelector('.mr-seg-n');
+    const syncCount = () => { const m = String(count && count.textContent || '').match(/\d+/); n.textContent = m ? ' · ' + m[0] : ''; };
+    if(count && window.MutationObserver){ new MutationObserver(syncCount).observe(count, { childList: true, characterData: true, subtree: true }); syncCount(); }
+    // A pin (one home or a group) opens the list view on it.
+    if(mapEl) mapEl.addEventListener('click', (e) => { if(e.target.closest('.leaflet-marker-icon')) setTimeout(() => setView('list'), 0); });
+    const det = document.getElementById('mapRoomDetail');
+    if(det && window.MutationObserver) new MutationObserver(() => { if(!det.hidden) setView('list'); }).observe(det, { attributes: true, attributeFilter: ['hidden'] });
+    window.aervaMapRoomView = setView;
     if(window.ResizeObserver && mapEl){
       let t = null;
       new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { try{ if(mrState.map) mrState.map.invalidateSize(); }catch(e){} }, 120); }).observe(mapEl);
@@ -6582,8 +6612,9 @@
       .slice(0, SP_MAX);
     // Homes not loaded yet: decide nothing (the page starts with the slim
     // bar, and must not flip to the photo band and back while loading).
-    if(!approvedListings.length && !searching) return;
-    const show = !searching && currentCategoryFilter !== 'experiences' && homes.length > 0;
+    if(!approvedListings.length) return;
+    // Stays while searching too, so the photos and map do not vanish (owner, 24 Nov 2026).
+    const show = currentCategoryFilter !== 'experiences' && homes.length > 0;
     const wasShown = !sec.hidden;
     sec.hidden = !show; if(promise) promise.hidden = !show;
     // THE COMBINED PAGE (owner, 23 Nov 2026): "Now showing" opens it, and
@@ -6934,7 +6965,8 @@
       <p class="cmp-rec-k">Our pick</p><p class="cmp-rec-name">${escapeMessageHtml(pick.l.property_name || '')}</p>
       <p class="cmp-rec-why">${escapeMessageHtml(why.slice(0, 3).join(' · ').replace(/^./, c => c.toUpperCase()))}.</p>
       ${alt}${newNote}${staleNote.length ? `<p class="cmp-rec-alt">${staleNote.join('. ')}.</p>` : ''}${warn.length ? `<p class="cmp-rec-warn">${warn.join('. ')}.</p>` : ''}
-      <p class="cmp-rec-how">Weighed on value for your group, guest ratings, badges (and how long a home has had to earn one), host and co-host ratings, the basics, distance, refund policy, the host's record and your taste.</p></div></div>`;
+      <p class="cmp-rec-how">Weighed on value for your group, guest ratings, badges (and how long a home has had to earn one), host and co-host ratings, the basics, distance, refund policy, the host's record and your taste.</p></div>
+      <button type="button" class="cmp-rec-go" data-cmp-open="${pick.l.id}">See ${escapeMessageHtml(pick.l.property_name || 'this home')} →</button></div>`;
   }
   function openCompare(){
     const homes = cmpIds.map(cmpListing).filter(Boolean);
@@ -7858,12 +7890,16 @@
     // The home page and its search results alike: wherever the homes are listed.
     const onHome = suites && suites.offsetParent !== null && aervaOnListingsView();
     if(dykFacts === null) loadDidYouKnow();
-    const show = !!(onHome && sideRoom() && dykFacts && dykFacts.length);
-    l.hidden = !show; r.hidden = !show || !foxCityList().length;
-    document.body.classList.toggle('has-side-guides', show);
-    if(!show) return;
-    drawOwl(false);
-    if(!r.hidden) drawFox();
+    // Each guide shows when it has something: Arya no longer waits for
+    // Ollie's facts to load.
+    const base = !!(onHome && sideRoom());
+    const showL = base && !!(dykFacts && dykFacts.length), showR = base && foxCityList().length > 0;
+    const wasR = !r.hidden;
+    l.hidden = !showL; r.hidden = !showR;
+    document.body.classList.toggle('has-side-guides', showL);
+    if(!showL && !showR) return;
+    if(showL) drawOwl(false);
+    if(showR && (!wasR || !r.querySelector('.guide-bubble'))) drawFox();
     sidePlace();
   }
   // ---- Ollie: one fact, the next one each visit ----
@@ -7916,29 +7952,98 @@
   // same place counted once, nearest first, so one home with nothing
   // fetched yet no longer leaves the city empty.
   const foxHomesIn = (city) => approvedListings.filter(l => (l.listing_type || 'stay') !== 'experience' && fyNorm(fyCity(l)) === fyNorm(city));
+  // Why Arya was slow to appear (owner, 24 Nov 2026): her first card waited
+  // for the places around up to four homes, fetched one after another, and
+  // the first fetch for a home asks OpenStreetMap and Wikipedia, which can
+  // take several seconds. Now the places are fetched side by side, kept on
+  // this device for a day, and she shows straight away with the homes in
+  // the city; the places slide in when they arrive.
+  const FOX_THINGS_TTL = 24 * 3600e3;
+  function foxNearbyCached(home){
+    try{
+      const c = JSON.parse(localStorage.getItem('aerva_fox_things:' + home.id) || 'null');
+      if(c && Array.isArray(c.list) && Date.now() - (c.at || 0) < FOX_THINGS_TTL) return c.list;
+    }catch(e){}
+    return null;
+  }
   async function foxNearbyOf(home){
-    const key = 'aerva_fox_things:' + home.id;
-    try{ const c = JSON.parse(sessionStorage.getItem(key) || 'null'); if(c) return c; }catch(e){}
+    const hit = foxNearbyCached(home); if(hit) return hit;
     try{
       const r = await fetch(SUITES_API_BASE + '/api/get-listings?nearby=' + encodeURIComponent(home.id));
       const d = await r.json();
       const list = (d.things || []).filter(x => x && x.name).slice(0, 15).map(x => ({ name: x.name, label: x.label || 'Place', km: Number(x.km) || 0, lat: Number(x.lat) || null, lng: Number(x.lng) || null,
         about: x.about || x.blurb || '', link: x.linkKind === 'Wikipedia' ? x.link : '', home: home.id }));
-      if(!d.unavailable) try{ sessionStorage.setItem(key, JSON.stringify(list)); }catch(e){}
+      if(!d.unavailable) try{ localStorage.setItem('aerva_fox_things:' + home.id, JSON.stringify({ at: Date.now(), list })); }catch(e){}
       return list;
     }catch(e){ return []; }
   }
-  const foxCityCache = {};
-  async function foxThings(home){
+  const foxCityCache = {}, foxCityLoading = {};
+  function foxThingsHomes(home){
     const city = fyCity(home);
-    if(foxCityCache[fyNorm(city)]) return foxCityCache[fyNorm(city)];
-    const homes = [home].concat(foxHomesIn(city).filter(l => String(l.id) !== String(home.id))).slice(0, 4);
-    const all = [];
-    for(const h of homes){ (await foxNearbyOf(h)).forEach(x => all.push(x)); if(all.length >= 12) break; }
+    return [home].concat(foxHomesIn(city).filter(l => String(l.id) !== String(home.id))).slice(0, 4);
+  }
+  function foxMerge(all){
     const seen = new Set(), out = [];
     all.sort((x, y) => x.km - y.km).forEach(x => { const k = fyNorm(x.name); if(!seen.has(k)){ seen.add(k); out.push(x); } });
-    if(out.length) foxCityCache[fyNorm(city)] = out.slice(0, 12);
     return out.slice(0, 12);
+  }
+  // What is already known for a city, without waiting: memory, then this
+  // device's copies.
+  function foxThingsNow(home){
+    const k = fyNorm(fyCity(home));
+    if(foxCityCache[k]) return foxCityCache[k];
+    const lists = foxThingsHomes(home).map(foxNearbyCached).filter(Boolean);
+    const out = foxMerge([].concat(...lists));
+    if(out.length) foxCityCache[k] = out;
+    return out;
+  }
+  async function foxThings(home){
+    const k = fyNorm(fyCity(home));
+    if(foxCityCache[k]) return foxCityCache[k];
+    if(!foxCityLoading[k]) foxCityLoading[k] = Promise.all(foxThingsHomes(home).map(foxNearbyOf)).then(lists => {
+      const out = foxMerge([].concat(...lists));
+      if(out.length) foxCityCache[k] = out;
+      delete foxCityLoading[k];
+      return out;
+    });
+    return foxCityLoading[k];
+  }
+  // A few lines about a city and 3–4 things to do there, for Arya (owner,
+  // 24 Nov 2026: "she must tell few things about that place and also things
+  // to do in that city ... historic, scientific, activities"). From
+  // Wikipedia and Wikivoyage, free (get-listings.js ?cityGuide=), kept on
+  // this device for a week.
+  const FOX_GUIDE_TTL = 7 * 86400e3, foxGuideMem = {}, foxGuideLoading = {};
+  function foxGuideNow(city){
+    const k = fyNorm(city); if(!k) return null;
+    if(foxGuideMem[k]) return foxGuideMem[k];
+    try{ const c = JSON.parse(localStorage.getItem('aerva_city_guide:' + k) || 'null'); if(c && c.v && Date.now() - (c.at || 0) < FOX_GUIDE_TTL) return (foxGuideMem[k] = c.v); }catch(e){}
+    return null;
+  }
+  function foxGuide(city){
+    const k = fyNorm(city); if(!k) return Promise.resolve(null);
+    const now = foxGuideNow(city); if(now) return Promise.resolve(now);
+    if(!foxGuideLoading[k]) foxGuideLoading[k] = fetch(SUITES_API_BASE + '/api/get-listings?cityGuide=' + encodeURIComponent(city))
+      .then(r => r.json()).then(v => {
+        delete foxGuideLoading[k];
+        if(!v || v.unavailable) return null;
+        foxGuideMem[k] = v;
+        if(v.about || (v.things || []).length) try{ localStorage.setItem('aerva_city_guide:' + k, JSON.stringify({ at: Date.now(), v })); }catch(e){}
+        return v;
+      }).catch(() => { delete foxGuideLoading[k]; return null; });
+    return foxGuideLoading[k];
+  }
+  function foxGuideHtml(city, opts){
+    const g = foxGuideNow(city); if(!g) return '';
+    const o = opts || {};
+    const skip = fyNorm(o.skip || '');
+    const things = (g.things || []).filter(t => fyNorm(t.name) !== skip).slice(0, 4);
+    const about = !o.noAbout && g.about ? (g.about.length > 200 ? g.about.slice(0, 197).replace(/\s+\S*$/, '') + '…' : g.about) : '';
+    if(!about && !things.length) return '';
+    return `${about ? `<p class="guide-about">${escapeMessageHtml(about)}</p>` : ''}
+      ${things.length ? `<div class="guide-todo"><span class="guide-stays-t">Things to do in ${escapeMessageHtml(city)}</span><ul>
+        ${things.map(t => `<li><em class="gk gk-${escapeMessageHtml(t.kind || 'culture')}">${escapeMessageHtml(t.kindWord || 'See')}</em><b>${escapeMessageHtml(t.name)}</b>${t.about ? `<span>${escapeMessageHtml(t.about)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
+      <a class="guide-credit" href="${escapeMessageHtml(g.guideLink || g.link || 'https://en.wikivoyage.org/')}" target="_blank" rel="noopener">From Wikipedia and Wikivoyage</a>`;
   }
   // Our homes nearest to a place (or simply in the city), for "Stay nearby".
   function foxStayNear(city, t){
@@ -7977,8 +8082,9 @@
         .map(p => ({ kind: 'pick', town: p.title, why: p.why, homes: foxHomesIn(p.title) }));
     }catch(e){ return []; }
   }
-  async function foxDeck(c){
-    const things = (await foxThings(c.home)).map(t => ({ kind: 'thing', t }));
+  // quick: only what is known now (the first draw never waits).
+  async function foxDeck(c, quick){
+    const things = (quick ? foxThingsNow(c.home) : await foxThings(c.home)).map(t => ({ kind: 'thing', t }));
     const seen = new Set([fyNorm(c.city)]), rest = [];
     foxPicks(c.city).concat(foxGetaways(c.city)).forEach(x => { const k = fyNorm(x.town); if(!seen.has(k)){ seen.add(k); rest.push(x); } });
     // No places fetched for the city yet: its own homes first, then the rest.
@@ -7991,7 +8097,7 @@
     let ci = Math.max(0, cities.findIndex(c => fyNorm(c.city) === fyNorm(st.city || '')));
     let idx = st.city ? (st.idx || 0) + 1 : 0;
     for(let tries = 0; tries < Math.min(cities.length, 6); tries++){
-      const deck = await foxDeck(cities[ci]);
+      const deck = await foxDeck(cities[ci], true);
       if(idx < deck.length){ sideStore('aerva_fox', { city: cities[ci].city, idx }); drawFox(true); return; }
       ci = (ci + 1) % cities.length; idx = 0;
     }
@@ -8005,8 +8111,20 @@
     const cities = foxCityList();
     const st = sideStore('aerva_fox') || {};
     const c = cities.find(x => fyNorm(x.city) === fyNorm(st.city || '')) || cities[0]; if(!c) return;
-    const deck = await foxDeck(c);
+    const deck = await foxDeck(c, true);
+    // Places not here yet: draw now with the homes, and again once they come.
+    if(!foxThingsNow(c.home).length && !drawFox.waiting){
+      drawFox.waiting = true;
+      foxThings(c.home).then(list => { drawFox.waiting = false; const s2 = sideStore('aerva_fox') || {};
+        if(list.length && fyNorm(s2.city || '') === fyNorm(c.city) && !(s2.idx > 0)) drawFox(true); });
+    }
     const card = deck[st.idx || 0] || null;
+    // The city this card is about: its guide comes in the background.
+    const gCity = card && (card.kind === 'getaway' || card.kind === 'pick') ? card.town : c.city;
+    if(!foxGuideNow(gCity)){
+      const want = (st.city || '') + '#' + (st.idx || 0);
+      foxGuide(gCity).then(g => { const s2 = sideStore('aerva_fox') || {}; if(g && ((s2.city || '') + '#' + (s2.idx || 0)) === want) drawFox(false); });
+    }
     let body;
     if(card && card.kind === 'thing'){
       const t = card.t;
@@ -8017,6 +8135,7 @@
         <p class="guide-meta">${escapeMessageHtml(t.label)}${t.km ? ' · ' + (t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km') + ' from our home' : ''}</p>
         ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
         ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}
+        ${foxGuideHtml(c.city, { skip: t.name, noAbout: true })}
         ${foxStaysHtml('Stay nearby', foxStayNear(c.city, t))}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
     } else if(card && card.kind !== 'stay'){
@@ -8026,12 +8145,13 @@
         <h4>${escapeMessageHtml(card.town)}</h4>
         <p class="guide-meta">${card.kind === 'getaway' ? Math.round(card.km) + ' km away · ' : ''}${n} home${n === 1 ? '' : 's'}${isFinite(from) ? ' from ' + fmtGuest(from) + ' a night' : ''}</p>
         ${card.kind === 'pick' && card.why ? `<p>${escapeMessageHtml(card.why)}</p>` : `<p>${card.km < 250 ? 'Close enough for a weekend away.' : 'Worth the journey for a longer break.'}</p>`}
+        ${foxGuideHtml(card.town)}
         ${foxStaysHtml('Where to stay', foxStayNear(card.town, null))}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(card.town)}">All ${n} home${n === 1 ? '' : 's'} in ${escapeMessageHtml(card.town)} →</button>`;
     } else {
       const homesHere = foxHomesIn(c.city).length;
       body = `<span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span><h4>${escapeMessageHtml(c.city)}</h4>
-        <p>Here is where you can stay in ${escapeMessageHtml(c.city)}.</p>
+        ${foxGuideHtml(c.city) || `<p>Here is where you can stay in ${escapeMessageHtml(c.city)}.</p>`}
         ${foxStaysHtml('Our homes in ' + escapeMessageHtml(c.city), foxStayNear(c.city, null))}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
     }
@@ -14405,14 +14525,14 @@ function aervaAmenityGridHtml(list, opts = {}){
         const canEnd = isBooked && !isPast && lgArrival && !lgDeparture && iso > lgArrival && !rangeHasConflict(lgArrival, iso);
         const isDisabled = isPast || (isBooked && !canEnd);
         let classes = 'calendar-day';
-        if(isDisabled) classes += ' disabled';
+        if(isDisabled) classes += ' disabled' + (isPast ? ' is-past' : ' is-booked');
         if(iso === lgArrival || iso === lgDeparture) classes += ' selected-start';
         else if(lgArrival && lgDeparture && iso > lgArrival && iso < lgDeparture) classes += ' in-range';
-        cellsHtml += `<div class="${classes}" data-lg-date="${iso}">${day}</div>`;
+        cellsHtml += `<div class="${classes}" data-lg-date="${iso}"${isDisabled ? ` aria-disabled="true" title="${isPast ? 'In the past' : 'Already booked'}"` : ''}>${day}</div>`;
       }
 
       container.innerHTML = `
-        <div class="calendar-month-panel" style="max-width:320px; padding:0;">
+        <div class="calendar-month-panel lg-cal" style="padding:0;">
           <div class="calendar-month-header">
             <button type="button" class="cal-nav" id="availCalPrev" aria-label="Previous month" ${isCurrentMonth ? 'disabled' : ''}>‹</button>
             <div class="calendar-month-label">${MONTH_NAMES[viewMonth]} ${viewYear}</div>
@@ -14423,7 +14543,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           </div>
           <div class="calendar-grid">${cellsHtml}</div>
           <p style="font-size:11.5px; opacity:0.6; margin-top:10px;">
-            ${lgArrival && !lgDeparture ? 'Now pick your departure date.' : 'Greyed-out dates are already booked or in the past.'}
+            ${lgArrival && !lgDeparture ? 'Now pick your departure date.' : 'Struck-through dates are already booked; earlier dates have passed.'}
           </p>
         </div>
       `;
@@ -15282,7 +15402,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         : `<p style="font-size:11.5px; opacity:0.6; margin-top:10px;">Pick check-in, then checkout.</p>`;
 
       container.innerHTML = `
-        <div class="calendar-month-panel" style="max-width:320px; padding:0;">
+        <div class="calendar-month-panel lg-cal" style="padding:0;">
           <div class="calendar-month-header">
             <button type="button" class="cal-nav" id="resortCalPrev" aria-label="Previous month" ${isMinMonth ? 'disabled' : ''}>‹</button>
             <div class="calendar-month-label">${MONTH_NAMES[viewMonth]} ${viewYear}</div>
@@ -15910,7 +16030,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         : `<p style="font-size:11.5px; opacity:0.6; margin-top:10px;">${days > 1 ? `Tap the day it starts. It runs for ${days} days.` : 'Tap a day to see the price.'}</p>`;
 
       container.innerHTML = `
-        <div class="calendar-month-panel" style="max-width:320px; padding:0;">
+        <div class="calendar-month-panel lg-cal" style="padding:0;">
           <div class="calendar-month-header">
             <button type="button" class="cal-nav" id="expCalPrev" aria-label="Previous month" ${isMinMonth ? 'disabled' : ''}>‹</button>
             <div class="calendar-month-label">${MONTH_NAMES[viewMonth]} ${viewYear}</div>
@@ -20649,8 +20769,8 @@ async function aervaLoadNearby(root){
   if(d.why) try{ console.info('Nearby places for listing ' + id + ': ' + d.why); }catch(e){}
   const T = d.transport || {};
   const transportRows = [].concat(T.metro || [], T.train || [], T.bus || [], T.taxi || [], T.airport || []);
-  const food = d.food || [];
-  if(!(d.things || []).length && !transportRows.length && !food.length && !(d.taxiApps || []).length){
+  const food = d.food || [], essentials = d.essentials || [];
+  if(!(d.things || []).length && !transportRows.length && !food.length && !essentials.length && !(d.taxiApps || []).length){
     box.innerHTML = d.unavailable ? '<p class="nb-empty">Nearby places could not be loaded just now. Please try again in a few minutes.</p>' : '';
     return;
   }
@@ -20690,13 +20810,15 @@ async function aervaLoadNearby(root){
   const tabs = [
     ['food', 'food', 'Food', food.length],
     ['around', 'train', 'Transport', transportRows.length],
-    ['things', 'star', 'Things to do', (d.things || []).length]
+    ['things', 'star', 'Things to do', (d.things || []).length],
+    ['essentials', 'aid', 'Essentials', essentials.length]
   ].filter(t => t[3] > 0 || t[0] === 'around');
   const first = tabs[0] ? tabs[0][0] : 'around';
   box.innerHTML = `
     <div class="nb-tabs" role="tablist">${tabs.map(([k, ic, label, n]) => `<button type="button" role="tab" class="nb-tab${k === first ? ' is-on' : ''}" data-tab="${k}" aria-selected="${k === first}">${aervaIcon(ic, 16)}<span>${label}</span>${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>
     <div class="nb-pane" data-pane="things"${first === 'things' ? '' : ' hidden'}>${intro}${(d.things || []).length ? '<ul class="nb-things">' + d.things.map(thing).join('') + '</ul>' : ''}</div>
     <div class="nb-pane" data-pane="food"${first === 'food' ? '' : ' hidden'}>${food.length ? '<ul class="nb-rows">' + food.map(p => row(p, 'food', 'walking', 'food')).join('') + '</ul>' : ''}</div>
+    <div class="nb-pane" data-pane="essentials"${first === 'essentials' ? '' : ' hidden'}>${essentials.length ? '<ul class="nb-rows">' + essentials.map(p => row(p, 'essential', 'walking', 'aid')).join('') + '</ul>' : ''}</div>
     <div class="nb-pane" data-pane="around"${first === 'around' ? '' : ' hidden'}>
       ${transportRows.length ? '<ul class="nb-rows">' + transportRows.map(p => row(p, 'transport', /Airport/.test(p.label) ? 'driving' : /Bus stop/.test(p.label) ? 'walking' : 'transit', iconOf(p))).join('') + '</ul>' : `<p class="nb-empty">${d.unavailable ? 'Stations nearby could not be loaded just now. Please try again in a few minutes.' : 'No stations listed nearby yet.'}</p>`}
       ${(d.taxiApps || []).length ? `<p class="nb-taxi">${aervaIcon('taxi', 16)} Book a taxi: ${d.taxiApps.map(a => `<a href="#" data-tp-link="${esc(a.link)}" data-tp-name="${esc(a.name)}" data-tp-kind="taxi">${esc(a.name)}</a>`).join(' · ')}</p>` : ''}
@@ -20709,7 +20831,7 @@ async function aervaLoadNearby(root){
   }));
   // On the map too (owner, 24 Nov 2026: "Map should show nearby
   // restaurants, Train, bus stop").
-  aervaNearbyOnMap(root, { things: d.things || [], food, transport: transportRows.filter(p => !/Airport/.test(p.label)), iconOf, first });
+  aervaNearbyOnMap(root, { things: d.things || [], food, essentials, transport: transportRows.filter(p => !/Airport/.test(p.label)), iconOf, first });
   box.querySelectorAll('[data-tp-link]').forEach(a => a.addEventListener('click', (e) => {
     e.preventDefault();
     aervaOpenThirdParty({ link: a.dataset.tpLink, name: a.dataset.tpName, kind: a.dataset.tpKind, listingId: id });
@@ -20731,7 +20853,8 @@ function aervaNearbyOnMap(root, data){
     const layers = {
       things: L.layerGroup(data.things.filter(p => Number(p.km) <= 8).map(p => pin(p, 'star'))),
       food: L.layerGroup(data.food.map(p => pin(p, 'food'))),
-      around: L.layerGroup(data.transport.filter(p => Number(p.km) <= 8).map(p => pin(p, data.iconOf(p))))
+      around: L.layerGroup(data.transport.filter(p => Number(p.km) <= 8).map(p => pin(p, data.iconOf(p)))),
+      essentials: L.layerGroup((data.essentials || []).map(p => pin(p, 'aid')))
     };
     el._aervaNearby = layers;
     // One set of controls, not two (owner: "should be streamlined"): the
@@ -20754,12 +20877,22 @@ function aervaNearbyLayer(el, key, on, fit){
     else map.setView(el._aervaCenter, 14);
   }
 }
-// Opening a tab shows that group on the map (and only that one).
+// Every group is on the map at once — landmarks, food, transport and
+// essentials (owner, 24 Nov 2026: "pull the restaurants, landmarks and
+// other important things in the map"). The open tab's pins are full
+// strength and the map fits them; the rest stay, softer.
 function aervaNearbyShow(root, tab){
   const el = root && root.querySelector('#listingMapEmbed');
   if(!el || !el._aervaNearby) return;
-  ['things', 'food', 'around'].forEach(k => aervaNearbyLayer(el, k, k === tab, false));
-  aervaNearbyLayer(el, tab, true, true);
+  Object.keys(el._aervaNearby).forEach(k => {
+    aervaNearbyLayer(el, k, true, false);
+    el._aervaNearby[k].eachLayer(m => { const ic = m.getElement && m.getElement(); if(ic) ic.classList.toggle('nb-soft', k !== tab); if(m.setZIndexOffset) m.setZIndexOffset(k === tab ? 1000 : 0); });
+  });
+  // Fit to the open tab's places and the home.
+  const map = el._aervaMap, g = el._aervaNearby[tab], pts = [el._aervaCenter];
+  if(g) g.getLayers().forEach(m => pts.push(m.getLatLng()));
+  if(pts.length > 1) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [56, 40], paddingBottomRight: [36, 36], maxZoom: 16 });
+  else map.setView(el._aervaCenter, 14);
 }
 // The third-party notice: shown every time, agreed to by ticking, recorded, then the link opens.
 function aervaOpenThirdParty({ link, name, kind, listingId }){

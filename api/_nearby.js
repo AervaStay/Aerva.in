@@ -39,7 +39,7 @@ const ATTRIBUTION = 'Places: © OpenStreetMap contributors (ODbL)';
 const WIKI_ATTRIBUTION = 'Descriptions and photos: Wikipedia and Wikivoyage (CC BY-SA)';
 // Bumped when the shape of a cached answer changes: an older one is asked
 // again, so every listing gets the richer details within a day of use.
-const DATA_VERSION = 3;   // 3: food, bus stops (24 Nov 2026)
+const DATA_VERSION = 4;   // 3: food, bus stops; 4: essentials — hospital, pharmacy, ATM, grocery (24 Nov 2026)
 const WIKI_TIMEOUT_MS = 6000;
 
 function km(aLat, aLng, bLat, bLng) {
@@ -63,6 +63,8 @@ function queryLocal(lat, lng) {
   nwr${at(TRANSPORT_RADIUS_M)}["railway"~"^(station|halt)$"]["name"];
   nwr${at(TRANSPORT_RADIUS_M)}["station"~"^(subway|light_rail)$"]["name"];
   nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(bus_station|taxi)$"];
+  nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(hospital|clinic|pharmacy|atm)$"];
+  nwr${at(LOCAL_RADIUS_M)}["shop"~"^(supermarket|convenience)$"]["name"];
 );out center tags 300;`;
 }
 function queryWide(lat, lng) {
@@ -88,7 +90,7 @@ const THING_LABEL = {
 
 // Turns Overpass elements into the two lists, nearest first.
 function build(lat, lng, elements) {
-  const things = [], food = [], transport = { metro: [], train: [], bus: [], taxi: [], airport: [] };
+  const things = [], food = [], essentials = [], transport = { metro: [], train: [], bus: [], taxi: [], airport: [] };
   const seen = new Set();
   for (const e of elements || []) {
     const t = e.tags || {};
@@ -118,6 +120,16 @@ function build(lat, lng, elements) {
     if (t.railway === 'station' || t.railway === 'halt') { if (name) transport.train.push({ ...item, label: 'Railway station' }); continue; }
     if (t.amenity === 'bus_station') { transport.bus.push({ ...item, name: name || 'Bus station', label: 'Bus station' }); continue; }
     if (t.highway === 'bus_stop') { transport.bus.push({ ...item, name: name || 'Bus stop', label: 'Bus stop' }); continue; }
+    // Essentials (owner, 24 Nov 2026: "restaurants, landmarks and other
+    // important things in the map"): a hospital, a chemist, cash, groceries.
+    const ess = t.amenity === 'hospital' ? 'Hospital' : t.amenity === 'clinic' ? 'Clinic' : t.amenity === 'pharmacy' ? 'Pharmacy'
+      : t.amenity === 'atm' ? 'ATM' : t.shop === 'supermarket' ? 'Supermarket' : t.shop === 'convenience' ? 'Grocery' : '';
+    if (ess) {
+      if (!name && !/ATM|Pharmacy|Hospital/.test(ess)) continue;
+      const brand = t.operator || t.brand || '';
+      essentials.push({ ...item, name: name || (brand ? brand + ' ' + ess : ess), label: ess, kind: ess === 'Clinic' ? 'Hospital' : ess === 'Supermarket' ? 'Grocery' : ess });
+      continue;
+    }
     if (t.amenity === 'restaurant' || t.amenity === 'cafe' || t.amenity === 'fast_food') {
       if (!name) continue;
       const cuisine = typeof t.cuisine === 'string' ? t.cuisine.split(';')[0].replace(/_/g, ' ').trim() : '';
@@ -140,6 +152,8 @@ function build(lat, lng, elements) {
     v: DATA_VERSION,
     things: things.slice(0, MAX_THINGS).map(({ rank, ...x }) => x),
     food: near(food, MAX_FOOD).map(({ _wiki, _wikidata, ...x }) => x),
+    // The nearest two of each kind, so one busy street of ATMs does not hide the hospital.
+    essentials: ['Hospital', 'Pharmacy', 'ATM', 'Grocery'].flatMap(k => near(essentials.filter(x => x.kind === k), 2)).map(({ _wiki, _wikidata, kind, ...x }) => x),
     transport: { metro: near(transport.metro, 3), train: near(transport.train, 2), bus: near(transport.bus, 3), taxi: near(transport.taxi, 2), airport: near(transport.airport, 2) },
     // Ride-hailing apps: the guest's own app, picked up at the property.
     taxiApps: [
@@ -337,4 +351,4 @@ async function recordConsent(sql, { guestId = null, ip = null, listingId, item, 
   } catch (e) { return false; }
 }
 
-module.exports = { nearbyFor, recordConsent, build, query, queryLocal, queryWide, fetchOverpass, enrich, ATTRIBUTION, DATA_VERSION, OVERPASS_URLS };
+module.exports = { nearbyFor, recordConsent, build, query, queryLocal, queryWide, fetchOverpass, enrich, ATTRIBUTION, DATA_VERSION, OVERPASS_URLS, wikiSummaries, getJson, plain };
