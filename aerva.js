@@ -7418,7 +7418,7 @@
   function renderDidYouKnow(){
     const sec = document.getElementById('didYouKnow'); if(!sec) return;
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
-    if(searching){ sec.hidden = true; return; }
+    if(searching){ sec.hidden = true; try{ sideGuides(); }catch(e){} return; }
     if(dykFacts === null){ sec.hidden = true; loadDidYouKnow(); return; }
     const { list, why } = dykScored(dykCat);
     sec.hidden = !dykFacts.length;
@@ -7525,9 +7525,84 @@
   // Map, with Wikipedia's one-line summary where it has one).
   // =====================================================================
   const OWL_SVG = (size, cls) => `<svg class="${cls || ''}" width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg>`;
-  // Tara, a local tour guide (owner, 24 Nov 2026: "use a guide kind of
-  // image not fox"): explorer hat, a little flag to follow, a bag.
-  const FOX_SVG = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true"><g class="guide-flag"><path d="M58 12v40" stroke="#5a3a1d" stroke-width="2.5" stroke-linecap="round"/><path d="M58 12l12 4-12 5z" fill="#c0392b"/></g><path d="M22 70v-8c0-8 6-13 13-13s13 5 13 13v8z" fill="#2f6b7a"/><path d="M30 50l5 7 5-7" fill="#f4ebe3"/><rect x="45" y="54" width="9" height="12" rx="2" fill="#8a5a2b"/><circle cx="35" cy="35" r="13" fill="#e9b48a"/><g class="fox-eyes"><circle cx="30.5" cy="35" r="1.8" fill="#2b2118"/><circle cx="39.5" cy="35" r="1.8" fill="#2b2118"/></g><path d="M31 41q4 3 8 0" stroke="#2b2118" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M20 27q15-6 30 0l-2 3q-13-4-26 0z" fill="#c9a26b"/><path d="M25 27q1-11 10-11t10 11z" fill="#d8b47c"/><path d="M25.5 24.5h19" stroke="#8a5a2b" stroke-width="2.5"/><path d="M53 52l5-8" stroke="#e9b48a" stroke-width="4" stroke-linecap="round"/></svg>`;
+  // TARA, the local guide (owner, 24 Nov 2026: "use a guide kind of image
+  // not fox"; "Make guide a girl character"; "It will change its dress
+  // everyday"; then "create our own … may be design based on my daughter
+  // image"; "character should resemble closely with animation like tara").
+  // Our own storybook toddler, drawn from the owner's daughter: a top-knot
+  // with flyaway wisps, a curly fringe swept to one side, big dark eyes,
+  // round cheeks, a little open smile, tiny gold studs, and the guide's
+  // flag. She blinks, her flag waves and her top-knot bobs (aerva.css), and
+  // she wears a different outfit each day (India time) in a colour set that
+  // changes weekly; on a festival Aerva is dressed for, festive wear in the
+  // day's colour. The photos themselves are never used on the site.
+  const TARA_PALETTES = [
+    { a: '#e86a92', b: '#f6c453', c: '#b83e6b' },   // rose and marigold
+    { a: '#3f9ab0', b: '#f6c453', c: '#2a6f80' },   // peacock and mustard
+    { a: '#9a6ad6', b: '#f8c8dc', c: '#6f45a8' },   // lavender and blush
+    { a: '#3c9a62', b: '#fbe7b8', c: '#2a7148' }    // leaf and cream
+  ];
+  const TSK = '#b9825e', TSK2 = '#a06e4c', THAIR = '#22160f';
+  const taraArm = (x1, y1, x2, y2, c) => `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${c}" stroke-width="7" stroke-linecap="round"/><circle cx="${x2}" cy="${y2}" r="3.6" fill="${TSK}"/>`;
+  const taraLegs = (c, shoe) => `<path d="M42 104v10M58 104v10" stroke="${c}" stroke-width="7.5" stroke-linecap="round"/><ellipse cx="41" cy="117" rx="6" ry="3.4" fill="${shoe}"/><ellipse cx="59" cy="117" rx="6" ry="3.4" fill="${shoe}"/>`;
+  const TARA_OUTFITS = {
+    // the shimmery puffer with a fluffy collar, light denim and tan boots
+    puffer: (p, u) => taraLegs('#a9c3dd', '#c89462') + `<defs><linearGradient id="iri${u}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e7d9f5"/><stop offset=".5" stop-color="#d4ecf0"/><stop offset="1" stop-color="#f4dbe8"/></linearGradient></defs>
+      <path d="M30 106l2-24c1-6 8-10 18-10s17 4 18 10l2 24z" fill="url(#iri${u})"/><path d="M33 90h34M32 98h36" stroke="#c9b6dc" stroke-width="1.4"/><path d="M33 98h34v8H32z" fill="#b8a3d6"/>
+      <path d="M36 74c4 5 24 5 28 0l-2-5c-6 3-18 3-24 0z" fill="#c4aee0"/><circle cx="50" cy="84" r="1.2" fill="#d8b46a"/><circle cx="50" cy="92" r="1.2" fill="#d8b46a"/>` + taraArm(32, 82, 26, 100, '#ddd0ee') + taraArm(68, 82, 84, 74, '#ddd0ee'),
+    // the black ribbed turtleneck and leggings, pink socks
+    turtleneck: () => taraLegs('#1d1d22', '#f3dce4') + `<path d="M31 106l2-24c1-6 8-10 17-10s16 4 17 10l2 24z" fill="#1d1d22"/><path d="M40 74h20v-4H40z" fill="#26262c"/><path d="M38 80v24M44 78v26M50 78v26M56 78v26M62 80v24" stroke="#2c2c33" stroke-width="1"/>` + taraArm(32, 82, 26, 100, '#1d1d22') + taraArm(68, 82, 84, 74, '#1d1d22'),
+    frock: (p) => taraLegs('#f6e3d3', '#e6a1b6') + `<path d="M26 106l8-26c2-5 8-8 16-8s14 3 16 8l8 26z" fill="${p.a}"/><path d="M28 100q22 6 44 0" stroke="${p.b}" stroke-width="2.4" fill="none"/><path d="M40 73q5 6 10 1q5 5 10-1" stroke="#fff" stroke-width="3" fill="none"/>` + taraArm(33, 82, 26, 98, TSK) + taraArm(67, 82, 84, 74, TSK),
+    // pavadai — a little lehenga with a short blouse (also the festive look)
+    lehenga: (p) => taraLegs(TSK, '#d8a84a') + `<path d="M24 108l10-22h32l10 22z" fill="${p.a}"/><path d="M26 102h48" stroke="${p.b}" stroke-width="2.6"/><path d="M34 86l1-6c2-5 7-8 15-8s13 3 15 8l1 6z" fill="${p.c}"/><path d="M34 86h32" stroke="${p.b}" stroke-width="1.8"/>` + taraArm(34, 80, 27, 96, p.c) + taraArm(66, 80, 84, 74, p.c),
+    kurta: (p) => taraLegs('#f4ebe3', '#c89462') + `<path d="M30 106l3-24c1-6 8-10 17-10s16 4 17 10l3 24z" fill="${p.a}"/><path d="M50 74v14" stroke="${p.b}" stroke-width="1.6"/><path d="M33 80q17 14 34 0" stroke="${p.b}" stroke-width="3.2" fill="none"/>` + taraArm(32, 82, 26, 100, p.a) + taraArm(68, 82, 84, 74, p.a),
+    dungarees: (p) => taraLegs('#5b7fb0', '#f2f2f2') + `<path d="M32 98l2-16c1-6 7-10 16-10s15 4 16 10l2 16z" fill="#fff"/><path d="M33 84h34M33 90h34" stroke="${p.a}" stroke-width="2.2"/><path d="M36 106v-20h28v20z" fill="#5b7fb0"/><path d="M38 86l-1-10M62 86l1-10" stroke="#5b7fb0" stroke-width="3"/><rect x="45" y="90" width="10" height="7" rx="1.5" fill="#4a6b99"/>` + taraArm(32, 82, 26, 100, '#fff') + taraArm(68, 82, 84, 74, '#fff'),
+    raincoat: () => taraLegs('#e8d64a', '#e8d64a') + `<path d="M28 108l4-26c1-6 8-10 18-10s17 4 18 10l4 26z" fill="#f2d23a"/><path d="M50 76v30" stroke="#d4b42a" stroke-width="1.4"/><circle cx="46" cy="86" r="1.3" fill="#c0392b"/><circle cx="46" cy="96" r="1.3" fill="#c0392b"/>` + taraArm(31, 82, 26, 100, '#f2d23a') + taraArm(69, 82, 84, 74, '#f2d23a')
+  };
+  const TARA_HEAD = (u, bow) => `<defs><radialGradient id="ks${u}" cx="45%" cy="38%" r="65%"><stop offset="0" stop-color="#cf9a74"/><stop offset="1" stop-color="${TSK}"/></radialGradient>
+    <linearGradient id="kh${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a271c"/><stop offset="1" stop-color="${THAIR}"/></linearGradient></defs>
+    <g class="kid-head">
+    <g class="kid-knot"><ellipse cx="52" cy="14" rx="7" ry="6.5" fill="url(#kh${u})"/><path d="M52 8c-1-5 2-8 5-8M50 9c-3-4-2-7 0-8M55 10c3-3 6-3 8-1" stroke="${THAIR}" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    ${bow ? `<path d="M45 17l-6-4v8zM59 17l6-4v8z" fill="${bow}"/><circle cx="52" cy="17" r="2.2" fill="${bow}"/>` : '<circle cx="52" cy="19.5" r="1.8" fill="#f2b8c6"/>'}</g>
+    <path d="M24 44c-2-18 10-28 26-28s28 10 26 28c-1 6-3 10-5 13l-3-9H32l-3 9c-3-3-5-7-5-13z" fill="url(#kh${u})"/>
+    <path d="M27 55c-4 2-5 6-2 9M73 55c4 2 5 6 2 9" stroke="${THAIR}" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <ellipse cx="25.5" cy="50" rx="4" ry="5" fill="${TSK2}"/><ellipse cx="74.5" cy="50" rx="4" ry="5" fill="${TSK2}"/>
+    <circle cx="25.5" cy="54" r="1.4" fill="#e8c35a"/><circle cx="74.5" cy="54" r="1.4" fill="#e8c35a"/>
+    <ellipse cx="50" cy="49" rx="24" ry="23" fill="url(#ks${u})"/>
+    <path d="M27 43c1-14 10-22 23-22 12 0 21 7 23 19-4-6-9-9-15-9 1 3 1 5-1 7-2-4-6-5-10-5 0 3-1 5-4 7-1-3-4-5-7-4-3 2-6 4-9 7z" fill="url(#kh${u})"/>
+    <path d="M37 31c-3 4-3 9-1 13M44 30c-2 4-1 8 1 11M31 38c-2 3-2 6-1 9" stroke="${THAIR}" stroke-width="1.7" fill="none" stroke-linecap="round"/>
+    <g class="kid-eyes"><ellipse cx="41" cy="51.5" rx="4.6" ry="5.4" fill="#2a1a12"/><ellipse cx="59" cy="51.5" rx="4.6" ry="5.4" fill="#2a1a12"/>
+    <circle cx="42.6" cy="49.5" r="1.7" fill="#fff"/><circle cx="60.6" cy="49.5" r="1.7" fill="#fff"/><circle cx="40" cy="53.5" r=".8" fill="#fff" opacity=".7"/><circle cx="58" cy="53.5" r=".8" fill="#fff" opacity=".7"/></g>
+    <path d="M36 45.5q5-2 9 0M55 45.5q5-2 9 0" stroke="#3a271c" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+    <path d="M48.5 57.5q1.5 2 3 0" stroke="${TSK2}" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+    <path d="M45 62q5 4.5 10 0q-5 2-10 0z" fill="#9c4a3c"/><path d="M46 62.4q4-1.2 8 0" stroke="#c97a6a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <ellipse cx="35" cy="58" rx="4.5" ry="2.6" fill="#e9887a" opacity=".45"/><ellipse cx="65" cy="58" rx="4.5" ry="2.6" fill="#e9887a" opacity=".45"/>
+    </g>`;
+  // Sunday first. The raincoat is a monsoon look (June to September);
+  // the rest of the year Friday is a frock.
+  const TARA_WEEK = ['puffer', 'turtleneck', 'frock', 'dungarees', 'kurta', 'raincoat', 'lehenga'];
+  let taraN = 0;
+  function taraLook(){
+    const ist = new Date(Date.now() + 5.5 * 3600e3);
+    const week = Math.floor(ist.getTime() / (7 * 864e5));
+    const occ = window.AERVA_OCCASION;
+    if(occ && occ.accent){
+      const acc = String(occ.accent);
+      return { outfit: occ.id && /diwali|eid|holi|pongal|navratri|durga|onam|christmas|new.?year/i.test(occ.id) ? 'lehenga' : 'kurta', p: { a: acc, b: '#f6c453', c: acc } };
+    }
+    let outfit = TARA_WEEK[ist.getUTCDay()];
+    const m = ist.getUTCMonth();
+    if(outfit === 'raincoat' && (m < 5 || m > 8)) outfit = 'frock';
+    return { outfit, p: TARA_PALETTES[week % TARA_PALETTES.length] };
+  }
+  function taraSvg(size, outfit, p){
+    const u = 't' + (++taraN);
+    const look = outfit ? { outfit, p: p || TARA_PALETTES[0] } : taraLook();
+    const bow = look.outfit === 'frock' ? look.p.a : null;
+    return `<svg class="tara" width="${Math.round(size * 0.84)}" height="${size}" viewBox="0 0 100 120" aria-hidden="true" data-outfit="${look.outfit}"><g class="guide-flag"><path d="M86 52v44" stroke="#5a3a1d" stroke-width="2.2" stroke-linecap="round"/><path d="M86 52l12 4.5-12 5z" fill="${look.p.b}"/></g>${(TARA_OUTFITS[look.outfit] || TARA_OUTFITS.frock)(look.p, u)}${TARA_HEAD(u, bow)}</svg>`;
+  }
+  const FOX_SVG = (size) => taraSvg(size);
+  window.AERVA_TARA = { outfits: Object.keys(TARA_OUTFITS), draw: (outfit, pi, size) => taraSvg(size || 120, outfit, TARA_PALETTES[pi || 0]) };
   window.AERVA_OWL_SVG = OWL_SVG;
   const SIDE_MIN = 300;
   let sideMoved = { owl: false, fox: false }, foxCities = null;
@@ -7566,8 +7641,14 @@
     const room = sideRoom(); if(!room) return;
     const sp = document.getElementById('spotlight'), bar = document.getElementById('filterBgWrap'), foot = document.querySelector('footer');
     const header = document.querySelector('header');
-    const topLimit = Math.max((header ? header.getBoundingClientRect().bottom : 0) + 24,
-      (sp && !sp.hidden ? sp.getBoundingClientRect().bottom : bar ? bar.getBoundingClientRect().top : 0) + 24);
+    // Only on the white page (owner, 24 Nov 2026: "They should remain only
+    // in the white background or in the listing area"): below the big photo
+    // — "Now showing", or the photo band when it is shown full size — and
+    // below the fixed header.
+    const photoBottom = Math.max(sp && !sp.hidden ? sp.getBoundingClientRect().bottom : -1e6,
+      bar && !bar.classList.contains('is-compact') ? bar.getBoundingClientRect().bottom : -1e6);
+    const heroLimit = photoBottom + 24;
+    const topLimit = Math.max((header ? header.getBoundingClientRect().bottom : 0) + 24, heroLimit);
     [l, r].forEach(el => {
       const h = el.offsetHeight;
       const bottomLimit = (foot ? foot.getBoundingClientRect().top : window.innerHeight + 9999) - 24;
@@ -7577,14 +7658,17 @@
       el.style.width = room.width + 'px';
       el.style.left = el === l ? Math.round((room.side - room.width) / 2) + 'px' : '';
       el.style.right = el === r ? Math.round((room.side - room.width) / 2 + (window.innerWidth - document.documentElement.clientWidth)) + 'px' : '';
-      el.classList.toggle('is-off', top + h < 60);
+      // No room on the white page (above the footer, below the photo): out of sight.
+      el.classList.toggle('is-off', top < heroLimit - 1 || top + h < 60);
     });
   }
   function sideGuides(){
     const { l, r } = sideEls();
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     const suites = document.getElementById('suites');
-    const onHome = suites && suites.offsetParent !== null && !searching && !new URLSearchParams(location.search).get('view');
+    // The home page and its search results alike: wherever the homes are listed.
+    const onHome = suites && suites.offsetParent !== null && !new URLSearchParams(location.search).get('view');
+    if(dykFacts === null) loadDidYouKnow();
     const show = !!(onHome && sideRoom() && dykFacts && dykFacts.length);
     l.hidden = !show; r.hidden = !show || !foxCityList().length;
     document.body.classList.toggle('has-side-guides', show);
@@ -7680,7 +7764,7 @@
         : `<h4>${escapeMessageHtml(c.city)}</h4><p>Homes on Aerva in ${escapeMessageHtml(c.city)}. Places to see nearby are on each home's page.</p>`}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">Homes in ${escapeMessageHtml(c.city)} →</button>
       </div>
-      <div class="guide-who">${FOX_SVG(64)}<span>Tara, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
+      <div class="guide-who">${FOX_SVG(86)}<span>Tara, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
     sidePlace();
   }
   (function wireDidYouKnow(){

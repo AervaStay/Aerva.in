@@ -4830,3 +4830,13 @@ body.has-side-guides #didYouKnow{ display:none !important; }
 .tour-layer .tour-hole{ pointer-events:none; }
 /* Ollie's button steps aside while Messages, a listing or the profile overlay is open */
 body:has(#inboxOverlay.open) .guide-btn, body.hp-open .guide-btn, body.has-reserve-bar .guide-btn{ display:none; }
+/* Tara moves (24 Nov 2026): blinks, her top-knot bobs, her flag waves, a little sway */
+@keyframes tara-bob{ 0%,100%{ transform:translateY(0) rotate(0); } 50%{ transform:translateY(-1.5px) rotate(4deg); } }
+@keyframes tara-sway{ 0%,100%{ transform:rotate(0); } 50%{ transform:rotate(-2.5deg); } }
+.tara *{ transform-box:fill-box; }
+.tara .kid-eyes{ transform-origin:center; animation:guide-blink 4s infinite; }
+.tara .kid-knot{ transform-origin:center bottom; animation:tara-bob 2.6s ease-in-out infinite; }
+.tara .kid-head{ transform-origin:center bottom; animation:tara-sway 5s ease-in-out infinite; }
+.tara .guide-flag{ transform-origin:left bottom; animation:guide-wag 2.4s ease-in-out infinite; }
+.side-guide:hover .tara .kid-head{ animation:guide-tilt .9s ease-in-out; }
+@media (prefers-reduced-motion: reduce){ .tara *{ animation:none !important; } }
