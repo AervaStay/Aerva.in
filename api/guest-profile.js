@@ -594,6 +594,72 @@ module.exports = async (req, res) => {
       }
 
       // GET ?mode=myHiddenListings — listings Aerva keeps away from this account (the site hides them)
+      // GET ?mode=bookedHostListings — homes whose host this guest has a
+      // confirmed booking with (or their own): the host's profile opens only
+      // for these (owner, 24 Nov 2026: host profile "only once the booking is made").
+      // GET ?mode=bookingPdf&orderId= — the confirmation PDF of a confirmed
+      // booking, the same one the email carries (owner, 24 Nov 2026:
+      // "option to download the pdf"). The guest who booked, or anyone who
+      // paid a share of a group booking (with their own share on it).
+      if (mode === 'bookingPdf') {
+        const orderId = Number(req.query.orderId) || 0;
+        try {
+          const o = (await sql`
+            SELECT o.*, l.listing_type, g.first_name AS g_first, g.name AS g_name
+            FROM orders o LEFT JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = ${guestId}
+            WHERE o.id = ${orderId} AND o.status = 'paid'`)[0];
+          if (!o) return res.status(404).json({ error: 'Booking not found.' });
+          let group = null;
+          if (Number(o.guest_id) !== Number(guestId)) {
+            let mine = [];
+            try {
+              mine = o.group_booking_id ? await sql`SELECT c.places, c.amount, gb.places AS total FROM group_claims c JOIN group_bookings gb ON gb.id = c.group_id
+                                                    WHERE c.group_id = ${o.group_booking_id} AND c.guest_id = ${guestId} AND c.status = 'paid'` : [];
+            } catch (e) { mine = []; }
+            if (!mine.length) return res.status(404).json({ error: 'Booking not found.' });
+            group = { paid: mine.reduce((t, c) => t + Number(c.amount || 0), 0), places: mine.reduce((t, c) => t + Number(c.places || 0), 0), total: Number(mine[0].total) || 0 };
+          } else if (o.group_booking_id) {
+            try {
+              const mine = await sql`SELECT c.places, c.amount, gb.places AS total FROM group_claims c JOIN group_bookings gb ON gb.id = c.group_id
+                                     WHERE c.group_id = ${o.group_booking_id} AND c.guest_id = ${guestId} AND c.status = 'paid'`;
+              if (mine.length) group = { paid: mine.reduce((t, c) => t + Number(c.amount || 0), 0), places: mine.reduce((t, c) => t + Number(c.places || 0), 0), total: Number(mine[0].total) || 0 };
+            } catch (e) { group = null; }
+          }
+          const day = (d) => (d instanceof Date ? d.toISOString() : String(d || '')).slice(0, 10);
+          const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+          const isStay = (o.listing_type || 'stay') === 'stay';
+          const item = {
+            suite: o.suite_name || 'Your booking', listingId: o.listing_id, arrival: day(o.arrival), departure: day(o.departure),
+            nights: Number(o.nights) || 0, guests: Number(o.guests) || 1,
+            subtotal: n(o.subtotal), gst: n(o.gst), freeCancelFee: n(o.free_cancel_fee), freeCancelGst: n(o.free_cancel_gst),
+            guestServiceFee: n(o.guest_service_fee), depositAmount: n(o.deposit_amount), feeCreditUsed: n(o.fee_credit_used),
+            date: day(o.arrival)
+          };
+          const codes = o.confirmation_code ? [{ item: item.suite, code: o.confirmation_code }] : [];
+          const { generateBookingConfirmationPdf } = require('./_confirm-booking');
+          const pdf = await generateBookingConfirmationPdf(isStay ? [item] : [], isStay ? [] : [item], o.razorpay_order_id || ('AERVA-' + o.id),
+            o.charge_currency || 'INR', n(o.coupon_discount), codes,
+            { sql, guestName: (o.g_first || String(o.g_name || '').split(' ')[0]) || null, group });
+          res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', `attachment; filename="aerva-booking-${String(o.confirmation_code || o.id).replace(/[^A-Za-z0-9-]/g, '')}.pdf"`);
+          res.setHeader('Cache-Control', 'private, no-store');
+          return res.status(200).send(pdf);
+        } catch (err) {
+          console.error('bookingPdf failed:', err);
+          return res.status(500).json({ error: 'Could not make the PDF right now. Please try again.' });
+        }
+      }
+      if (mode === 'bookedHostListings') {
+        try {
+          const rows = await sql`
+            SELECT DISTINCT l2.id FROM listings l2
+            WHERE l2.host_id IS NOT NULL AND (
+              l2.host_id IN (SELECT l.host_id FROM orders o JOIN listings l ON l.id = o.listing_id
+                             WHERE o.guest_id = ${guestId} AND o.status = 'paid' AND l.host_id IS NOT NULL)
+              OR l2.host_id = (SELECT host_id FROM guests WHERE id = ${guestId}))`;
+          return res.status(200).json({ ids: rows.map(r => Number(r.id)) });
+        } catch (err) { return res.status(200).json({ ids: [] }); }
+      }
       if (mode === 'myHiddenListings') {
         return res.status(200).json({ ids: await require('./_support-actions').blockedListingIds(sql, guestId) });
       }
@@ -1131,7 +1197,14 @@ module.exports = async (req, res) => {
                COALESCE((to_jsonb(o)->>'free_cancel_refunded')::boolean, false) AS free_cancel_refunded,
                ((to_jsonb(o)->>'free_cancel_fixed')::int = 0) IS TRUE AS free_cancel_included,
                l.property_name AS listing_name, l.city AS listing_city, to_jsonb(l)->>'area' AS listing_area,
-               l.formatted_address AS listing_address, l.host_name AS host_name,
+               CASE WHEN o.status = 'paid' THEN l.formatted_address END AS listing_address, l.host_name AS host_name,
+               CASE WHEN o.status = 'paid' THEN (SELECT hh.phone FROM hosts hh WHERE hh.id = l.host_id) END AS host_phone,
+               -- The exact spot, for directions: confirmed bookings only
+               -- (owner, 24 Nov 2026). Everyone else sees the rounded area.
+               CASE WHEN o.status = 'paid' THEN l.latitude END AS exact_lat,
+               CASE WHEN o.status = 'paid' THEN l.longitude END AS exact_lng,
+               CASE WHEN o.status = 'paid' THEN to_jsonb(l)->>'experience_meeting_point_lat' END AS meet_lat,
+               CASE WHEN o.status = 'paid' THEN to_jsonb(l)->>'experience_meeting_point_lng' END AS meet_lng,
                to_jsonb(l)->>'check_in_time' AS check_in_time, to_jsonb(l)->>'check_out_time' AS check_out_time,
                to_jsonb(l)->>'cancellation_policy' AS listing_cancellation_policy,
                to_jsonb(l)->>'experience_start_time' AS experience_start_time,
@@ -1146,6 +1219,18 @@ module.exports = async (req, res) => {
         WHERE o.guest_id = ${guestId}
         ORDER BY o.created_at DESC
       `;
+      // The host's number: confirmed bookings only, from confirmation until
+      // the review window closes (the same window as numbers in Messages,
+      // _message-guard.js contactsEndAt).
+      {
+        const { contactsEndAt } = require('./_message-guard');
+        bookings.forEach(b => {
+          if (!b.host_phone) return;
+          let ok = false;
+          try { ok = b.status === 'paid' && Date.now() < contactsEndAt({ departure: b.departure, check_out_time: b.check_out_time, timezone: b.listing_timezone }); } catch (e) { ok = false; }
+          if (!ok) b.host_phone = null;
+        });
+      }
       // The open change on each booking (waiting for the host, or for payment).
       try {
         const ids = bookings.map(b => b.id);

@@ -91,62 +91,96 @@ async function issueConfirmationCode(sql, orderId) {
 // browser sends, same reasoning as the DB inserts below. Returns a
 // Buffer (pdfkit streams to memory here, never touches disk — this is a
 // serverless function with no persistent filesystem to write to).
-function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, chargeCurrency, couponDiscount = 0, confirmationCodes = null){
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 50, size: 'A4' });
+function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, chargeCurrency, couponDiscount = 0, confirmationCodes = null, opts = {}){
+  return (async () => {
+    // Where each place is and when to arrive, for the copy the guest keeps
+    // (owner, 24 Nov 2026: the PDF carries the Aerva brand, like the
+    // printed booking). The exact address goes in: the booking is confirmed.
+    const info = {};
+    const ids = [...stays, ...experiences].map(x => Number(x.listingId)).filter(Boolean);
+    if (opts.sql && ids.length) {
+      try {
+        const rows = await opts.sql`SELECT id, formatted_address, city, to_jsonb(listings)->>'area' AS area, host_name,
+                                           to_jsonb(listings)->>'check_in_time' AS check_in_time, to_jsonb(listings)->>'check_out_time' AS check_out_time,
+                                           to_jsonb(listings)->>'experience_meeting_point_address' AS meet_address,
+                                           to_jsonb(listings)->>'experience_start_time' AS start_time
+                                    FROM listings WHERE id = ANY(${ids})`;
+        rows.forEach(r => { info[Number(r.id)] = r; });
+      } catch (e) { /* the PDF still goes, without these lines */ }
+    }
+    return await new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 50, size: 'A4', bufferPages: true, info: { Title: 'Aerva booking confirmation', Author: 'Aerva' } });
     const chunks = [];
     doc.on('data', (chunk) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
+    const INK = '#1c1a17', GOLD = '#8a6c39', SOFT = '#6b5a3a', LINE = '#d9cfc2', CREAM = '#f4ede2';
     const fmt = (n) => `Rs. ${Number(n).toLocaleString('en-IN')}`;
-    const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const L = 50, R = 545, W = R - L;
 
-    doc.fontSize(22).font('Helvetica-Bold').text('Aerva', { align: 'center' });
-    doc.fontSize(11).font('Helvetica').fillColor('#8a6c39').text('Booking Confirmation', { align: 'center' });
-    doc.moveDown(0.5);
+    // ---- The brand: the mark, AERVA / STAY ELEGANT, aerva.in ----
+    try { doc.image(require('./_brand-logo'), L, 44, { height: 46 }); } catch (e) { /* no mark: the words still say Aerva */ }
+    doc.moveTo(L + 48, 48).lineTo(L + 48, 88).strokeColor(LINE).lineWidth(0.8).stroke();
+    doc.font('Times-Roman').fontSize(22).fillColor(INK).text('AERVA', L + 60, 50, { characterSpacing: 6, lineBreak: false });
+    doc.font('Helvetica').fontSize(7.5).fillColor(GOLD).text('STAY ELEGANT', L + 61, 76, { characterSpacing: 2.6, lineBreak: false });
+    doc.font('Helvetica').fontSize(9).fillColor(SOFT).text('aerva.in', L, 52, { width: W, align: 'right' });
+    doc.text('Booking confirmation', L, 66, { width: W, align: 'right' });
+    doc.moveTo(L, 102).lineTo(R, 102).strokeColor(LINE).lineWidth(0.8).stroke();
+    doc.y = 118; doc.x = L;
+
+    if (opts.guestName) { doc.font('Helvetica').fontSize(11).fillColor(INK).text(`Dear ${opts.guestName}, your booking is confirmed.`, L, doc.y, { width: W }); doc.moveDown(0.8); }
+
+    // ---- Confirmation code(s), in a cream box ----
     if (confirmationCodes && confirmationCodes.length) {
-      doc.fontSize(13).font('Helvetica-Bold').fillColor('#1c1b19')
-        .text(confirmationCodes.length === 1 ? `Confirmation code: ${confirmationCodes[0].code}` : 'Confirmation codes', { align: 'center' });
-      if (confirmationCodes.length > 1) {
-        doc.fontSize(10).font('Helvetica').fillColor('#444');
-        confirmationCodes.forEach(c => doc.text(`${c.item}: ${c.code}`, { align: 'center' }));
-      }
-      doc.moveDown(0.3);
+      const lines = confirmationCodes.length === 1 ? [`Confirmation code   ${confirmationCodes[0].code}`] : ['Confirmation codes', ...confirmationCodes.map(c => `${c.item}: ${c.code}`)];
+      const h = 22 + lines.length * 16 + 14;
+      const top = doc.y;
+      doc.roundedRect(L, top, W * 0.62, h, 8).fillAndStroke(CREAM, '#e3d3b8');
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(13);
+      lines.forEach((t, k) => doc.text(t, L + 14, top + 12 + k * 16, { width: W * 0.62 - 28 }));
+      doc.font('Helvetica').fontSize(8.5).fillColor(SOFT).text('Show this to your host at check-in', L + 14, top + h - 20);
+      doc.y = top + h + 18;
     }
-    doc.fontSize(9).font('Helvetica').fillColor('#888').text(`Reference: ${razorpayOrderId}`, { align: 'center' });
-    doc.moveDown(2);
-    doc.fillColor('#000');
+    doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`Booking reference: ${razorpayOrderId}`, L, doc.y);
+    doc.moveDown(1.4);
 
-    // Totals by kind, so the summary at the bottom adds up to what the
-    // guest was actually charged. (It used to total the booking amounts
-    // only, leaving out the service fee, deposit and any coupon.)
     let sumSubtotal = 0, sumGst = 0, sumFee = 0, sumDeposit = 0, sumFreeCancel = 0;
+    const kv = (k, v) => {
+      const y = doc.y;
+      doc.font('Helvetica').fontSize(10).fillColor(SOFT).text(k, L, y, { width: 105 });
+      doc.font('Helvetica').fontSize(10).fillColor(INK).text(String(v).replace(/ · /g, ', '), L + 110, y, { width: W - 110 });
+      doc.x = L; doc.moveDown(0.25);
+    };
     const gstLine = (item) => {
       const g = Math.max(0, Math.round(Number(item.gst) || 0));
-      if (g > 0) doc.font('Helvetica').text(`GST${item.gstRate ? ` (${item.gstRate}%)` : ''}: ${fmt(g)}`);
+      if (g > 0) kv(`GST${item.gstRate ? ` (${item.gstRate}%)` : ''}`, fmt(g));
       return g;
+    };
+    const heading = (name, where) => {
+      if (doc.y > 680) doc.addPage();
+      doc.font('Times-Roman').fontSize(17).fillColor(INK).text(name, L, doc.y, { width: W });
+      if (where) doc.font('Helvetica').fontSize(9.5).fillColor(SOFT).text(where, { width: W });
+      doc.moveDown(0.5);
     };
 
     stays.forEach((s) => {
-      doc.fontSize(15).font('Helvetica-Bold').text(s.suite);
-      doc.moveDown(0.3);
-      doc.fontSize(10).font('Helvetica').fillColor('#333');
-      doc.text(`Check-in: ${fmtDate(s.arrival)}`);
-      doc.text(`Check-out: ${fmtDate(s.departure)}`);
-      doc.text(`${s.nights} night${s.nights === 1 ? '' : 's'} · ${s.guests} guest${s.guests === 1 ? '' : 's'}`);
-      doc.font('Helvetica-Bold').text(`Amount: ${fmt(s.subtotal)}`);
-      // The free cancellation add-on (_pricing.js): its own line; its GST
-      // is in the stay's GST line.
+      const d = info[Number(s.listingId)] || {};
+      const place = [d.area, d.city].filter(Boolean).filter((v, k, a) => a.findIndex(x => String(x).toLowerCase() === String(v).toLowerCase()) === k).join(', ');
+      heading(s.suite, d.formatted_address || place || '');
+      kv('Check-in', `${fmtDate(s.arrival)}${d.check_in_time ? ', from ' + d.check_in_time : ''}`);
+      kv('Check-out', `${fmtDate(s.departure)}${d.check_out_time ? ', by ' + d.check_out_time : ''}`);
+      kv('Stay', `${s.nights} night${s.nights === 1 ? '' : 's'} · ${s.guests} guest${s.guests === 1 ? '' : 's'}`);
+      if (d.host_name) kv('Host', d.host_name);
+      kv('Amount', fmt(s.subtotal));
       const fc = Math.max(0, Math.round(Number(s.freeCancelFee) || 0));
       if (fc > 0) {
-        doc.font('Helvetica').text(`Free cancellation${s.freeCancelOffer && s.freeCancelOffer.untilLabel ? ` (until ${s.freeCancelOffer.untilLabel}, property’s time)` : ''}: ${fmt(fc)}`);
-        doc.fontSize(8.5).fillColor('#666').text('Cancel before then: the booking price, its GST and the deposit are refunded in full. The add-on and Aerva’s service fee are not refunded.');
-        doc.fontSize(10).fillColor('#333');
+        kv('Free cancellation' + (s.freeCancelOffer && s.freeCancelOffer.untilLabel ? ` (until ${s.freeCancelOffer.untilLabel}, property’s time)` : ''), fmt(fc));
+        doc.fontSize(8.5).fillColor('#666').text('Cancel before then: the booking price, its GST and the deposit are refunded in full. The add-on and Aerva’s service fee are not refunded.', { width: W });
         sumFreeCancel += fc;
       }
       sumGst += gstLine(Object.assign({}, s, { gst: (Number(s.gst) || 0) + (Number(s.freeCancelGst) || 0) }));
-      doc.fillColor('#000');
       doc.moveDown(1.2);
       sumSubtotal += Number(s.subtotal) || 0;
       sumFee += Number(s.guestServiceFee) || 0;
@@ -154,56 +188,65 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     });
 
     experiences.forEach((ex) => {
-      doc.fontSize(15).font('Helvetica-Bold').text(ex.suite);
-      doc.moveDown(0.3);
-      doc.fontSize(10).font('Helvetica').fillColor('#333');
+      const d = info[Number(ex.listingId)] || {};
+      heading(ex.suite, d.meet_address ? 'Meeting point: ' + d.meet_address : (d.city || ''));
       const isMultiDay = ex.durationDays && ex.durationDays > 1 && ex.endDate;
-      if(isMultiDay){
-        doc.text(`${fmtDate(ex.date)} to ${fmtDate(new Date(new Date(ex.endDate).getTime() - 86400000))}`);
-        doc.text(`${ex.durationDays} days · ${ex.guests} guest${ex.guests === 1 ? '' : 's'}`);
+      if (isMultiDay) {
+        kv('Dates', `${fmtDate(ex.date)} to ${fmtDate(new Date(new Date(ex.endDate).getTime() - 86400000))}`);
+        kv('Length', `${ex.durationDays} days · ${ex.guests} guest${ex.guests === 1 ? '' : 's'}`);
       } else {
-        doc.text(`Date: ${fmtDate(ex.date)}`);
-        doc.text(`${ex.guests} guest${ex.guests === 1 ? '' : 's'}`);
+        kv('Date', `${fmtDate(ex.date)}${d.start_time ? ', starts ' + d.start_time : ''}`);
+        kv('Guests', String(ex.guests));
       }
-      doc.font('Helvetica-Bold').text(`Amount: ${fmt(ex.subtotal)}`);
+      if (d.host_name) kv('Host', d.host_name);
+      kv('Amount', fmt(ex.subtotal));
       sumGst += gstLine(ex);
-      doc.fillColor('#000');
       doc.moveDown(1.2);
       sumSubtotal += Number(ex.subtotal) || 0;
       sumFee += Number(ex.guestServiceFee) || 0;
     });
 
-    doc.moveDown(0.5);
-    doc.moveTo(50, doc.y).lineTo(545, doc.y).strokeColor('#ddd0bc').stroke();
+    // ---- What was paid ----
+    if (doc.y > 640) doc.addPage();
+    doc.moveTo(L, doc.y).lineTo(R, doc.y).strokeColor(LINE).lineWidth(0.8).stroke();
     doc.moveDown(0.8);
-    const row = (label, amount) => doc.fontSize(10.5).font('Helvetica').text(`${label}: ${amount}`, { align: 'right' });
+    const row = (label, amount, bold) => {
+      const y = doc.y;
+      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(bold ? 12.5 : 10.5).fillColor(INK);
+      doc.text(label, L, y, { width: W * 0.6 });
+      doc.text(amount, L, y, { width: W, align: 'right' });
+      doc.moveDown(0.35);
+    };
     const coupon = Math.max(0, Math.round(Number(couponDiscount) || 0));
     const beforeCoupon = sumSubtotal + sumFreeCancel + sumGst + sumFee + sumDeposit;
-    // Paid with Aerva credit (a host cancelled an earlier booking, _fee-credits.js).
     const credit = [...stays, ...experiences].reduce((t, x) => t + Math.max(0, Math.round(Number(x.feeCreditUsed) || 0)), 0);
     const paid = Math.max(0, beforeCoupon - coupon - credit);
     row('Bookings', fmt(sumSubtotal));
     if (sumFreeCancel > 0) row('Free cancellation', fmt(sumFreeCancel));
     if (sumGst > 0) row('GST', fmt(sumGst));
     if (sumFee > 0) row('Guest service fee', fmt(sumFee));
-    if (sumDeposit > 0) row('Refundable deposit', fmt(sumDeposit));
+    if (sumDeposit > 0) row('Refundable security deposit', fmt(sumDeposit));
     if (coupon > 0) row('Coupon', '- ' + fmt(coupon));
     if (credit > 0) row('Aerva credit', '- ' + fmt(credit));
-    doc.moveDown(0.3);
-    doc.fontSize(13).font('Helvetica-Bold').text(`Total paid: ${fmt(paid)}${chargeCurrency && chargeCurrency !== 'INR' ? ' (charged in ' + chargeCurrency + ')' : ''}`, { align: 'right' });
-    // Aerva's GST registration, once set in Vercel. Until then it is left
-    // off rather than printed as a placeholder.
+    doc.moveDown(0.2);
+    row((opts.group ? 'Total paid by the group' : 'Total paid') + (chargeCurrency && chargeCurrency !== 'INR' ? ' (charged in ' + chargeCurrency + ')' : ''), fmt(paid), true);
+    if (opts.group && opts.group.paid != null) row(`Your share (${opts.group.places} of ${opts.group.total} place${opts.group.total === 1 ? '' : 's'})`, fmt(opts.group.paid));
     if (process.env.AERVA_GSTIN) {
-      doc.moveDown(0.5);
-      doc.fontSize(9).font('Helvetica').fillColor('#555').text(`GSTIN: ${process.env.AERVA_GSTIN}`, { align: 'right' });
-      doc.fillColor('#000');
+      doc.font('Helvetica').fontSize(9).fillColor('#555').text(`GSTIN: ${process.env.AERVA_GSTIN}`, L, doc.y, { width: W, align: 'right' });
     }
 
-    doc.moveDown(3);
-    doc.fontSize(9).font('Helvetica').fillColor('#888').text('Thank you for booking with Aerva. For any questions, raise a request in the Resolution Center: aerva.in/index.html?view=help', { align: 'center' });
-
+    // ---- Footer on every page ----
+    const range = doc.bufferedPageRange();
+    for (let k = range.start; k < range.start + range.count; k++) {
+      doc.switchToPage(k);
+      doc.page.margins.bottom = 0;   // writing in the margin must not start a new page
+      doc.moveTo(L, 780).lineTo(R, 780).strokeColor(LINE).lineWidth(0.8).stroke();
+      doc.font('Helvetica').fontSize(8.5).fillColor(SOFT)
+        .text('Aerva · aerva.in · For help with this booking, open Help & Support in your Aerva account (aerva.in/index.html?view=help).', L, 788, { width: W, align: 'center', lineBreak: false });
+    }
     doc.end();
-  });
+    });
+  })();
 }
 
 // Same Resend pattern used everywhere else on the site (see guest-auth.js)
@@ -1059,7 +1102,7 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
     if (!ctx.email) out.error = 'no email on this checkout';
     else {
       let pdf = null;
-      try { pdf = await generateBookingConfirmationPdf(ctx.stays, ctx.experiences, razorpayOrderId, ctx.chargeCurrency, ctx.couponDiscount, ctx.confirmationCodes); out.pdf = true; }
+      try { pdf = await generateBookingConfirmationPdf(ctx.stays, ctx.experiences, razorpayOrderId, ctx.chargeCurrency, ctx.couponDiscount, ctx.confirmationCodes, { sql, guestName: ctx.firstName || null }); out.pdf = true; }
       catch (err) { console.error('confirmation PDF failed (email goes without it):', err.message); out.pdfError = String(err.message || err).slice(0, 200); }
       // The agreement they accepted, as a copy they keep (owner, 14 Nov
       // 2026). Built with the version actually accepted, not today's.

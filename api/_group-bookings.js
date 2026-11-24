@@ -689,14 +689,15 @@ async function completeConfirm(sql, razorpay, g) {
   const warning = `<p style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; font-size:13px;"><strong>This group booking is non-refundable.</strong> If plans change, nothing is refunded, whatever the listing’s cancellation policy (any deposit is still refunded to the organiser, who paid it). If Aerva approves a cancellation for a natural disaster or government order, or the host cancels, each person gets their own share as Aerva credit (refundable to their payment any time); if Aerva’s check-in promise is not kept, each person is refunded in full.</p>`;
   const byPerson = new Map();
   claims.forEach(c => { const p = byPerson.get(c.guest_id) || { email: c.email, first: c.first_name, places: 0, paid: 0 }; p.places += c.places; p.paid += c.amount; byPerson.set(c.guest_id, p); });
-  let pdf = null;
-  try { pdf = await CB.generateBookingConfirmationPdf(ctx.stays, [], ctx.razorpayOrderId, 'INR', 0, codes); } catch (e) { pdf = null; }
   for (const [gid, p] of byPerson) {
     const isOrg = Number(gid) === Number(g.organiser_guest_id);
+    // Everyone who paid gets the PDF, with their own share on it (owner, 24 Nov 2026).
+    let pdf = null;
+    try { pdf = await CB.generateBookingConfirmationPdf(ctx.stays, [], ctx.razorpayOrderId, 'INR', 0, codes, { sql, guestName: p.first || null, group: { paid: p.paid, places: p.places, total: g.places } }); } catch (e) { pdf = null; }
     const extra = `<p><strong>Group booking</strong> — ${detail.guests} guest${detail.guests === 1 ? '' : 's'}, organised by ${esc(g.organiser_first_name || 'your friend')}. Your share: you paid <strong>${inr(p.paid)}</strong>${p.places ? ` for ${p.places} place${p.places === 1 ? '' : 's'}` : ''}${isOrg && byRest ? ' (including the rest you paid at 2 hours)' : ''}.</p>
       ${isOrg ? '<p>You manage this booking from My Bookings.</p>' : `<p>${esc(g.organiser_first_name || 'The organiser')} manages this booking. It is in your My Bookings with the check-in details and the group’s messages with the host.</p>`}
       ${warning}`;
-    try { await CB.sendBookingConfirmationEmail(p.email, ctx.stays, [], isOrg ? pdf : null, ctx.agreement.version, codes, extra); }
+    try { await CB.sendBookingConfirmationEmail(p.email, ctx.stays, [], pdf, ctx.agreement.version, codes, extra); }
     catch (err) { console.error('group confirmation email failed:', err.message); }
   }
   // The group's notices (guests added) go into the booking's Messages first.
