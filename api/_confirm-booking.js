@@ -143,7 +143,8 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       doc.font('Helvetica').fontSize(8.5).fillColor(SOFT).text('Show this to your host at check-in', L + 14, top + h - 20);
       doc.y = top + h + 18;
     }
-    doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`Booking reference: ${razorpayOrderId}`, L, doc.y);
+    const bids = (opts.bookingIds || []).filter(Boolean);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`${bids.length ? `Booking ID: ${bids.join(', ')}   ·   ` : ''}Booking reference: ${razorpayOrderId}`, L, doc.y);
     doc.moveDown(1.4);
 
     let sumSubtotal = 0, sumGst = 0, sumFee = 0, sumDeposit = 0, sumFreeCancel = 0;
@@ -173,14 +174,14 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       kv('Check-out', `${fmtDate(s.departure)}${d.check_out_time ? ', by ' + d.check_out_time : ''}`);
       kv('Stay', `${s.nights} night${s.nights === 1 ? '' : 's'} · ${s.guests} guest${s.guests === 1 ? '' : 's'}`);
       if (d.host_name) kv('Host', d.host_name);
-      kv('Amount', fmt(s.subtotal));
+      if (!opts.noPrices) kv('Amount', fmt(s.subtotal));
       const fc = Math.max(0, Math.round(Number(s.freeCancelFee) || 0));
-      if (fc > 0) {
+      if (fc > 0 && !opts.noPrices) {
         kv('Free cancellation' + (s.freeCancelOffer && s.freeCancelOffer.untilLabel ? ` (until ${s.freeCancelOffer.untilLabel}, property’s time)` : ''), fmt(fc));
         doc.fontSize(8.5).fillColor('#666').text('Cancel before then: the booking price, its GST and the deposit are refunded in full. The add-on and Aerva’s service fee are not refunded.', { width: W });
         sumFreeCancel += fc;
       }
-      sumGst += gstLine(Object.assign({}, s, { gst: (Number(s.gst) || 0) + (Number(s.freeCancelGst) || 0) }));
+      if (!opts.noPrices) sumGst += gstLine(Object.assign({}, s, { gst: (Number(s.gst) || 0) + (Number(s.freeCancelGst) || 0) }));
       doc.moveDown(1.2);
       sumSubtotal += Number(s.subtotal) || 0;
       sumFee += Number(s.guestServiceFee) || 0;
@@ -199,14 +200,14 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
         kv('Guests', String(ex.guests));
       }
       if (d.host_name) kv('Host', d.host_name);
-      kv('Amount', fmt(ex.subtotal));
-      sumGst += gstLine(ex);
+      if (!opts.noPrices) { kv('Amount', fmt(ex.subtotal)); sumGst += gstLine(ex); }
       doc.moveDown(1.2);
       sumSubtotal += Number(ex.subtotal) || 0;
       sumFee += Number(ex.guestServiceFee) || 0;
     });
 
-    // ---- What was paid ----
+    // ---- What was paid ---- (not on a gift's copy: a gift never shows its price)
+    if (!opts.noPrices) {
     if (doc.y > 640) doc.addPage();
     doc.moveTo(L, doc.y).lineTo(R, doc.y).strokeColor(LINE).lineWidth(0.8).stroke();
     doc.moveDown(0.8);
@@ -233,6 +234,7 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     if (opts.group && opts.group.paid != null) row(`Your share (${opts.group.places} of ${opts.group.total} place${opts.group.total === 1 ? '' : 's'})`, fmt(opts.group.paid));
     if (process.env.AERVA_GSTIN) {
       doc.font('Helvetica').fontSize(9).fillColor('#555').text(`GSTIN: ${process.env.AERVA_GSTIN}`, L, doc.y, { width: W, align: 'right' });
+    }
     }
 
     // ---- Footer on every page ----
@@ -1102,7 +1104,7 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
     if (!ctx.email) out.error = 'no email on this checkout';
     else {
       let pdf = null;
-      try { pdf = await generateBookingConfirmationPdf(ctx.stays, ctx.experiences, razorpayOrderId, ctx.chargeCurrency, ctx.couponDiscount, ctx.confirmationCodes, { sql, guestName: ctx.firstName || null }); out.pdf = true; }
+      try { pdf = await generateBookingConfirmationPdf(ctx.stays, ctx.experiences, razorpayOrderId, ctx.chargeCurrency, ctx.couponDiscount, ctx.confirmationCodes, { sql, guestName: ctx.firstName || null, bookingIds: written.map(w => w.id) }); out.pdf = true; }
       catch (err) { console.error('confirmation PDF failed (email goes without it):', err.message); out.pdfError = String(err.message || err).slice(0, 200); }
       // The agreement they accepted, as a copy they keep (owner, 14 Nov
       // 2026). Built with the version actually accepted, not today's.

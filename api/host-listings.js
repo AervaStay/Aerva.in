@@ -2091,6 +2091,19 @@ module.exports = async (req, res) => {
   // other hosts, and their first name — nothing else (owner, 24 Nov 2026:
   // "unless guest book it host can't see these details or cohost also …
   // Only review for guest and host will be visible").
+  // GET ?aryaReviews=1[&listingId=] — what Arya noticed this host change
+  // and, once its window has passed, how bookings moved (_arya-review.js).
+  if (req.method === 'GET' && req.query.aryaReviews === '1') {
+    try {
+      const me = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!me || !me.host_id) return res.status(200).json({ changes: [] });
+      const AR = require('./_arya-review');
+      const lid = Number(req.query.listingId) || 0;
+      return res.status(200).json({ changes: await AR.forHost(sql, me.host_id, { listingIds: lid ? [lid] : null, limit: lid ? 5 : 20 }),
+        window: AR.windowText(await AR.windowMinutes(sql)) });
+    } catch (err) { console.error('aryaReviews failed:', err); return res.status(200).json({ changes: [] }); }
+  }
+
   if (req.method === 'GET' && req.query.guestReviewsForConversation !== undefined) {
     try {
       const cid = Number(req.query.guestReviewsForConversation);

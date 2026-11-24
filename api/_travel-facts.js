@@ -198,7 +198,15 @@ async function weekList(sql, week = weekOf()) {
     catch (e) { mine = pick.map(f => f.id); }
   }
   const byId = Object.fromEntries(active.map(f => [f.id, f]));
-  return { week, facts: mine.map(id => byId[id]).filter(Boolean).map(shape), recorded: true };
+  let facts = mine.map(id => byId[id]).filter(Boolean);
+  // Facts switched off or removed after the week was picked would leave
+  // Ollie with nothing to say (owner, 25 Nov 2026: "Ollie is not showing"):
+  // the week is topped up from the rest, in a fixed order for the week.
+  if (facts.length < PER_WEEK && active.length) {
+    const have = new Set(facts.map(f => f.id));
+    facts = facts.concat(active.filter(f => !have.has(f.id)).sort((a, b) => hashOf(week + a.id) - hashOf(week + b.id)).slice(0, PER_WEEK - facts.length));
+  }
+  return { week, facts: facts.map(shape), recorded: true };
 }
 
 async function publicList(sql) {

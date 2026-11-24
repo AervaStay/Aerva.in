@@ -769,6 +769,35 @@
 .lc-row img, .lc-row .lc-none{ width:120px; height:80px; object-fit:cover; background:#f3ede4; display:flex; align-items:center; justify-content:center; font-size:12px; color:#8a7a66; }
 .lc-row ul{ margin:6px 0 0; padding-left:18px; }
 .lc-bad{ color:#a33b2b; } .lc-soft{ color:#8a6a1e; } .lc-ok{ color:#2f7a49; }
+  .bh-kpis{ display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; margin:12px 0 18px; }
+  .bh-kpis div{ border:1px solid #e8dfd0; border-radius:12px; padding:12px; background:#fff; }
+  .bh-kpis b{ display:block; font-family:'Bodoni Moda', Georgia, serif; font-size:24px; font-weight:500; }
+  .bh-kpis span{ font-size:12.5px; color:#5e5347; }
+  .bh-s{ border:1px solid #e8dfd0; border-radius:14px; padding:14px 16px; margin:0 0 16px; background:#fff; }
+  .bh-s h3{ margin:0 0 10px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:19px; }
+  .bh-s h4{ margin:10px 0 6px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:#6b5a3a; }
+  .bh-dec{ border-color:#e3c98f; background:#fffaf0; }
+  .bh-dec ol{ margin:0; padding-left:20px; display:flex; flex-direction:column; gap:10px; font-size:14.5px; line-height:1.5; }
+  .bh-dec small{ color:#5e5347; }
+  .bh-pri{ display:inline-block; font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; padding:2px 8px; border-radius:999px; }
+  .bh-high{ background:#fbe3dc; color:#8c2f22; } .bh-medium{ background:#fbecc8; color:#7a4f0e; } .bh-low{ background:#e6f1e3; color:#2f5a2b; }
+  .bh-t{ width:100%; border-collapse:collapse; font-size:13.5px; }
+  .bh-t th{ text-align:left; font-weight:600; font-size:12px; color:#5e5347; border-bottom:1px solid #e8dfd0; padding:6px 8px; }
+  .bh-t td{ border-bottom:1px solid #f2ece2; padding:6px 8px; }
+  .bh-f{ display:grid; grid-template-columns:170px 1fr 60px 160px; gap:10px; align-items:center; font-size:13.5px; margin:4px 0; }
+  .bh-f small{ color:#6b5a3a; }
+  .bh-bar{ display:block; height:10px; background:#f2ece2; border-radius:999px; overflow:hidden; } .bh-bar i{ display:block; height:100%; background:#8a6c39; }
+  .bh-2{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .bh-2 .bh-f{ grid-template-columns:110px 1fr 40px; }
+  .bh-chip{ display:inline-block; padding:3px 9px; border-radius:999px; font-size:12.5px; margin:2px 2px 2px 0; }
+  .bh-good{ background:#e6f1e3; color:#2f5a2b; } .bh-bad{ background:#fbe3dc; color:#8c2f22; }
+  .bh-note{ font-size:13px; color:#5e5347; margin:8px 0 0; } .bh-empty{ font-size:13px; color:#8a7f6c; } .bh-warn{ background:#fff4e0; border:1px solid #f0d9a8; padding:8px 12px; border-radius:10px; font-size:13.5px; }
+  @media (max-width:800px){ .bh-kpis{ grid-template-columns:repeat(2, minmax(0, 1fr)); } .bh-2{ grid-template-columns:1fr; } .bh-f{ grid-template-columns:110px 1fr 44px; } .bh-f small{ display:none; } }
+  @media print{ body.bh-printing > *:not(#behaviourView):not(.admin-shell){ } body.bh-printing #behaviourView{ display:block !important; } body.bh-printing .tab-row, body.bh-printing .tds-bar{ display:none !important; } }
+  .cf-sum{ border:1px solid #f0d9a8; background:#fff8ea; border-radius:10px; padding:10px 14px; margin:0 0 12px; }
+  .cf-sum h4{ margin:0 0 6px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:#7a4f0e; }
+  .cf-sum p{ margin:2px 0; font-size:14px; } .cf-late{ color:#a3402f; font-weight:600; }
+  .cf-acts{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; } .cf-msg{ font-size:13px; color:#a3402f; }
 </style>
 <!-- Free OpenStreetMap/Leaflet embed, no API key or billing needed — same
      approach already used on manage-listing.html — so an admin can see
@@ -880,6 +909,7 @@
         <div class="nav-group-label">Business</div>
         <div class="tab-row"><button class="tab-btn" id="tabRatesBtn" onclick="switchTab('rates')">Commission Settings</button><button type="button" class="tab-info" data-info="rates" aria-label="What Commission Settings is for">i</button></div>
         <div class="tab-row"><button class="tab-btn" id="tabInsightsBtn" onclick="switchTab('insights')">Business Insights</button><button type="button" class="tab-info" data-info="insights" aria-label="What Business Insights is for">i</button></div>
+        <div class="tab-row"><button class="tab-btn" id="tabBehaviourBtn" onclick="switchTab('behaviour')">Guest Behaviour</button><button type="button" class="tab-info" data-info="behaviour" aria-label="What Guest Behaviour is for">i</button></div>
       </div>
       <div class="nav-group" role="group" aria-label="Guests and support">
         <div class="nav-group-label">Guests and support</div>
@@ -999,6 +1029,14 @@
       <div class="lc-bar"><label><input type="checkbox" id="lcOnlyIssues" checked> Only listings that need something</label> <button type="button" class="approve-btn" id="lcRun">Check again</button></div>
       <div class="lc-bar"><button type="button" class="approve-btn" id="lcCityFill">Save city information</button> <span id="lcCityMsg" style="font-size:13px; opacity:.8;">For Arya: a few lines and things to do in each city, from Wikipedia and Wikivoyage. New homes get theirs when approved; this fills the cities already live.</span></div>
       <div id="launchCheckContainer"><p class="empty">Loading…</p></div>
+    </div>
+    <div class="deposit-section" id="aryaReviewSection">
+      <h3>Arya's follow-ups</h3>
+      <p>When a host changes a price, adds an offer, adds photos or fills in missing details, Arya notes it and later tells the host how bookings moved: bookings made in the same length of time before and after the change. Testing uses a short wait; switch to one month when you are happy with it.</p>
+      <div class="lc-bar"><label>Tell hosts after <select id="arWindow">
+        <option value="10">10 minutes (testing)</option><option value="60">1 hour (testing)</option><option value="1440">1 day</option><option value="10080">7 days</option><option value="43200">1 month</option>
+      </select></label> <button type="button" class="approve-btn" id="arSave">Save</button> <span id="arMsg" style="font-size:13px; opacity:.8;"></span></div>
+      <div id="arRecent"><p class="empty">Loading…</p></div>
     </div>
     <div class="deposit-section">
       <h3>Removed photos</h3>
@@ -1140,6 +1178,14 @@
     <h2>Commission Settings</h2>
     <p style="opacity:0.7; font-size:14px;">Aerva’s commission (charged to hosts) and service fee (charged to guests), by property type. A new host commission takes effect at least 33 days after you set it — 31 days’ notice plus 2 days for time zones — and every affected host is informed by email and in their dashboard (nothing for them to confirm). A new guest fee takes effect at once. Each booking keeps the rates of the moment it was made.</p>
     <div id="ratesBody"><p style="opacity:0.6;">Loading…</p></div>
+  </div>
+
+  <div id="behaviourView" style="display:none;">
+    <h2>Guest Behaviour</h2>
+    <p style="opacity:0.7; font-size:14px;">What guests search for, open, compare and book; who is coming (solo, couples, families, groups) and at what price; what they love and dislike; where guests drop out; and the decisions that follow.</p>
+    <div class="tds-bar"><label>Period <select id="bhDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option></select></label>
+      <button type="button" class="approve-btn" id="bhPrint">Print or save the report</button></div>
+    <div id="behaviourBody"><p style="opacity:0.6;">Loading…</p></div>
   </div>
 
   <div id="insightsView" style="display:none;">
@@ -1342,14 +1388,13 @@
         <button type="button" class="process-btn" id="runComplianceBtn" onclick="runComplianceCheck()">Run This Check</button>
       </div>
       <div class="process-results" id="complianceRunResults"></div>
-      <p style="margin:18px 0 8px;">Deadlines are enforced every day by the daily job. To take down listings whose deadline has already passed right now:</p>
-      <button type="button" class="process-btn" id="enforceComplianceBtn" onclick="enforceComplianceNow()">Block overdue listings now</button>
-      <div class="process-results" id="enforceComplianceResults"></div>
+      <p style="margin:18px 0 8px;">Nothing is taken down on its own. When a deadline passes the listing stays live and shows as overdue below; a super admin decides each one: block it, give 7 more days, or dismiss the flag with a reason.</p>
     </div>
 
     <div class="deposit-section">
       <h3>Currently Open Flags</h3>
-      <p>Every listing with an outstanding, unresolved requirement — clears automatically once the host fixes it and saves. Auto-Blocked means the deadline already passed and the listing was taken off guests' search results until it's fixed.</p>
+      <div id="complianceSummary"></div>
+      <p>Every listing with an outstanding, unresolved requirement — clears automatically once the host fixes it and saves. Blocked means the deadline already passed and the listing was taken off guests' search results until it's fixed.</p>
       <div id="complianceFlagsContainer"><p class="empty">Loading…</p></div>
     </div>
   </div>
@@ -3294,6 +3339,7 @@
     verifications: ['ID Verifications', 'Host Aadhaar, PAN and bank details waiting for a human check. Approve or reject each one; the document is erased once reviewed. A host is paid only once their PAN and bank account are verified.'],
     contact: ['Contact Checks', 'Proof that contact details stay out of chats: whether the checks are on, when finished chats were last cleaned, anything still showing that should not (with a Fix now button), every removal in the last 30 days with the original text, and a box to try any message. A daily check fixes anything missed and emails you.'],
     rates: ['Commission Settings', 'Set Aerva’s commission for hosts and service fee for guests, for all property types or one type. Host changes take effect at least 33 days later (31 days’ notice + 2 days for time zones), with an email and dashboard notice to each host (information only); guest changes take effect at once. See every rate, the days to go for a scheduled one, and how long each has been in force. A scheduled change can be withdrawn before it starts.'],
+    behaviour: ['Guest Behaviour', 'A report on guests: the steps from a visit to a booking and where people drop out, clicks and minutes a booking takes, searches by city (and ones that found nothing), who books (solo, couples, families, groups) at what price and how far ahead, homes viewed a lot but not booked, what reviews praise and criticise, why bookings are cancelled — and the decisions those numbers point to.'],
     insights: ['Business Insights', 'What happened under each rate — bookings, booking value, Aerva’s fees, new guests and listings, cancellations, ratings and hosts who declined — per day and compared with the rate before; the last 12 months; ratings by part of the stay; support satisfaction; and the latest reviews and feedback. Real bookings only.'],
     accounts: ['Accounts', 'Each month in the shape your CA books it: Aerva’s income (commission and guest service fee only), money received, refunded and paid out, GST on stays and TDS payable, and what Aerva still holds for hosts and guests at month end. Three CSVs for Tally or Zoho Books. Razorpay’s charges come from Razorpay’s own settlement report.'],
     money: ['Transactions', 'Every rupee in and out — guest payments (one row per payment, even when it paid for several bookings), group payments, extra payments when a booking grew, refunds, and payouts to hosts and co-hosts. Each row carries the Razorpay id it is found under, so this list can be matched against the Razorpay dashboard line by line. Filter by date, by in or out, or search any name, email, booking code or Razorpay id, and download what you see as a CSV.'],
@@ -3411,6 +3457,9 @@
     document.getElementById('tabRatesBtn').classList.toggle('active', tab === 'rates');
     document.getElementById('ratesView').style.display = tab === 'rates' ? 'block' : 'none';
     if(tab === 'rates') window.loadFeeRates();
+    document.getElementById('tabBehaviourBtn').classList.toggle('active', tab === 'behaviour');
+    document.getElementById('behaviourView').style.display = tab === 'behaviour' ? 'block' : 'none';
+    if(tab === 'behaviour') loadBehaviour();
     document.getElementById('tabInsightsBtn').classList.toggle('active', tab === 'insights');
     document.getElementById('insightsView').style.display = tab === 'insights' ? 'block' : 'none';
     if(tab === 'insights') window.loadInsights();
@@ -3634,8 +3683,76 @@
     }catch(err){ msg.textContent = 'Could not save: ' + err.message; }
     b.disabled = false;
   });
+  async function loadAryaReviews(){
+    const box = document.getElementById('arRecent'), sel = document.getElementById('arWindow'); if(!box) return;
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings?aryaReviewWindow=1', { headers: authHeaders() });
+      const d = await res.json(); if(!res.ok) throw new Error(d.error || 'failed');
+      if(![...sel.options].some(o => Number(o.value) === d.minutes)) sel.insertAdjacentHTML('beforeend', `<option value="${d.minutes}">${escAdmin(d.text)}</option>`);
+      sel.value = String(d.minutes);
+      const t = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+      box.innerHTML = (d.recent || []).length ? `<table class="lc-table" style="width:100%; border-collapse:collapse; font-size:13.5px;"><tr><th align="left">Listing</th><th align="left">Change</th><th align="left">Noticed</th><th align="left">Arya says</th></tr>${d.recent.map(c => `<tr style="border-top:1px solid #eee;"><td>${escAdmin(c.listing)}</td><td>${escAdmin(c.summary)}</td><td>${t(c.changedAt)}</td><td>${c.reviewed ? escAdmin(c.text) : 'Waiting until ' + t(c.dueAt)}</td></tr>`).join('')}</table>`
+        : '<p class="empty">No host changes noticed yet. The job looks every 5 minutes.</p>';
+    }catch(err){ box.innerHTML = '<p class="error">Could not load this. Has the 2026-11-25-01 database update run?</p>'; }
+  }
+  document.addEventListener('click', async e => {
+    if(!e.target || e.target.id !== 'arSave') return;
+    const msg = document.getElementById('arMsg'); msg.textContent = 'Saving…';
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()), body: JSON.stringify({ aryaReviewMinutes: Number(document.getElementById('arWindow').value) }) });
+      const d = await res.json(); if(!res.ok) throw new Error(d.error || 'failed');
+      msg.textContent = 'Saved: hosts hear back after ' + d.text + ' (for changes made from now on).';
+    }catch(err){ msg.textContent = 'Could not save: ' + err.message; }
+  });
+  // ---- Guest Behaviour (api/_behaviour.js) ----
+  async function loadBehaviour(){
+    const el = document.getElementById('behaviourBody'); if(!el) return;
+    el.innerHTML = '<p style="opacity:0.6;">Building the report…</p>';
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings?behaviour=1&days=' + encodeURIComponent(document.getElementById('bhDays').value), { headers: authHeaders() });
+      const d = await res.json(); if(!res.ok) throw new Error(d.error || 'failed');
+      const e = escAdmin, n = (x) => x == null ? '—' : Number(x).toLocaleString('en-IN'), inr = (x) => x == null ? '—' : '₹' + Number(x).toLocaleString('en-IN');
+      const S = d.summary;
+      const table = (head, rows) => rows.length ? `<table class="bh-t"><tr>${head.map(h => `<th>${e(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>` : '<p class="bh-empty">Nothing yet for this period.</p>';
+      const bar = (v, max) => `<span class="bh-bar"><i style="width:${max ? Math.max(2, Math.round(v / max * 100)) : 0}%"></i></span>`;
+      const fmax = Math.max(1, ...d.funnel.map(f => f.n));
+      el.innerHTML = `
+        <div class="bh-kpis">
+          <div><b>${n(S.sessions)}</b><span>visits</span></div><div><b>${n(S.bookings)}</b><span>bookings</span></div>
+          <div><b>${S.conversion}%</b><span>visits that booked</span></div><div><b>${n(S.clicksToBook)}</b><span>clicks to book (median)</span></div>
+          <div><b>${n(S.minsToBook)}</b><span>minutes to book</span></div><div><b>${n(S.viewsBeforeBooking)}</b><span>homes opened before booking</span></div>
+          <div><b>${S.cancelRate}%</b><span>cancelled</span></div><div><b>${n(S.leadDays)}</b><span>days ahead they search</span></div>
+        </div>
+        ${!S.tracking ? '<p class="bh-warn">Behaviour tracking starts once the 2026-11-25-01 database update has run. Booking, review and cancellation figures below are already real.</p>' : ''}
+        <section class="bh-s bh-dec"><h3>Decisions to take</h3>${d.decisions.length ? `<ol>${d.decisions.map(x => `<li><span class="bh-pri bh-${e(x.priority)}">${e(x.priority)}</span> <b>${e(x.area)}:</b> ${e(x.decision)}<br><small>${e(x.evidence)}</small></li>`).join('')}</ol>` : '<p class="bh-empty">Nothing stands out yet.</p>'}</section>
+        <section class="bh-s"><h3>Where guests drop out</h3>${d.funnel.map(f => `<div class="bh-f"><span>${e(f.step)}</span>${bar(f.n, fmax)}<b>${n(f.n)}</b><small>${f.ofPrev}% of the step before</small></div>`).join('')}
+          <p class="bh-note">Phones: ${d.device.mobileVisits}% of visits, ${d.device.mobilePaid}% of payments. Clicks to reach checkout: ${n(S.clicksToCheckout)} (median). ${S.datesShare}% of searches had dates; median stay searched ${n(S.nightsSearched)} night(s).</p></section>
+        <section class="bh-s"><h3>Who is booking, and what they choose</h3>${table(['Who', 'Bookings', 'Share', 'Median a night', 'Price range', 'Nights', 'Booked ahead (days)', 'Top places', 'Top types', 'Searches'],
+          d.segments.map(x => [e(x.segment), n(x.bookings), x.share + '%', inr(x.nightlyMedian), e(x.priceBand || '—'), n(x.nightsMedian), n(x.leadDaysMedian), e((x.topCities || []).join(', ') || '—'), e((x.topTypes || []).join(', ') || '—'), n(x.searches)]))}
+          <p class="bh-note">Party size comes from the booking; a family is a checkout with children. ${d.guests.repeatBookers} of ${d.guests.bookers} guests booked more than once${d.guests.repeatNightlyMedian ? ` (median ${inr(d.guests.repeatNightlyMedian)} a night)` : ''}.</p></section>
+        <section class="bh-s"><h3>Price ranges</h3><div class="bh-2">
+          <div><h4>Booked, by price a night</h4>${(() => { const m = Math.max(1, ...d.priceBands.map(b => b.booked)); return d.priceBands.map(b => `<div class="bh-f"><span>${e(b.band)}</span>${bar(b.booked, m)}<b>${n(b.booked)}</b></div>`).join(''); })()}</div>
+          <div><h4>By place</h4>${table(['Place', 'Bookings', 'Median a night', 'Range'], d.priceByCity.map(c => [e(c.city), n(c.bookings), inr(c.nightlyMedian), e(c.band)]))}</div></div></section>
+        <section class="bh-s"><h3>What guests search for</h3>${table(['Place', 'Searches', 'Found nothing', 'Homes opened', 'Booked', 'Budget (median max)'],
+          d.cities.map(c => [e(c.city), n(c.searches), `${n(c.emptyResults)} (${c.emptyPct}%)`, n(c.views), n(c.paid), inr(c.budgetMedian)]))}</section>
+        <section class="bh-s"><h3>Homes</h3><div class="bh-2">
+          <div><h4>Most opened</h4>${table(['Home', 'Opened', 'Booked', 'Conversion'], d.mostViewed.map(h => [e(h.name || '#' + h.id), n(h.views), n(h.paid), h.conversion + '%']))}</div>
+          <div><h4>Looked at, not booked</h4>${table(['Home', 'Opened', 'Compared', 'Wishlisted'], d.lagging.map(h => [e(h.name || '#' + h.id), n(h.views), n(h.compares), n(h.wishlists)]))}
+          <h4>Most wanted (wishlist + compare)</h4>${table(['Home', 'Wishlisted', 'Compared', 'Booked'], d.mostWanted.map(h => [e(h.name || '#' + h.id), n(h.wishlists), n(h.compares), n(h.paid)]))}</div></div></section>
+        <section class="bh-s"><h3>What guests love and dislike</h3><div class="bh-2">
+          <div><h4>Ratings, best first</h4>${table(['Part of the stay', 'Average', 'Reviews'], d.likes.factors.map(f => [e(f.factor), f.avg, n(f.n)]))}</div>
+          <div><h4>Words in top reviews</h4><p>${d.likes.loved.map(w => `<span class="bh-chip bh-good">${e(w.word)} · ${w.count}</span>`).join(' ') || '—'}</p>
+            <h4>Words in low reviews</h4><p>${d.likes.disliked.map(w => `<span class="bh-chip bh-bad">${e(w.word)} · ${w.count}</span>`).join(' ') || '—'}</p></div></div>
+          <div class="bh-2"><div><h4>Why bookings are cancelled</h4>${table(['Reason', 'Requests'], d.cancelReasons.map(r => [e(r.reason), n(r.n)]))}</div>
+          <div><h4>What guests ask Support about</h4>${table(['Topic', 'Requests'], d.supportTopics.map(r => [e(r.topic), n(r.n)]))}
+          <h4>Problems on arrival</h4>${table(['Reason', 'Reports'], d.arrivalProblems.map(r => [e(r.reason), n(r.n)]))}</div></div></section>`;
+    }catch(err){ el.innerHTML = '<p class="error">Could not build the report: ' + escAdmin(err.message) + '</p>'; }
+  }
+  document.addEventListener('change', e => { if(e.target && e.target.id === 'bhDays') loadBehaviour(); });
+  document.addEventListener('click', e => { if(e.target && e.target.id === 'bhPrint'){ document.body.classList.add('bh-printing'); window.print(); setTimeout(() => document.body.classList.remove('bh-printing'), 1000); } });
   async function loadLiveListings(){
     loadPhotoRemovals();
+    loadAryaReviews();
     loadLaunchCheck();
     const container = document.getElementById('liveListingsContainer');
     try{
@@ -5302,35 +5419,66 @@
         container.innerHTML = `<p class="error">Could not load compliance flags: ${escAdmin(data.error || `server returned ${res.status}`)}.</p>`;
         return;
       }
+      renderComplianceSummary(data.summary || [], (data.flags || []).length);
+      window.__cfSuper = !!data.superAdmin;
       renderComplianceFlags(data.flags || []);
     } catch(err){
       container.innerHTML = '<p class="error">Could not load compliance flags. Please refresh.</p>';
     }
   }
 
+  // What is not done, one line per requirement (owner, 25 Nov 2026).
+  function renderComplianceSummary(rows, total){
+    const el = document.getElementById('complianceSummary'); if(!el) return;
+    el.innerHTML = !total ? '' : `<div class="cf-sum"><h4>What is not done</h4>${rows.map(r => `<p><b>${escAdmin(r.issue)}</b>: ${r.open} listing${r.open === 1 ? '' : 's'} open${r.overdue ? `, <span class="cf-late">${r.overdue} overdue, waiting for a decision</span>` : ''}${r.blocked ? `, ${r.blocked} blocked` : ''}.</p>`).join('')}</div>`;
+  }
   function renderComplianceFlags(flags){
     const container = document.getElementById('complianceFlagsContainer');
     if(!flags.length){
       container.innerHTML = '<p class="empty">No open compliance flags right now.</p>';
       return;
     }
+    const sup = !!window.__cfSuper;
     container.innerHTML = flags.map(f => {
-      const deadlinePassed = new Date(f.deadline) < new Date();
       const statusLabel = f.auto_blocked
-        ? '<span style="color:#a3402f; font-weight:600;">Auto-Blocked</span>'
-        : deadlinePassed
-        ? '<span style="color:#a3402f;">Deadline passed — will be blocked shortly</span>'
-        : `Due ${escAdmin(fmtDate(f.deadline))}`;
+        ? '<span style="color:#a3402f; font-weight:600;">Blocked by a super admin</span>'
+        : f.overdue
+        ? `<span style="color:#a3402f; font-weight:600;">${escAdmin(f.due)}: waiting for a super admin</span>`
+        : `${escAdmin(f.due)} · due ${escAdmin(fmtDate(f.deadline))}`;
+      const id = Number(f.id);
+      const acts = !sup ? '<p class="dispute-meta">Only a super admin can act on this.</p>' : `<div class="cf-acts">
+          ${f.auto_blocked ? `<button type="button" class="approve-btn" data-cf="unblock" data-id="${id}">Unblock (7 more days)</button>` : `<button type="button" class="reject-btn" data-cf="block" data-id="${id}">Block listing</button>`}
+          <button type="button" class="approve-btn" data-cf="extend" data-id="${id}">7 more days</button>
+          <button type="button" class="approve-btn" data-cf="dismiss" data-id="${id}">Dismiss…</button>
+          <span class="cf-msg" id="cfMsg${id}"></span></div>`;
       return `
-        <div class="dispute-card" id="complianceFlag-${Number(f.id)}">
+        <div class="dispute-card" id="complianceFlag-${id}">
           <h4>${escAdmin(f.property_name)} <span style="opacity:0.6; font-weight:400;">— ${escAdmin(f.listing_status)}</span></h4>
           <div class="dispute-meta">${escAdmin(f.host_email)} · flagged ${escAdmin(fmtDate(f.created_at))}</div>
-          <p style="font-size:13px; margin:8px 0;">${escAdmin(f.message)}</p>
+          <p style="font-size:13.5px; margin:8px 0 4px;"><b>Issue:</b> ${escAdmin(f.issue)}</p>
+          <p style="font-size:13.5px; margin:0 0 4px;"><b>Not done:</b> ${escAdmin(f.notDone)}</p>
+          <p style="font-size:13px; margin:0 0 8px; opacity:.8;"><b>Asked of the host:</b> ${escAdmin(f.message)}</p>
           <div class="dispute-meta">${statusLabel}</div>
+          ${acts}
         </div>
       `;
     }).join('');
   }
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest && e.target.closest('[data-cf]'); if(!b) return;
+    const action = b.dataset.cf, id = Number(b.dataset.id), msg = document.getElementById('cfMsg' + id);
+    let note = '';
+    if(action === 'dismiss'){ note = prompt('Why dismiss this flag? (kept in the audit log)') || ''; if(!note.trim()) return; }
+    if(action === 'block' && !confirm('Block this listing? Guests stop seeing it; bookings already made go ahead.')) return;
+    b.disabled = true; if(msg) msg.textContent = 'Saving…';
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ complianceDecision: { flagId: id, action, note } }) });
+      const d = await res.json().catch(() => ({}));
+      if(!res.ok) throw new Error(d.error || 'failed');
+      loadComplianceFlags();
+    }catch(err){ if(msg) msg.textContent = err.message; b.disabled = false; }
+  });
+
 </script>
 
 

@@ -5241,3 +5241,98 @@ body:has(.payout-overlay) .guide-btn, body:has(.payout-overlay) #guidesPocketHin
 .bs-pdf{ display:inline-flex; align-items:center; gap:7px; margin:10px 0 2px; padding:9px 14px; border:1px solid #1c1a17; border-radius:999px; background:#fff; color:#1c1a17; font:500 13.5px 'Jost', sans-serif; cursor:pointer; min-height:40px; }
 .bs-pdf:hover{ background:#f4ede2; }
 .bs-pdf:disabled{ opacity:.7; cursor:default; }
+/* Arya's line changes every 10 seconds; the card she means is marked (owner, 25 Nov 2026) */
+.dest-say.is-new{ animation:dest-say-in .45s ease; }
+@keyframes dest-say-in{ from{ opacity:0; transform:translateY(4px); } to{ opacity:1; transform:none; } }
+.dest-card{ transition:box-shadow .3s ease; }
+.dest-card.is-said{ box-shadow:0 0 0 3px #c9a46a, 0 10px 26px rgba(28,26,23,0.18); }
+@media (prefers-reduced-motion: reduce){ .dest-say.is-new{ animation:none; } }
+.bk-id-line{ margin:6px 0 0; font-size:14px; color:#3d342a; }
+.bk-id-line strong{ color:#1c1a17; letter-spacing:.04em; }
+/* Send later (owner, 25 Nov 2026) */
+.sched-btn{ flex:0 0 auto; width:44px; height:44px; border-radius:50%; border:1px solid #d9cfc2; background:#fff; color:#1c1a17; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+.sched-btn:hover{ background:#f4ede2; }
+.sched-btn[hidden]{ display:none; }
+.sched-panel{ margin:0 24px 10px; padding:14px 16px; border:1px solid #e3d3b8; border-radius:14px; background:#fbf7f0; }
+.sched-panel[hidden], .sched-list[hidden]{ display:none; }
+.sched-head{ display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:15px; color:#1c1a17; }
+.sched-x{ border:none; background:none; font-size:16px; cursor:pointer; color:#3d342a; }
+.sched-picks{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.sched-picks button{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; border:1px solid #d9cfc2; background:#fff; border-radius:10px; padding:8px 12px; font:500 13.5px 'Jost', sans-serif; color:#1c1a17; cursor:pointer; text-align:left; }
+.sched-picks button span{ font-weight:400; font-size:12px; color:#6b5a3a; }
+.sched-picks button.on{ border-color:#1c1a17; box-shadow:0 0 0 1px #1c1a17; }
+.sched-custom{ display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:13.5px; color:#3d342a; }
+.sched-custom input{ padding:8px 10px; border:1px solid #d9cfc2; border-radius:8px; font:inherit; font-size:14px; background:#fff; color:#1c1a17; }
+.sched-note{ margin:10px 0 0; font-size:12.5px; color:#6b5a3a; line-height:1.5; }
+.sched-msg{ margin:6px 0 0; font-size:12.5px; color:#a3402f; min-height:0; }
+.sched-msg:empty{ display:none; }
+.sched-go{ margin-top:10px; min-height:42px; }
+.sched-list{ margin:0 24px 8px; display:flex; flex-direction:column; gap:6px; }
+.sched-item{ display:flex; align-items:center; gap:12px; padding:8px 12px; border:1px dashed #c9a46a; border-radius:10px; background:#fff; font-size:13.5px; color:#1c1a17; }
+.sched-item.is-failed{ border-color:#d9a19a; background:#fdf3f1; }
+.sched-when{ flex:none; font-size:12px; letter-spacing:.04em; color:#8a6c39; white-space:nowrap; }
+.sched-item.is-failed .sched-when{ color:#a3402f; }
+.sched-text{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sched-text em{ font-style:normal; color:#a3402f; }
+.sched-cancel{ flex:none; border:none; background:none; color:#1c1a17; text-decoration:underline; cursor:pointer; font:inherit; font-size:13px; }
+.sched-sending{ flex:none; font-size:12.5px; color:#6b5a3a; }
+@media (max-width:640px){ .sched-panel, .sched-list{ margin-left:12px; margin-right:12px; } .sched-item{ flex-wrap:wrap; } .sched-text{ white-space:normal; flex-basis:100%; order:3; } }
+/* Smooth check-in & check-out set (owner, 25 Nov 2026) */
+.tpl-autoset{ margin:0 0 16px; padding:14px 16px; border:1px solid #e3d3b8; border-radius:14px; background:#fbf7f0; }
+.tpl-autoset-head{ display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; align-items:baseline; margin-bottom:8px; }
+.tpl-autoset-head strong{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:17px; color:#1c1a17; }
+.tpl-autoset-head span{ font-size:12.5px; color:#6b5a3a; }
+.tpl-autoset-list{ list-style:none; margin:0 0 10px; padding:0; display:flex; flex-direction:column; gap:4px; }
+.tpl-autoset-list li{ display:flex; gap:8px; align-items:baseline; font-size:13.5px; color:#3d342a; }
+.tpl-autoset-list li::before{ content:'○'; color:#b8a688; flex:none; }
+.tpl-autoset-list li.on::before{ content:'✓'; color:#3a7d44; font-weight:600; }
+.tpl-autoset-list b{ font-weight:500; color:#1c1a17; }
+.tpl-autoset-list span{ font-size:12.5px; color:#6b5a3a; }
+.tpl-autoset-msg:empty{ display:none; }
+.tpl-late{ margin-top:8px; font-size:13px; }
+
+/* The host's day at a glance, moved from Manage collection to Today (owner, 25 Nov 2026) */
+#todayView .host-today{ border:1px solid #ece4d8; border-radius:18px; padding:18px 20px; margin:0 0 22px; background:#fff; }
+#todayView .host-today[hidden]{ display:none; }
+#todayView .ht-head{ display:flex; align-items:baseline; gap:12px; margin-bottom:12px; }
+#todayView .ht-head h2{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:24px; margin:0; }
+#todayView .ht-head span{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#6b5f52; }
+#todayView .ht-grid{ display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; }
+#todayView .ht-cell{ background:#faf6ef; border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:2px; }
+#todayView .ht-cell b{ font-family:'Bodoni Moda', Georgia, serif; font-size:28px; font-weight:500; line-height:1; }
+#todayView .ht-cell span{ font-size:13px; color:#5e5347; }
+#todayView .ht-cell em{ font-style:normal; font-family:'Bodoni Moda', Georgia, serif; font-size:13.5px; color:#8a6c39; }
+#todayView .ht-fix{ margin-top:14px; }
+#todayView .ht-fix-t{ font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:#8a5a12; }
+#todayView .ht-fix ul{ list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:8px; }
+#todayView .ht-fix li{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid #f0e3c9; background:#fffaf0; border-radius:12px; }
+#todayView .ht-fix li span{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#3d342a; }
+#todayView .ht-fix .mg-btn{ height:36px; flex:0 0 auto; }
+#todayView .ht-ok{ margin:12px 0 0; font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#2f5a2b; }
+#todayView .ht-link{ display:inline-block; margin-top:12px; font-size:14px; color:#8a6c39; }
+@media (max-width:700px){ #todayView .ht-grid{ grid-template-columns:repeat(2, minmax(0, 1fr)); } #todayView .ht-fix li{ flex-direction:column; align-items:flex-start; } }
+#todayView .ht-month{ margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid #efe6d6; }
+#todayView .ht-month-row{ display:flex; flex-wrap:wrap; gap:8px 22px; align-items:baseline; margin-top:6px; font-size:14px; color:#5e5347; }
+#todayView .ht-month-row b{ font-family:'Bodoni Moda', Georgia, serif; font-size:20px; font-weight:500; color:#1c1a17; margin-right:4px; }
+#todayView .ht-month-row a{ margin-left:auto; color:#8a6c39; font-size:14px; }
+#todayView .ht-lift{ display:inline-block; margin-left:8px; font-style:normal; font-family:'Jost', sans-serif; font-size:12px; font-weight:600; border-radius:999px; padding:2px 9px; vertical-align:2px; cursor:help; }
+#todayView .ht-lift-photos{ background:#e6f1e3; color:#2f5a2b; }
+#todayView .ht-lift-live{ background:#fbe9e5; color:#8c2f22; }
+#todayView .ht-note{ margin:8px 0 0; font-size:12.5px; color:#6b5f52; line-height:1.5; }
+#todayView .ht-fix-t{ font-size:13px; font-weight:600; color:#7a4f0e; }
+#todayView .ht-fix li{ padding:12px 14px; }
+#todayView .ht-fix li span{ font-size:17px; line-height:1.45; color:#1c1a17; font-weight:500; }
+#todayView .ht-note{ font-size:13.5px; color:#3d342a; }
+#todayView .ht-cell span{ font-size:14px; color:#3d342a; }
+#todayView .ht-cell em{ font-size:14.5px; color:#6b4f1d; }
+#todayView .ht-month-row{ font-size:15px; color:#3d342a; }
+#todayView .ht-head span{ color:#3d342a; }
+#todayView .mg-btn{ display:inline-flex; align-items:center; gap:7px; height:40px; padding:0 15px; border-radius:10px; border:1px solid #ddd2c2; background:#fff; color:#1c1a17;
+  font-family:'Jost', sans-serif; font-size:14px; letter-spacing:0; text-transform:none; text-decoration:none; cursor:pointer; white-space:nowrap; transition:border-color .15s ease, background .15s ease; }
+#todayView .mg-btn:hover{ border-color:#8a6c39; }
+/* Deliveries & home services (owner, 25 Nov 2026) */
+.dl-box{ border:1px solid #ece4d8; border-radius:12px; padding:12px 14px; background:#fffdf9; }
+.dl-apps{ display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+.dl-app{ display:inline-block; padding:4px 10px; border-radius:999px; background:#f4ede2; color:#1c1a17; font-size:13px; font-weight:500; }
+.dl-line{ margin:4px 0 0; font-size:14px; color:#1c1a17; line-height:1.5; }
+.dl-src{ margin:8px 0 0; font-size:12px; color:#6b5a3a; }

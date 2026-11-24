@@ -679,15 +679,20 @@ async function autoCloseWaiting(sql, { limit = 100 } = {}) {
   const out = { warned: 0, closed: 0, refs: [] };
   const from = `COALESCE(last_support_message_at, updated_at, created_at)`;
   let warn = [], close = [];
+  // Text with $1… parameters. The 0.x driver Aerva runs takes sql(text,
+  // params) and has no sql.query — that was the "sql.query is not a
+  // function" failing this job every run (Admin → Scheduled jobs, 25 Nov
+  // 2026). The 1.x driver wants sql.query.
+  const tq = (text, params) => typeof sql.query === 'function' ? sql.query(text, params) : sql(text, params);
   try {
-    warn = await sql.query(`SELECT id, ref, subject, guest_id, COALESCE(to_jsonb(t)->>'channel', 'web') AS channel,
+    warn = await tq(`SELECT id, ref, subject, guest_id, COALESCE(to_jsonb(t)->>'channel', 'web') AS channel,
                                    COALESCE(to_jsonb(t)->>'contact_email', to_jsonb(t)->>'account_email') AS contact_email, ${from} AS since
                               FROM support_tickets t WHERE status = $1 AND ${from} < now() - make_interval(days => $2)
                                AND ${from} >= now() - make_interval(days => $3)
                                AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'support_autoclose_warned' AND a.target_type = 'support_ticket'
                                                 AND a.target_id = t.id AND a.created_at > ${from})
                              ORDER BY id LIMIT $4`, [WAITING_ON_GUEST, AUTO_CLOSE_WARN_DAYS, AUTO_CLOSE_DAYS, limit]);
-    close = await sql.query(`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now(), auto_closed = true
+    close = await tq(`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now(), auto_closed = true
                               WHERE id IN (SELECT id FROM support_tickets WHERE status = $1 AND ${from} < now() - make_interval(days => $2) ORDER BY id LIMIT $3)
                                 AND status = $1
                               RETURNING id, ref, subject, guest_id, COALESCE(to_jsonb(support_tickets)->>'channel', 'web') AS channel,

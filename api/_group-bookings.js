@@ -693,7 +693,7 @@ async function completeConfirm(sql, razorpay, g) {
     const isOrg = Number(gid) === Number(g.organiser_guest_id);
     // Everyone who paid gets the PDF, with their own share on it (owner, 24 Nov 2026).
     let pdf = null;
-    try { pdf = await CB.generateBookingConfirmationPdf(ctx.stays, [], ctx.razorpayOrderId, 'INR', 0, codes, { sql, guestName: p.first || null, group: { paid: p.paid, places: p.places, total: g.places } }); } catch (e) { pdf = null; }
+    try { pdf = await CB.generateBookingConfirmationPdf(ctx.stays, [], ctx.razorpayOrderId, 'INR', 0, codes, { sql, guestName: p.first || null, group: { paid: p.paid, places: p.places, total: g.places }, bookingIds: [orderId] }); } catch (e) { pdf = null; }
     const extra = `<p><strong>Group booking</strong> — ${detail.guests} guest${detail.guests === 1 ? '' : 's'}, organised by ${esc(g.organiser_first_name || 'your friend')}. Your share: you paid <strong>${inr(p.paid)}</strong>${p.places ? ` for ${p.places} place${p.places === 1 ? '' : 's'}` : ''}${isOrg && byRest ? ' (including the rest you paid at 2 hours)' : ''}.</p>
       ${isOrg ? '<p>You manage this booking from My Bookings.</p>' : `<p>${esc(g.organiser_first_name || 'The organiser')} manages this booking. It is in your My Bookings with the check-in details and the group’s messages with the host.</p>`}
       ${warning}`;
@@ -1316,14 +1316,14 @@ async function decorateBookings(sql, guestId, bookings) {
       if (b) { b.group = Object.assign({ token: g.token, places: g.places, paidPlaces: g.paid_total, organiser: isOrg, myPlaces: g.my_places, myPaid: g.my_paid, nonRefundable: true, label: 'Non-refundable group booking' }, myBack); continue; }
       if (g.status === 'confirmed' && g.order_id && !isOrg && g.my_paid > 0) {
         const o = (await sql`SELECT o.id, o.suite_name, o.listing_id, o.arrival, o.departure, o.nights, o.guests, o.status, to_jsonb(o)->>'confirmation_code' AS confirmation_code,
-                                    l.property_name, l.city, to_jsonb(l)->>'area' AS area, l.formatted_address, l.check_in_time, l.check_out_time, COALESCE(l.listing_type, 'stay') AS listing_type,
+                                    l.property_name, l.city, to_jsonb(l)->>'area' AS area, l.formatted_address, l.latitude, l.longitude, l.check_in_time, l.check_out_time, COALESCE(l.listing_type, 'stay') AS listing_type,
                                     (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), 'Asia/Kolkata'))::date AS local_today
                              FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${g.order_id}`)[0];
         if (!o) continue;
         bookings.push({ id: o.id, shared: 'group', group: Object.assign({ token: g.token, places: g.places, myPlaces: g.my_places, myPaid: g.my_paid, organiser: false, organiserFirstName: g.organiser_first_name, nonRefundable: true, label: 'Non-refundable group booking' }, myBack),
           you_paid: g.my_paid, suite_name: o.suite_name, listing_id: o.listing_id, listing_type: o.listing_type, arrival: dateStr(o.arrival), departure: dateStr(o.departure),
           nights: o.nights, guests: o.guests, status: o.status, confirmation_code: o.status === 'paid' ? o.confirmation_code : null, listing_name: o.property_name,
-          listing_city: o.city, listing_area: o.area, listing_address: o.status === 'paid' ? o.formatted_address : null, check_in_time: o.check_in_time, check_out_time: o.check_out_time,
+          listing_city: o.city, listing_area: o.area, listing_address: o.status === 'paid' ? o.formatted_address : null, exact_lat: o.status === 'paid' ? o.latitude : null, exact_lng: o.status === 'paid' ? o.longitude : null, check_in_time: o.check_in_time, check_out_time: o.check_out_time,
           local_today: dateStr(o.local_today), can_change: false, can_cancel_request: false, can_report: false, review_state: null });
         continue;
       }

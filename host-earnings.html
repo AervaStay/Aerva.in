@@ -252,6 +252,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500&family=Jost:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="aerva-header.css?v=2026-11-24w">
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
+<script src="aerva-occasions.js?v=2026-11-23b"></script>
+<script src="aerva-arya-host.js?v=2026-11-25b"></script>
 </head>
 <body>
 
@@ -265,6 +267,8 @@
        page hosts open most, so a requirement that will take a listing
        down should not be visible only somewhere else. -->
   <div id="complianceNotice" style="display:none;"></div>
+
+  <div id="earnArya"></div>
 
   <h2 class="section-heading">Your Performance</h2>
   <div id="analyticsContainer">
@@ -405,6 +409,49 @@
   // `period` is 'YYYY-MM', 'YYYY', or null for the most recent bookings.
   // The server sends exactly that period when asked, which is what stops
   // this table disagreeing with the charts above it.
+  // Arya on Earnings (owner, 25 Nov 2026: "introduce Arya in Earnings"):
+  // this month against last month, what is booked ahead, and one thing to
+  // try next. Built from the bookings this page already has.
+  function renderEarnArya(data){
+    const box = document.getElementById('earnArya'); const A = window.AervaAryaHost;
+    if(!box || !A) return;
+    const bk = (data.bookings || []).filter(b => String(b.status) === 'paid');
+    const day = (d) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); return isNaN(x) ? null : x; };
+    const now = new Date(); now.setHours(0, 0, 0, 0);
+    const m0 = new Date(now.getFullYear(), now.getMonth(), 1), m1 = new Date(now.getFullYear(), now.getMonth() + 1, 1), mPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const pay = (b) => Number(IS_COHOST ? (b.share || b.cohost_share || 0) : (b.payout_amount || 0)) || 0;
+    const sumIn = (a, b) => bk.filter(x => { const d = day(x.arrival); return d && d >= a && d < b; }).reduce((t, x) => t + pay(x), 0);
+    const thisM = sumIn(m0, m1), lastM = sumIn(mPrev, m0);
+    const ahead = bk.filter(x => { const d = day(x.arrival); return d && d > now && d <= new Date(now.getTime() + 30 * 864e5); });
+    const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
+    const mName = (d) => d.toLocaleDateString('en-IN', { month: 'long' });
+    const lines = [];
+    let title;
+    if(thisM > 0 && lastM > 0 && thisM >= lastM) title = `Nice work: ${inr(thisM)} from stays in ${mName(m0)}, up from ${inr(lastM)} in ${mName(mPrev)}.`;
+    else if(thisM > 0) title = `${inr(thisM)} from stays in ${mName(m0)} so far.`;
+    else title = `No stays in ${mName(m0)} yet. Let's change that.`;
+    if(ahead.length) lines.push(`${ahead.length} stay${ahead.length === 1 ? '' : 's'} booked in the next 30 days, worth ${A.esc(inr(ahead.reduce((t, x) => t + pay(x), 0)))} to you.`);
+    else lines.push('Nothing is booked for the next 30 days yet.');
+    const lw = A.longWeekends(90, 1)[0];
+    if(lw) lines.push(`Next long weekend: <b>${A.esc(lw.name)}</b>, ${A.esc(A.range(lw))}. Guests plan these early, so an offer now gives them a reason to pick your home.`);
+    else if(!ahead.length) lines.push('A last-minute offer on the next few nights is a quick way to fill the gap.');
+    lines.push('Each booking’s payout and when it is due is in Payout details.');
+    const acts = (IS_COHOST ? '' : `<a href="host-dashboard.html">Add an offer<small>Manage collection → Offers</small></a>`)
+      + `<a href="host-payouts.html">Payout details<small>What is due and when</small></a>`;
+    box.innerHTML = A.card({ title: A.esc(title), lines, actions: acts });
+    // How the host's own changes did (_arya-review.js).
+    fetch(API_BASE + '/api/host-listings?aryaReviews=1', { headers: { 'Authorization': 'Bearer ' + sessionToken } })
+      .then(r => r.ok ? r.json() : null).then(d => {
+        const ch = (d && d.changes) || []; if(!ch.length) return;
+        const done = ch.filter(c => c.reviewed).slice(0, 3), wait = ch.filter(c => !c.reviewed).slice(0, 2);
+        const when = (v) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const more = done.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(c.summary)} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`)
+          .concat(wait.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(c.summary)}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`));
+        const body = box.querySelector('.arya-host-body'); if(!body) return;
+        body.insertAdjacentHTML('beforeend', `<div class="arya-host-follow"><p class="arya-host-k">How your changes did</p>${more.map(l => `<p>${l}</p>`).join('')}</div>`);
+      }).catch(() => {});
+  }
+
   async function loadEarnings(period){
     const container = document.getElementById('bookingsContainer');
     try{
@@ -424,6 +471,7 @@
       bookingsMeta = data.bookingsMeta || { period: period || null, truncated: false };
       loadedPeriod = bookingsMeta.period || null;
       renderBookings();
+      if(!period){ try{ renderEarnArya(data); }catch(e){ console.error('arya', e); } }
     }catch(err){
       console.error('earnings load failed:', err);
       container.innerHTML = '<p class="empty">Could not load your bookings. Please refresh.</p>';

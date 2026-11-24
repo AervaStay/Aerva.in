@@ -2591,6 +2591,39 @@ module.exports = async (req, res) => {
     // x-admin-secret auth already checked above — a scheduled job sends
     // that header the same way a manual admin action would, no separate
     // secret mechanism needed.
+    // POST { complianceDecision: { flagId, action: 'block'|'extend'|'dismiss'|'unblock', note } }
+    // A super admin decides each flag (owner, 25 Nov 2026: "Flag them only
+    // and then super admin can take action").
+    if (req.body && req.body.complianceDecision) {
+      if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can act on a compliance flag.' });
+      const { flagId, action, note } = req.body.complianceDecision;
+      const f = (await sql`SELECT cf.*, l.status AS listing_status FROM compliance_flags cf JOIN listings l ON l.id = cf.listing_id WHERE cf.id = ${Number(flagId) || 0}`)[0];
+      if (!f) return res.status(404).json({ error: 'Flag not found.' });
+      const why = String(note || '').trim().slice(0, 500);
+      try {
+        if (action === 'block') {
+          if (f.listing_status === 'approved') {
+            await sql`UPDATE listings SET status = 'blocked', admin_status_reason = ${f.message}, status_before_compliance_block = ${f.listing_status} WHERE id = ${f.listing_id}`;
+          }
+          await sql`UPDATE compliance_flags SET auto_blocked = TRUE WHERE id = ${f.id}`;
+        } else if (action === 'unblock') {
+          await sql`UPDATE listings SET status = COALESCE(status_before_compliance_block, 'approved'), status_before_compliance_block = NULL WHERE id = ${f.listing_id} AND status = 'blocked'`;
+          await sql`UPDATE compliance_flags SET auto_blocked = FALSE, deadline = GREATEST(deadline, now() + interval '7 days') WHERE id = ${f.id}`;
+        } else if (action === 'extend') {
+          await sql`UPDATE compliance_flags SET deadline = GREATEST(deadline, now()) + interval '7 days' WHERE id = ${f.id}`;
+        } else if (action === 'dismiss') {
+          if (!why) return res.status(400).json({ error: 'Say why it is dismissed.' });
+          await sql`UPDATE compliance_flags SET resolved_at = now() WHERE id = ${f.id}`;
+          if (f.auto_blocked) await sql`UPDATE listings SET status = COALESCE(status_before_compliance_block, 'approved'), status_before_compliance_block = NULL WHERE id = ${f.listing_id} AND status = 'blocked'`;
+        } else return res.status(400).json({ error: 'Choose block, extend, unblock or dismiss.' });
+        await logAudit(sql, { action: 'compliance_decision', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR, targetType: 'listing', targetId: f.listing_id,
+          metadata: { flagId: f.id, decision: action, note: why || null, requirement: f.requirement_key }, ...ADMIN_AUDIT });
+        return res.status(200).json({ success: true });
+      } catch (err) {
+        console.error('complianceDecision failed:', err);
+        return res.status(500).json({ error: 'Could not save this decision right now.' });
+      }
+    }
     if (req.body && req.body.enforceCompliance === true) {
       try {
         // Shared with the daily job in get-listings.js — one implementation,
@@ -3578,7 +3611,12 @@ module.exports = async (req, res) => {
         WHERE cf.resolved_at IS NULL
         ORDER BY cf.deadline ASC
       `;
-      return res.status(200).json({ flags });
+      const C = require('./_compliance');
+      const out = flags.map(f => Object.assign({}, f, C.issueOf(f)));
+      // What is not done, in one line per requirement.
+      const byKey = {};
+      out.forEach(f => { const k = f.issue; const r = byKey[k] || (byKey[k] = { issue: k, open: 0, overdue: 0, blocked: 0 }); r.open++; if (f.overdue && !f.auto_blocked) r.overdue++; if (f.auto_blocked) r.blocked++; });
+      return res.status(200).json({ flags: out, summary: Object.values(byKey), superAdmin: await isSuperNow() });
     } catch (err) {
       console.error('get-pending-listings (complianceFlags) error:', err);
       return res.status(500).json({ error: 'Could not fetch compliance flags: ' + (err.message || 'unknown error') });
@@ -3599,6 +3637,27 @@ module.exports = async (req, res) => {
   // (Wikipedia and Wikivoyage) for cities whose homes went live before it
   // was saved on approval. Admin only (no tab grants it). Call again while
   // "left" is above 0.
+  // GET ?aryaReviewWindow=1 / POST { aryaReviewMinutes } — how long Arya
+  // waits before telling a host how a change did (_arya-review.js). Short
+  // while testing; 43200 minutes is one month.
+  // GET ?behaviour=1&days=30 — Admin → Guest behaviour (_behaviour.js).
+  if (req.method === 'GET' && req.query.behaviour === '1') {
+    try { return res.status(200).json(await require('./_behaviour').report(sql, { days: Number(req.query.days) || 30 })); }
+    catch (err) { console.error('behaviour report failed:', err); return res.status(500).json({ error: 'Could not build the report right now.' }); }
+  }
+  if (req.method === 'GET' && req.query.aryaReviewWindow === '1') {
+    const AR = require('./_arya-review');
+    const m = await AR.windowMinutes(sql);
+    let recent = [];
+    try { recent = await sql`SELECT c.id, l.property_name, c.summary, c.changed_at, c.review_due_at, c.reviewed_at, c.result, c.window_minutes, c.kinds
+                             FROM arya_changes c JOIN listings l ON l.id = c.listing_id ORDER BY c.changed_at DESC LIMIT 15`; } catch (e) { recent = []; }
+    return res.status(200).json({ minutes: m, text: AR.windowText(m), recent: recent.map(c => ({ id: c.id, listing: c.property_name, summary: c.summary, changedAt: c.changed_at, dueAt: c.review_due_at,
+      reviewed: !!c.reviewed_at, ...(c.reviewed_at ? AR.verdict(c) : {}) })) });
+  }
+  if (req.method === 'POST' && req.body && req.body.aryaReviewMinutes != null) {
+    try { const AR = require('./_arya-review'); const m = await AR.setWindowMinutes(sql, req.body.aryaReviewMinutes); return res.status(200).json({ minutes: m, text: AR.windowText(m) }); }
+    catch (err) { console.error('aryaReviewMinutes failed:', err); return res.status(500).json({ error: 'Could not save this right now.' }); }
+  }
   if (req.method === 'POST' && req.body && req.body.fillCityGuides) {
     try { return res.status(200).json(await require('./_city-guide').fillMissing(sql, { deadlineMs: 45000 })); }
     catch (err) { console.error('fillCityGuides failed:', err); return res.status(500).json({ error: 'Could not save city information right now.' }); }

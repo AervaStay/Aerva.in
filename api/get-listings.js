@@ -686,6 +686,13 @@ const JOBS = [
     run: (c) => require('./_checkin-promise').runJob(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'payouts', label: 'Payouts (5 PM on the day after check-in; retries every 4 hours; payout and refund status)', everyMinutes: 5,
     run: (c) => runAutoPayouts(c.sql, { deadlineMs: Math.min(4000, c.remainingMs), razorpay: razorpayClient() }) },
+  // Arya's follow-up on host changes (_arya-review.js): notices price, offer,
+  // photo and detail changes, and compares bookings before and after once
+  // the review window (Admin) has passed.
+  { name: 'arya_review', label: 'Arya: notice host changes (price, offers, photos, details) and compare bookings before and after', everyMinutes: 5,
+    run: (c) => require('./_arya-review').run(c.sql, { deadlineMs: Math.min(3000, c.remainingMs) }) },
+  { name: 'behaviour_cleanup', label: 'Guest behaviour: delete page events older than 400 days', everyMinutes: 1440,
+    run: async (c) => { try { const r = await c.sql`DELETE FROM site_events WHERE at < now() - interval '400 days'`; return { deleted: r.count || 0 }; } catch (e) { return { notReady: true }; } } },
   { name: 'template_messages', label: 'Scheduled message templates', everyMinutes: 5,
     run: (c) => sendScheduledTemplates(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   // Bank accounts being checked by penny drop: results from RazorpayX (_bank-check.js).
@@ -759,7 +766,7 @@ const JOBS = [
   // starving every other job on this one.
   { name: 'calendar_sync', label: 'Sync external calendars (Airbnb, Booking.com, Agoda…)', everyMinutes: 5, heavy: true, lockMinutes: 4,
     run: (c) => syncStaleFeeds(c.sql, decryptField, { maxAgeMinutes: 5, deadlineMs: Math.min(5000, c.remainingMs), limit: 40 }) },
-  { name: 'daily_reviews_compliance_tiers', label: 'Review prompts, compliance deadlines, host/guest standing', dailyAtHour: 3, heavy: true, lockMinutes: 15,
+  { name: 'daily_reviews_compliance_tiers', label: 'Review prompts, compliance flags (flag only: a super admin decides), host/guest standing', dailyAtHour: 3, heavy: true, lockMinutes: 15,
     run: async (c) => { const r = await runReviewSweep(c.sql, { forceTierSnapshot: c.forceTierSnapshot }); if (r.status >= 400) throw new Error(r.body.error || 'failed'); return r.body; } },
   { name: 'currency_rates', label: 'Refresh currency display rates', dailyAtHour: 3, heavy: true,
     run: (c) => refreshCurrencyRates(c.sql) },
@@ -912,7 +919,9 @@ async function runReviewSweep(sql, opts = {}) {
     let complianceScan = null;
     try {
       complianceScan = await runAllComplianceScans(sql);
-      compliance = await enforceComplianceDeadlines(sql, logAudit);
+      // Flag only (owner, 25 Nov 2026): overdue listings are listed for a
+      // super admin to decide; nothing is blocked here any more.
+      compliance = await require('./_compliance').overdueComplianceFlags(sql);
     } catch (err) {
       console.error('compliance run failed (non-fatal):', err);
     }
@@ -923,7 +932,7 @@ async function runReviewSweep(sql, opts = {}) {
       publishedLapsed: lapsedListing.length + lapsedGuest.length,
       prompted: promptedCount,
       complianceFlagged: complianceScan ? complianceScan.reduce((a, r) => a + (r.flagged || 0), 0) : null,
-      complianceBlocked: compliance ? compliance.blocked : null,
+      complianceOverdue: compliance ? compliance.overdue : null,   // waiting for a super admin (flag only)
       nextReview: nextReviewDate(new Date(), 'quarterly')
     };
 
@@ -1326,6 +1335,33 @@ module.exports = async (req, res) => {
     return res.status(200).json(out);
   }
 
+
+  // ---- What guests do (Admin → Guest behaviour, _behaviour.js) ----
+  // POST ?track=1 { sid, events: [{ kind, listingId, city, data }] } — from
+  // the page, in small batches. Anonymous by default; the account id is
+  // added only when the page is signed in. Never blocks anything: any
+  // problem answers 204 and the events are dropped.
+  if (req.method === 'POST' && req.query.track === '1') {
+    try {
+      const b = req.body || {};
+      const sid = String(b.sid || '').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+      const evs = Array.isArray(b.events) ? b.events.slice(0, 40) : [];
+      const KINDS = ['visit', 'search', 'view', 'compare', 'wishlist', 'map', 'checkout', 'paid', 'filter', 'photos', 'dates', 'share'];
+      if (sid.length >= 8 && evs.length) {
+        let gid = null;
+        try { const auth = String(req.headers['authorization'] || ''); const p = auth.startsWith('Bearer ') ? verifyToken(auth.slice(7)) : null; if (p && p.action === 'guest-session') gid = Number(p.listingId) || null; } catch (e) { gid = null; }
+        const clean = (v, n) => v == null ? null : String(v).slice(0, n);
+        for (const e of evs) {
+          if (!e || !KINDS.includes(e.kind)) continue;
+          let data = e.data && typeof e.data === 'object' ? e.data : null;
+          if (data) { const j = JSON.stringify(data); data = j.length > 1500 ? null : JSON.parse(j); }
+          await sql`INSERT INTO site_events (sid, guest_id, kind, listing_id, city, data)
+                    VALUES (${sid}, ${gid}, ${e.kind}, ${Number(e.listingId) || null}, ${clean(e.city, 80)}, ${data ? JSON.stringify(data) : null}::jsonb)`;
+        }
+      }
+    } catch (err) { /* behaviour is best effort */ }
+    return res.status(204).end();
+  }
 
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
@@ -2261,7 +2297,8 @@ module.exports = async (req, res) => {
         -- the host's extra-guest terms (2026-11-11-04); missing = 2 guests, ₹1,500 per extra guest per night
         COALESCE((to_jsonb(listings)->>'included_guests')::int, 2) AS included_guests,
         COALESCE((to_jsonb(listings)->>'extra_guest_fee')::int, 1500) AS extra_guest_fee,
-        COALESCE((to_jsonb(listings)->>'same_day_until')::int, 24) AS same_day_until
+        COALESCE((to_jsonb(listings)->>'same_day_until')::int, 24) AS same_day_until,
+        to_jsonb(listings)->'delivery_info' AS delivery_info
       FROM listings
       WHERE status = 'approved' AND listing_type = 'stay'
         AND (${effectiveCityFilter}::text IS NULL OR city ILIKE ${effectiveCityFilter} OR area ILIKE ${effectiveCityFilter})

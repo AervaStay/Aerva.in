@@ -27,6 +27,7 @@ const COMPLIANCE_DEADLINE_DAYS = 15;
 const COMPLIANCE_CHECKS = {
   max_guests_required: {
     label: 'Max Guests is missing',
+    notDone: (f) => `The host has not set "Max Guests" on ${f.property_name || 'this listing'}: guests cannot see how many people it sleeps, and group bookings cannot be checked against it.`,
     message: 'Please set a valid "Max Guests" value for this listing from Manage listing — this is now required for every non-Resort stay.',
     deadlineDays: COMPLIANCE_DEADLINE_DAYS,
     // Finds every listing across the platform currently failing this
@@ -163,7 +164,7 @@ async function emailHostAboutFlag(listing, check, deadline) {
       <div style="font-family:sans-serif; max-width:520px;">
         <h2 style="font-family:Georgia,serif;">Action needed on ${esc(listing.property_name)}</h2>
         <p>${esc(check.message)}</p>
-        <p><strong>Please do this by ${esc(due)}.</strong> If it is still outstanding after that, the listing is taken off Aerva automatically until it is fixed. Bookings already confirmed are not affected.</p>
+        <p><strong>Please do this by ${esc(due)}.</strong> If it is still outstanding after that, Aerva may pause the listing until it is fixed. Bookings already confirmed are not affected.</p>
         <p><a href="https://aerva.in/host-dashboard.html" style="color:#8a6c39;">Open your dashboard</a></p>
         <p style="font-size:12px; opacity:0.6; margin-top:24px;">${helpLine({ category: 'listing_photos', listing: listing.id }, 'Questions?')}</p>
       </div>`;
@@ -260,7 +261,33 @@ async function enforceComplianceDeadlines(sql, logAudit) {
   return result;
 }
 
+// FLAG ONLY (owner, 25 Nov 2026: "Flag them only and then super admin can
+// take action but provide an issue"). Nothing is taken down on its own any
+// more: the daily job only lists what is overdue, and a super admin
+// decides each one (block, give more time, or dismiss) in Admin →
+// Compliance, with the issue written out. enforceComplianceDeadlines stays
+// for the old button and is no longer called by the job.
+async function overdueComplianceFlags(sql) {
+  const rows = await sql`
+    SELECT cf.id, cf.listing_id, cf.requirement_key, cf.deadline, l.property_name
+    FROM compliance_flags cf JOIN listings l ON l.id = cf.listing_id
+    WHERE cf.resolved_at IS NULL AND cf.deadline < now() AND cf.auto_blocked = FALSE`;
+  return { overdue: rows.length, listings: rows.slice(0, 20).map(r => r.property_name) };
+}
+// The issue in plain words, and what is not done yet, for one flag.
+function issueOf(flag) {
+  const check = COMPLIANCE_CHECKS[flag.requirement_key] || {};
+  const days = Math.ceil((new Date(flag.deadline).getTime() - Date.now()) / 864e5);
+  return {
+    issue: check.label || flag.requirement_key,
+    notDone: check.notDone ? check.notDone(flag) : (flag.message || ''),
+    due: days >= 0 ? `${days} day${days === 1 ? '' : 's'} left to fix` : `${-days} day${days === -1 ? '' : 's'} overdue`,
+    overdue: days < 0
+  };
+}
+
 module.exports = {
+  overdueComplianceFlags, issueOf,
   COMPLIANCE_CHECKS, COMPLIANCE_DEADLINE_DAYS, resolveSatisfiedComplianceFlags,
   hasOpenFlag, openFlagsForHost, emailHostAboutFlag, enforceComplianceDeadlines,
   runComplianceScan, runAllComplianceScans
