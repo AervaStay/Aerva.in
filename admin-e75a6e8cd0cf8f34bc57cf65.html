@@ -714,6 +714,37 @@
     border-radius:8px; margin-bottom:12px; font-size:14px; }
   .occ-swatch{ display:inline-block; width:14px; height:14px; border-radius:50%;
     vertical-align:-2px; margin-left:6px; border:1px solid rgba(28,26,23,0.2); }
+
+/* The conversation with the assistant, the person's words first (24 Nov 2026). */
+.sup-talk{ border:1px solid #e3ddd2; border-radius:12px; background:#fff; padding:14px 16px; margin:10px 0 14px; }
+.sup-talk-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+.sup-talk-head strong{ display:block; font-size:15px; }
+.sup-talk-toggle{ background:none; border:1px solid #c9bfae; border-radius:999px; padding:5px 12px; font:inherit; font-size:12.5px; cursor:pointer; }
+.sup-talk-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:12px; }
+.sup-talk-said{ position:relative; background:#f6f1ea; border-left:4px solid #1c1a17; border-radius:0 10px 10px 0; padding:10px 14px 10px 40px; }
+.sup-talk-n{ position:absolute; left:10px; top:10px; width:20px; height:20px; border-radius:50%; background:#1c1a17; color:#fff; font-size:11px; font-weight:600; display:flex; align-items:center; justify-content:center; }
+.sup-talk-time{ display:block; font-size:11.5px; color:#6e675d; margin-bottom:2px; }
+.sup-talk-words{ font-size:16px; line-height:1.5; color:#1c1a17; font-weight:500; white-space:pre-wrap; }
+.sup-talk-mark{ background:#fde9b8; color:#1c1a17; padding:0 3px; border-radius:3px; font-weight:700; }
+.sup-talk-lost{ font-size:13.5px; color:#a3402f; font-style:italic; }
+.sup-talk-files{ margin-top:4px; }
+.sup-talk-ai{ margin:4px 0 0 40px; }
+.sup-talk-ai summary{ cursor:pointer; font-size:12.5px; color:#6e675d; list-style:none; }
+.sup-talk-ai summary::before{ content:'▸ '; }
+.sup-talk-ai[open] summary::before{ content:'▾ '; }
+.sup-talk-ai-text{ font-size:13px; line-height:1.5; color:#5b554c; white-space:pre-wrap; border-left:2px solid #e3ddd2; padding:4px 0 4px 10px; margin-top:4px; }
+
+/* Refund a payment that did not count: the payments to choose from (24 Nov 2026). */
+.pp-lab{ font-size:13px; font-weight:600; margin-bottom:4px; }
+.pp-owed{ align-items:flex-start; padding:8px 10px; border:1px solid #e3ddd2; border-radius:8px; margin:4px 0; }
+.pp-owed small{ color:#6e675d; }
+
+/* Refunded by hand but still booked (24 Nov 2026). */
+.mn-flagged{ border:2px solid #a3402f; background:#fbefec; border-radius:12px; padding:14px 16px; margin:0 0 14px; }
+.mn-flagged > strong{ color:#a3402f; font-size:15px; }
+.mn-flagged p{ margin:6px 0; font-size:13.5px; }
+.mn-flagged ul{ list-style:none; padding:0; margin:8px 0 0; display:flex; flex-direction:column; gap:8px; }
+.mn-flagged li{ display:flex; justify-content:space-between; align-items:center; gap:12px; background:#fff; border:1px solid #e9cfc8; border-radius:8px; padding:8px 12px; }
 </style>
 <!-- Free OpenStreetMap/Leaflet embed, no API key or billing needed — same
      approach already used on manage-listing.html — so an admin can see
@@ -1136,6 +1167,8 @@
       <button type="button" class="approve-btn mn-quiet" onclick="mnDownload()">Download CSV</button>
     </div>
     <div class="mn-bar mn-bar-2"><span class="mn-chips" id="mnStateChips"></span></div>
+    <!-- Refunded by hand in Razorpay but still booked (24 Nov 2026): on top, whatever the filters, until cleared. -->
+    <div id="mnFlagged" class="mn-flagged" hidden></div>
     <div class="mn-figs" id="mnFigs"></div>
     <div id="mnList"><p style="opacity:0.6;">Loading…</p></div>
     <div id="mnMore" style="margin-top:14px;"></div>
@@ -2353,11 +2386,34 @@
       mnState.rows = before ? mnState.rows.concat(d.rows || []) : (d.rows || []);
       mnState.nextBefore = d.more ? d.nextBefore : null;
       mnFigures(d.totals || {}, d.skipped || []);
+      if(!before) mnDrawFlagged(d.flagged || []);
       mnDraw();
     }catch(e){ box.innerHTML = '<p>' + escAdmin(e.message) + '</p>'; }
     mnState.loading = false;
   }
   window.loadTransactions = loadTransactions;
+
+  function mnDrawFlagged(list){
+    const box = document.getElementById('mnFlagged');
+    if(!box) return;
+    if(!list.length){ box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `<strong>Refunded by hand in Razorpay — but the booking still stands (${list.length})</strong>
+      <p>Aerva will not refund these payments again and has not cancelled anything. Decide each one — cancel the stay, or treat the refund as goodwill — then clear it here.</p>
+      <ul>${list.map(f => `<li><span><strong>${mnInr(f.amount)}</strong> · ${escAdmin(f.refundId)} on ${escAdmin(f.paymentId)}${f.refundedAt ? ' · ' + escAdmin(new Date(f.refundedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) : ''}<br><small>${escAdmin(f.bookings || '')}</small></span>
+        <button type="button" class="lk-btn" data-flag-clear="${escAdmin(f.refundId)}">Dealt with — clear</button></li>`).join('')}</ul>
+      <p class="lk-msg" id="mnFlagMsg"></p>`;
+    box.querySelectorAll('[data-flag-clear]').forEach(b => b.addEventListener('click', async () => {
+      if(!confirm('Clear this flag? Do it only once the booking has been cancelled, or it has been decided the stay goes ahead.')) return;
+      b.disabled = true;
+      try{
+        const r = await fetch(API_BASE + '/api/get-listings?refundFlagClear=' + encodeURIComponent(b.dataset.flagClear), { headers: authHeaders() });
+        const d = await r.json().catch(() => ({}));
+        if(!r.ok) throw new Error(d.error || 'Could not clear it.');
+        loadTransactions();
+      }catch(e){ document.getElementById('mnFlagMsg').textContent = e.message; b.disabled = false; }
+    }));
+  }
 
   function mnFigures(t, skipped){
     const box = document.getElementById('mnFigs');
@@ -4248,6 +4304,13 @@
       const thumbs = (list) => (Array.isArray(list) ? list : []).map((u, i) => /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(String(u))
         ? `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer" title="Open full size"><img src="${safeUrl(u)}" alt="Picture ${i + 1} they sent" style="width:120px; height:120px; object-fit:cover; border-radius:8px; border:1px solid #e3ddd2; margin:6px 8px 0 0;"></a>`
         : `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer" style="margin-right:10px;">File ${i + 1}</a>`).join('');
+      // THEIR WORDS FIRST (owner, 24 Nov 2026: "Hard to read. Can this be
+      // redesigned, so CR can understand what AI said and what customer
+      // said. Customer words are more important."). Each thing the person
+      // said is its own block, large, with what they sent and the codes and
+      // amounts in it picked out; the assistant's reply to it is folded
+      // underneath, one click away.
+      if(m.via === 'chat-transcript' && Array.isArray(m.lines) && m.lines.length) return supTalkHtml(m, thumbs);
       if(m.via === 'chat-transcript') return `<div class="sup-msg user sup-transcript"><strong>Conversation with the assistant</strong> <span class="tds-sub">before the request was raised · ${escAdmin(supDate(m.created_at))}</span>
         <div class="sup-msg-body">${escAdmin(m.body)}</div>${(m.attachments || []).length ? `<div><strong style="font-size:12.5px;">What they sent (${m.attachments.length})</strong><div>${thumbs(m.attachments)}</div></div>` : ''}</div>`;
       const via = m.via === 'chat' ? ' <span class="sup-flag sup-wa">Chat</span>' : '';
@@ -4255,6 +4318,39 @@
         <div class="sup-msg-body">${escAdmin(m.body)}</div>${(m.attachments || []).length ? '<div>' + thumbs(m.attachments) + '</div>' : ''}</div>`;
     }).join('');
     return msgs;
+  }
+  // The conversation with the assistant, the person's words first.
+  function supTalkHtml(m, thumbs){
+    const t = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+    // Codes, amounts and payment ids in what they said, picked out.
+    const marked = (text) => escAdmin(text).replace(/(₹\s?[\d,]+(?:\.\d+)?|\bRs\.?\s?[\d,]+|\b\d{8}\b|\bpay_[A-Za-z0-9]{8,}\b|\border_[A-Za-z0-9]{8,}\b|\bSR-\d{6,}\b)/g, '<mark class="sup-talk-mark">$1</mark>');
+    const turns = [];
+    m.lines.forEach(l => {
+      if(l.who === 'person' || !turns.length) turns.push({ said: l.who === 'person' ? l : null, replies: l.who === 'person' ? [] : [l] });
+      else turns[turns.length - 1].replies.push(l);
+    });
+    const said = turns.filter(x => x.said).length;
+    const items = turns.map((x, i) => {
+      const p = x.said;
+      const words = p ? (p.text && p.text !== '…' ? `<div class="sup-talk-words">${marked(p.text)}</div>` : '') : '';
+      const files = p && (p.files || []).length ? `<div class="sup-talk-files">${thumbs(p.files)}</div>` : '';
+      const lost = p && !words && !files ? `<div class="sup-talk-lost">Sent a picture or file here, but it was not saved (sent before the 24 Nov fix). Ask them to send it again.</div>` : '';
+      const replies = x.replies.length ? `<details class="sup-talk-ai"><summary>The assistant replied${x.replies.length > 1 ? ' (' + x.replies.length + ')' : ''}</summary>${x.replies.map(r => `<div class="sup-talk-ai-text"><span class="sup-talk-time">${escAdmin(t(r.at))}</span>${escAdmin(r.text)}</div>`).join('')}</details>` : '';
+      return `<li class="sup-talk-turn">${p ? `<div class="sup-talk-said"><span class="sup-talk-n">${turns.slice(0, i + 1).filter(y => y.said).length}</span><span class="sup-talk-time">${escAdmin(t(p.at))}</span>${words}${files}${lost}</div>` : ''}${replies}</li>`;
+    }).join('');
+    return `<div class="sup-talk">
+      <div class="sup-talk-head"><div><strong>What they told the assistant</strong>
+        <span class="tds-sub">${said} message${said === 1 ? '' : 's'} before the request was raised · ${escAdmin(supDate(m.created_at))}</span></div>
+        <button type="button" class="sup-talk-toggle" onclick="supTalkToggle(this)">Show the assistant's replies</button></div>
+      <ol class="sup-talk-list">${items}</ol>
+    </div>`;
+  }
+  function supTalkToggle(btn){
+    const box = btn.closest('.sup-talk'); const all = box.querySelectorAll('details.sup-talk-ai');
+    const open = btn.dataset.open !== '1';
+    all.forEach(d => { d.open = open; });
+    btn.dataset.open = open ? '1' : '0';
+    btn.textContent = open ? "Hide the assistant's replies" : "Show the assistant's replies";
   }
   // What changed since the last draw: new messages, notes, status.
   function supSignature(d){
@@ -4371,6 +4467,7 @@
     // super admin's gate.
     if(typeof mountPropose === 'function' && (t.order_id || t.listing_id || t.guest_id)) {
       mountPropose(document.getElementById('supPropose'), { ticketId: t.id, orderId: t.order_id || null,
+        owedBack: t.owed_back || [], owedGuestId: t.guest_id || null,
         listingId: t.order_id ? null : (t.listing_id || null), guestId: t.order_id || t.listing_id ? null : (t.guest_id || null),
         // The three flags the new actions are offered on. Each is a real
         // state on the booking, so an action a CR cannot use is never on
@@ -6898,7 +6995,8 @@ const KIND_LABEL = { cancel_refund: 'Cancel the booking with a refund', partial_
   escalate_admin: 'Send this to a super admin',
   hold_host_payouts: 'Hold this host\u2019s payouts after a finding', free_host_payouts: 'Lift the hold on this host\u2019s payouts',
   report_guest: 'Report the guest', report_host: 'Report the host', block_guest_listing: 'Block the guest from this listing',
-  decline: 'Turn the request down (nothing is paid or changed)' };
+  decline: 'Turn the request down (nothing is paid or changed)',
+  refund_payment: 'Refund a payment that did not count' };
 // Turning a request down: the ground goes on the case record, and picking
 // one fills in what the person is told, to be edited to the case
 // (owner, 12 Nov 2026 — "it can be no changes can be done per the policy").
@@ -6936,7 +7034,11 @@ function mountPropose(el, ctx){
     : ctx.listingId ? ['report_host', 'block_guest_listing', 'unblock_listing'] : [])
     // Turning the request down is an outcome too, and it goes through the
     // same approval (owner, 12 Nov 2026). Only from a request.
-    .concat(ctx.ticketId ? ['escalate_admin', 'decline'] : []);
+    .concat(ctx.ticketId ? ['escalate_admin', 'decline'] : [])
+    // Money this person paid that no booking carries — a group payment
+    // that did not count — offered whatever the request is attached to
+    // (owner, 24 Nov 2026: "CR wants to propose a refund").
+    .concat((ctx.owedBack || []).length ? ['refund_payment'] : []);
   if(!kinds.length){ el.innerHTML = ''; return; }
   // WHOSE PROBLEM IS THIS (owner, 22 Nov 2026, on a host-raised request
   // showing "Report the guest" as the chosen action).
@@ -6951,7 +7053,7 @@ function mountPropose(el, ctx){
     ? ['release_payout', 'free_host_payouts', 'unblock_listing', 'ask_host', 'hold_host_payouts',
        'unblock_guest_listing', 'report_guest', 'block_guest_listing', 'cancel_refund', 'partial_refund', 'deposit_refund',
        'report_host', 'escalate_admin', 'decline']
-    : ['cancel_refund', 'partial_refund', 'deposit_refund', 'ask_host', 'report_host', 'unblock_guest_listing',
+    : ['refund_payment', 'cancel_refund', 'partial_refund', 'deposit_refund', 'ask_host', 'report_host', 'unblock_guest_listing',
        'release_payout', 'unblock_listing', 'hold_host_payouts', 'free_host_payouts',
        'report_guest', 'block_guest_listing', 'escalate_admin', 'decline'];
   kinds.sort((a, b) => {
@@ -6975,6 +7077,11 @@ function mountPropose(el, ctx){
       <span class="pp-f" data-for="deposit_refund"><label>Back to the guest (₹, of ${lkInr(b.deposit || 0)} deposit; the rest goes to the host)<input type="number" id="${id}dep" min="0" max="${Number(b.deposit) || 0}" value="${Number(b.deposit) || 0}"></label></span>
       ${!ctx.guestId && !ctx.orderId ? `<span class="pp-f" data-for="block_guest_listing"><label>Guest's email<input type="email" id="${id}ge" placeholder="guest@example.com"></label></span>` : ''}
       ${!ctx.listingId && !ctx.orderId ? `<span class="pp-f" data-for="block_guest_listing"><label>Listing ID<input type="number" id="${id}li" min="1"></label></span>` : ''}
+      ${(ctx.owedBack || []).length ? `<div class="pp-f lk-wide" data-for="refund_payment"><div class="pp-lab">Which payment goes back</div>${ctx.owedBack.map((o, i) => `<label class="lk-check pp-owed"><input type="radio" name="${id}ow" value="${lkEsc(o.source + ':' + o.id)}"${i === 0 ? ' checked' : ''}> <span><strong>${lkInr(o.amount)}</strong> · ${lkEsc(o.paymentId || '')} · ${lkEsc(o.at ? new Date(o.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '')}<br><small>${lkEsc(o.what)} — ${lkEsc(o.state)}${o.lastError ? ' (Razorpay said: ' + lkEsc(o.lastError) + ')' : ''}</small></span></label>`).join('')}
+        <div class="pp-lab" style="margin-top:10px;">How</div>
+        <label class="lk-check"><input type="radio" name="${id}how" value="razorpay" checked> Refund it in full through Razorpay when approved</label>
+        <label class="lk-check"><input type="radio" name="${id}how" value="by_hand"> It was already refunded by hand in the Razorpay Dashboard — Aerva finds the refund in Razorpay, records its id, and never refunds this payment again</label>
+      </div>` : ''}
       <span class="pp-f" data-for="hold_host_payouts"><label>How much to hold<select id="${id}hs">
         <option value="next">The payout due now and the next one — then payouts resume on their own</option>
         <option value="all">Every payout, on every listing, until somebody lifts it</option></select></label></span>
@@ -6994,7 +7101,7 @@ function mountPropose(el, ctx){
   const sel = document.getElementById(id + 'k');
   // Money needs a second person; nothing else does, for an admin
   // (owner, 12 Nov 2026).
-  const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'hold_host_payouts'];
+  const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'hold_host_payouts', 'refund_payment'];
   // A super admin counts as an admin here (owner, 14 Nov 2026: "Super admin
   // self-approves non-money actions too"). Before this the shortcut read
   // only the role, so a super admin whose role was reviewer or agent was
@@ -7047,6 +7154,12 @@ function mountPropose(el, ctx){
     const params = { orderId: ctx.orderId || null, guestId: ctx.guestId || null, listingId: ctx.listingId || (v('li') ? Number(v('li')) : null) };
     if(kind === 'cancel_refund') Object.assign(params, { refundPercent: Number(v('pct')), refundFee: c('fee'), feeReason: c('fee') ? v('fw') : '', countAgainstHost: c('host') });
     if(kind === 'partial_refund') Object.assign(params, { amount: Number(v('amt')), hostPays: c('hp') });
+    if(kind === 'refund_payment'){
+      const pick = el.querySelector(`input[name="${id}ow"]:checked`), how = el.querySelector(`input[name="${id}how"]:checked`);
+      if(!pick){ m.className = 'lk-msg is-err'; m.textContent = 'Choose the payment that goes back.'; return; }
+      const [source, sourceId] = pick.value.split(':');
+      Object.assign(params, { guestId: ctx.owedGuestId || ctx.guestId || null, source, sourceId: Number(sourceId), how: how ? how.value : 'razorpay' });
+    }
     if(kind === 'deposit_refund') Object.assign(params, { amount: v('dep') === '' ? null : Number(v('dep')) });
     if(kind === 'block_guest_listing' && v('ge')) params.guestEmail = v('ge');
     // The two that carry words somebody will read: checked here as well as

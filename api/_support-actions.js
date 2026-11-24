@@ -56,7 +56,13 @@ const KINDS = {
   report_guest: 'Report the guest',
   report_host: 'Report the host',
   block_guest_listing: 'Block the guest from this listing',
-  decline: 'Turn the request down (nothing is paid or changed)'
+  decline: 'Turn the request down (nothing is paid or changed)',
+  // Owner, 24 Nov 2026: "CR wants to propose a refund. There is no action
+  // that reflects it." Every refund above hangs on a booking; a payment
+  // Aerva took that never became part of one — a group payment that did
+  // not count, a payment held for an ID check — had no way to be given
+  // back from a request.
+  refund_payment: 'Refund a payment that did not count'
 };
 
 // Why a request is turned down. The agent picks one and the wording is
@@ -76,7 +82,7 @@ const KINDS = {
 // the payout then goes out through the ordinary run with its ordinary
 // checks. The difference matters: one hands money over now, the other
 // lets the normal machinery do it.
-const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout',
+const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'refund_payment',
   // Keeping a host's money back is a decision about their money, so a
   // reviewer sees it and a super admin signs it off, like a refund.
   //
@@ -467,6 +473,38 @@ async function summarise(sql, { ticketId, orderId, reason, kind }) {
 
 // ---------------------------------------------------------------- proposing
 
+// PAYMENTS OWED BACK THAT NO BOOKING CARRIES (refund_payment). Money a
+// person paid Aerva that did not become part of a booking and has not gone
+// back yet: a group payment that did not count, a payment held for an ID
+// check that was never confirmed. Refunds that are already on their way or
+// done are not listed.
+async function owedBack(sql, guestId) {
+  if (!guestId) return [];
+  const out = [];
+  const claims = await soft(sql`
+    SELECT c.id, c.amount, c.razorpay_payment_id AS pid, COALESCE(c.paid_at, c.created_at) AS at, c.status, c.refund_status, c.refund_amount,
+           c.refund_reason, c.failed_reason, l.property_name
+    FROM group_claims c JOIN group_bookings g ON g.id = c.group_id LEFT JOIN listings l ON l.id = g.listing_id
+    WHERE c.guest_id = ${guestId} AND c.razorpay_payment_id IS NOT NULL AND c.status IN ('rejected', 'failed', 'released')
+      AND COALESCE(c.refund_status, '') NOT IN ('processed', 'pending')
+    ORDER BY c.id DESC LIMIT 20`);
+  for (const c of claims) out.push({ source: 'group_claim', id: Number(c.id), paymentId: c.pid, at: c.at,
+    amount: c.refund_amount ? Math.round(Number(c.refund_amount)) / 100 : Number(c.amount),
+    what: `Group payment that did not count${c.property_name ? ' — ' + c.property_name : ''}`,
+    state: c.refund_status === 'failed' ? 'Refund failed' : c.refund_status === 'creating' ? 'Refund being made' : 'Not refunded yet',
+    lastError: c.refund_status === 'failed' ? String(c.refund_reason || '').split(' — ').pop().slice(0, 160) : null });
+  const holds = await soft(sql`
+    SELECT v.id, v.amount_paise, v.refund_amount, v.razorpay_payment_id AS pid, v.paid_at AS at, v.refund_status, v.refund_error
+    FROM verification_holds v
+    WHERE v.guest_id = ${guestId} AND v.status = 'refunded' AND COALESCE(v.refund_status, '') NOT IN ('processed', 'pending')
+    ORDER BY v.id DESC LIMIT 20`);
+  for (const v of holds) out.push({ source: 'verification_hold', id: Number(v.id), paymentId: v.pid, at: v.at,
+    amount: Math.round(Number(v.refund_amount || v.amount_paise) || 0) / 100,
+    what: 'Payment held for an ID check that was never confirmed',
+    state: v.refund_status === 'failed' ? 'Refund failed' : 'Not refunded yet', lastError: v.refund_error || null });
+  return out;
+}
+
 async function checkAndPreview(sql, kind, p) {
   const order = p.orderId ? (await sql`SELECT o.*, l.host_id, l.property_name FROM orders o LEFT JOIN listings l ON l.id = o.listing_id WHERE o.id = ${Number(p.orderId)}`)[0] : null;
   if (['cancel_refund', 'partial_refund', 'deposit_refund'].includes(kind) && !order) throw userError('Choose the booking.');
@@ -474,6 +512,11 @@ async function checkAndPreview(sql, kind, p) {
   // 14 Nov 2026) — refused here, at the point of proposing, so a
   // representative is told before they have promised a guest anything.
   // A deposit is a separate pot of money, so it is not caught by this.
+  // A payment refunded by hand in the Razorpay Dashboard is never refunded
+  // again (owner, 24 Nov 2026) — said here, before anyone is promised money.
+  if (['cancel_refund', 'partial_refund', 'deposit_refund'].includes(kind) && order && order.razorpay_payment_id) {
+    await require('./_refund-guard').stopIfRefundedByHand(sql, order.razorpay_payment_id);
+  }
   if (['cancel_refund', 'partial_refund'].includes(kind) && order) {
     const stop = await require('./_refunds').refuseSecondRefund(sql, order.id, { ticketId: p.ticketId || null, by: p.byEmail || null });
     if (stop) throw stop;
@@ -591,6 +634,19 @@ async function checkAndPreview(sql, kind, p) {
   // ---- Send it to a super admin ----
   // For a decision nobody below that level should take. It changes
   // nothing by itself; it moves the request and says why.
+  if (kind === 'refund_payment') {
+    const gid = Number(p.guestId) || null;
+    const list = await owedBack(sql, gid);
+    const item = list.find(x => x.source === p.source && Number(x.id) === Number(p.sourceId));
+    if (!item) throw userError('Choose the payment to refund. Only payments that did not count and have not gone back yet can be chosen.');
+    // By hand: Aerva finds the refund in Razorpay itself when this is
+    // approved (owner, 24 Nov 2026: "Aerva should check with Razorpay and
+    // collect refund information") — nobody types a refund id in.
+    const how = p.how === 'by_hand' ? 'by_hand' : 'razorpay';
+    if (how === 'razorpay') await require('./_refund-guard').stopIfRefundedByHand(sql, item.paymentId);
+    return { order: null, params: { guestId: gid, source: item.source, sourceId: item.id, paymentId: item.paymentId, amount: item.amount, how },
+             preview: { amount: item.amount, paymentId: item.paymentId, what: item.what, how, state: item.state, lastError: item.lastError } };
+  }
   if (kind === 'escalate_admin') {
     const why = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
     if (why.length < 15) throw userError('Write why a super admin has to decide this.');
@@ -679,6 +735,10 @@ async function propose(sql, { kind, params = {}, reason, ticketId = null, admin,
   const dup = c.params.orderId ? (await sql`SELECT id, status FROM support_actions
                                             WHERE kind = ${kind} AND order_id = ${c.params.orderId}
                                               AND status IN ('pending', 'approving', 'awaiting_admin', 'returned')`)[0] : null;
+  const dupPay = kind === 'refund_payment' ? (await sql`SELECT id, status FROM support_actions
+                                            WHERE kind = 'refund_payment' AND params->>'paymentId' = ${String(c.params.paymentId)}
+                                              AND status IN ('pending', 'approving', 'awaiting_admin', 'returned')`)[0] : null;
+  if (dupPay) throw userError(`A refund of this payment is already proposed (#${dupPay.id}). Nothing more can be raised on it until that one is decided.`, 409);
   if (dup) {
     throw userError(dup.status === 'awaiting_admin'
       ? `This is already approved and waiting for a super admin (#${dup.id}). Nothing more can be raised on this booking until they decide.`
@@ -687,9 +747,14 @@ async function propose(sql, { kind, params = {}, reason, ticketId = null, admin,
       : `This is already waiting for approval (#${dup.id}).`, 409);
   }
   const summary = await summarise(sql, { ticketId: tid, orderId: c.params.orderId, reason: why, kind });
-  const row = (await sql`INSERT INTO support_actions (kind, ticket_id, order_id, guest_id, listing_id, params, reason, summary, preview, proposed_by, proposed_by_email)
+  const row = await sql`INSERT INTO support_actions (kind, ticket_id, order_id, guest_id, listing_id, params, reason, summary, preview, proposed_by, proposed_by_email)
     VALUES (${kind}, ${tid}, ${c.params.orderId || null}, ${c.params.guestId || (c.order ? c.order.guest_id : null) || null}, ${c.params.listingId || (c.order ? c.order.listing_id : null) || null},
-            ${JSON.stringify(c.params)}::jsonb, ${why}, ${summary}, ${JSON.stringify(c.preview)}::jsonb, ${admin.id}, ${admin.email}) RETURNING *`)[0];
+            ${JSON.stringify(c.params)}::jsonb, ${why}, ${summary}, ${JSON.stringify(c.preview)}::jsonb, ${admin.id}, ${admin.email}) RETURNING *`
+    .then(r => r[0])
+    .catch(err => {
+      if (err && err.code === '23514' && kind === 'refund_payment') throw userError('Apply the database update 2026-11-24-01-refund-payment-action (Admin → Database updates) first.', 503);
+      throw err;
+    });
   if (tid) await sql`INSERT INTO support_messages (ticket_id, sender, internal, admin_email, body) VALUES (${tid}, 'support', true, ${admin.email},
                       ${`Proposed for approval (#${row.id}): ${KINDS[kind]}. ${describe(kind, c.params, c.preview)} Reason: ${why}`})`;
   await logAudit(sql, { action: 'support_action_proposed', success: true, actorType: 'admin', ...audit, targetType: 'support_action', targetId: row.id,
@@ -708,6 +773,9 @@ async function propose(sql, { kind, params = {}, reason, ticketId = null, admin,
 function describe(kind, p, pv = {}) {
   if (kind === 'cancel_refund') return `${p.refundPercent}% of the booking price${p.refundFee ? ' plus Aerva’s service fee (exception — admin approval only; why: ' + (p.feeReason || '') + ')' : ''} — guest gets ${inr(pv.refundCash)}${pv.couponBack ? ' + ' + inr(pv.couponBack) + ' coupon' : ''}, host ${inr(pv.hostPayout)}.`;
   if (kind === 'partial_refund') return `${inr(p.amount)} back to the guest, paid by ${p.hostPays ? 'the host' : 'Aerva'}; the booking stays.`;
+  if (kind === 'refund_payment') return p.how === 'by_hand'
+    ? `${inr(pv.amount)} (payment ${pv.paymentId}) was refunded by hand in the Razorpay Dashboard — Aerva finds that refund in Razorpay, records its id, and never refunds this payment again. ${pv.what || ''}.`
+    : `${inr(pv.amount)} (payment ${pv.paymentId}) goes back in full through Razorpay. ${pv.what || ''}${pv.lastError ? ` (last attempt: ${pv.lastError})` : ''}.`;
   if (kind === 'deposit_refund') return `${inr(pv.toGuest)} of the ${inr(pv.deposit)} deposit back to the guest${pv.toHost ? `, ${inr(pv.toHost)} to the host` : ''}.`;
   if (kind === 'block_guest_listing') return `${pv.person || 'The guest'} would no longer see or book ${pv.listing || 'the listing'}.`;
   if (kind === 'unblock_listing') return `${pv.listing || 'The listing'} goes live again, and payouts held at it go out on the next run.`;
@@ -879,6 +947,53 @@ async function claimReviewer(sql, id, admin) {
 //              rejection: nothing is decided, and they may change it and
 //              propose it afresh.
 //   reject   — the answer is no, with a note the representative reads.
+// refund_payment, carried out. Through Razorpay: the same refund the
+// automatic retry makes, so a refund that did go through earlier is found
+// and adopted, never made twice. By hand: what was done in the Dashboard is
+// recorded against the payment — checked against Razorpay where it can be —
+// and the automatic retries stop.
+async function refundPayment(sql, razorpay, p, { label, actionId }) {
+  const src = p.source, id = Number(p.sourceId);
+  if (p.how === 'by_hand') {
+    // Aerva asks Razorpay for the refund rather than taking anybody's word
+    // for it, and records what Razorpay says.
+    const G = require('./_refund-guard');
+    const seen = await G.checkRazorpay(sql, razorpay, p.paymentId, { source: src, sourceId: id });
+    let found = await G.onFile(sql, p.paymentId);
+    if (!found.length) {
+      if (!seen) throw userError('Razorpay could not be reached to find the refund. Try again in a few minutes.', 502);
+      throw userError(`Razorpay shows no refund made by hand on ${p.paymentId} yet. Make the refund in the Razorpay Dashboard first, then approve this again.`, 409);
+    }
+    const got = found.reduce((t, r) => t + Number(r.amount_paise || 0), 0);
+    const want = Math.round(Number(p.amount) * 100);
+    if (got < want) throw userError(`Razorpay shows only ${inr(got / 100)} refunded by hand on ${p.paymentId}, less than the ${inr(p.amount)} owed. Refund the rest in the Dashboard, then approve this again.`, 409);
+    const rid = found[0].razorpay_refund_id;
+    await sql`UPDATE manual_refunds SET action_id = COALESCE(action_id, ${actionId}), recorded_by = ${label} WHERE razorpay_payment_id = ${p.paymentId}`.catch(() => {});
+    const note = `Refunded by hand in the Razorpay Dashboard (${rid}); found in Razorpay and recorded by ${label}.`;
+    if (src === 'group_claim') {
+      await sql`UPDATE group_claims SET refund_status = 'processed', razorpay_refund_id = ${rid}, refunded_at = COALESCE(refunded_at, now()),
+                  refund_amount = COALESCE(refund_amount, ${want}), refund_reason = ${String(note).slice(0, 400)}
+                WHERE id = ${id} AND COALESCE(refund_status, '') <> 'processed'`;
+    } else if (src === 'verification_hold') {
+      await sql`UPDATE verification_holds SET refund_status = 'processed', razorpay_refund_id = ${rid}, refunded_at = COALESCE(refunded_at, now()), refund_error = NULL
+                WHERE id = ${id} AND COALESCE(refund_status, '') <> 'processed'`;
+    } else throw userError('Unknown payment.');
+    return { recorded: true, refundId: rid, refunds: found.map(r => r.razorpay_refund_id), amountPaise: got, paymentId: p.paymentId };
+  }
+  let r;
+  if (src === 'group_claim') {
+    const c = (await sql`SELECT refund_amount, amount, refund_reason FROM group_claims WHERE id = ${id}`)[0];
+    if (!c) throw userError('Payment not found.', 404);
+    const paise = Number(c.refund_amount) || Math.round(Number(c.amount) * 100);
+    r = await require('./_group-bookings').refundClaim(sql, razorpay, id, paise, String(c.refund_reason || 'Refund approved by Aerva support').split(' — ')[0]);
+  } else if (src === 'verification_hold') {
+    r = await require('./_guest-verify').refundHold(sql, razorpay, id);
+  } else throw userError('Unknown payment.');
+  if (r && r.failed) throw userError(`Razorpay refused the refund: ${r.error || 'no reason given'}. Refund it by hand in the Razorpay Dashboard, then propose it again as “already refunded by hand”.`, 502);
+  if (r && r.already) throw userError('A refund of this payment is already being made.', 409);
+  return { refunded: true, refundId: r && r.id, paymentId: p.paymentId, amountPaise: r && r.amount };
+}
+
 async function review(sql, razorpay, { id, approve, action, note, changes, admin, audit }) {
   let a = (await sql`SELECT * FROM support_actions WHERE id = ${Number(id) || 0}`)[0];
   if (!a) throw userError('Proposal not found.', 404);
@@ -973,6 +1088,19 @@ async function review(sql, razorpay, { id, approve, action, note, changes, admin
   // done"). So the gate's run claims the row without touching the review
   // trail; who paid it is recorded as the sign-off, which is a separate
   // thing from who reviewed it.
+  // "Refunded by hand": Razorpay is asked BEFORE the row is claimed, so a
+  // super admin who presses Pay before the Dashboard refund shows up is
+  // told so and the proposal simply waits — rather than being marked
+  // failed and having to be raised again.
+  if (a.kind === 'refund_payment' && (a.params || {}).how === 'by_hand') {
+    const G = require('./_refund-guard'), pp = a.params || {};
+    const seen = await G.checkRazorpay(sql, razorpay, pp.paymentId, { source: pp.source, sourceId: Number(pp.sourceId) });
+    const found = await G.onFile(sql, pp.paymentId);
+    if (!found.length) {
+      throw userError(seen ? `Razorpay shows no refund made by hand on ${pp.paymentId} yet. Make the refund in the Razorpay Dashboard first, then press this again — the proposal is still waiting.`
+                           : 'Razorpay could not be reached to find the refund. Nothing was changed — try again in a few minutes.', 409);
+    }
+  }
   const claim = admin.gatePassed
     ? await sql`UPDATE support_actions SET status = 'approving'
                 WHERE id = ${a.id} AND status = 'pending' RETURNING id`
@@ -990,6 +1118,8 @@ async function review(sql, razorpay, { id, approve, action, note, changes, admin
       result = await lookup.partialRefund(sql, razorpay, { orderId: p.orderId, amount: p.amount, reason: a.reason.slice(0, 400), hostPays: !!p.hostPays, adminLabel: label });
     } else if (a.kind === 'deposit_refund') {
       result = await refundDeposit(sql, razorpay, { orderId: p.orderId, amount: p.amount, adminLabel: label });
+    } else if (a.kind === 'refund_payment') {
+      result = await refundPayment(sql, razorpay, p, { label, actionId: a.id });
     } else if (a.kind === 'report_guest' || a.kind === 'report_host') {
       result = await addReport(sql, { kind: a.kind === 'report_guest' ? 'guest' : 'host', guestId: p.guestId, listingId: p.listingId, orderId: p.orderId, ticketId: a.ticket_id, actionId: a.id, reason: a.reason, by: label });
     } else if (a.kind === 'block_guest_listing') {
@@ -1238,4 +1368,4 @@ async function isBlocked(sql, guestId, listingId) {
   return (await soft(sql`SELECT 1 FROM listing_guest_blocks WHERE guest_id = ${guestId} AND listing_id = ${listingId}`)).length > 0;
 }
 
-module.exports = { GROUNDS, ROLES, KINDS, MONEY_KINDS, CR_MAY_DO, needsReview, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };
+module.exports = { owedBack, GROUNDS, ROLES, KINDS, MONEY_KINDS, CR_MAY_DO, needsReview, roleOf, allowed, allowedFor, me, team, setRole, isSuper, removeMember, restoreMember, setSuper, propose, withdraw, list, review, signoff, repropose, SIGNOFFS, describe, forTicket, recordsFor, blockGuest, unblockGuest, blockedListingIds, isBlocked, addReport };

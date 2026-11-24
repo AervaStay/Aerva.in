@@ -171,7 +171,7 @@ async function takeCouponPayment(sql, razorpay, c, payment, guestId) {
   } catch (err) { if (!(err && err.code === '23505')) throw err; }
   if (!flipped.length) {
     let refunded = false;
-    try { await razorpay.payments.refund(razorpay_payment_id, { notes: { reason: 'duplicate_host_coupon_payment', couponId: String(coupon.id) } }); refunded = true; }
+    try { await require('./_refund-guard').guardRefund(sql, razorpay, razorpay_payment_id, { source: 'coupon', sourceId: Number(coupon.id) }); await razorpay.payments.refund(razorpay_payment_id, { notes: { reason: 'duplicate_host_coupon_payment', couponId: String(coupon.id) } }); refunded = true; }
     catch (err) { console.error('duplicate coupon payment refund failed (needs manual refund):', razorpay_payment_id, err && err.message); }
     await logAudit(sql, { action: 'coupon_payment_duplicate', success: refunded, actorType: 'host', actorIdentifier: String(c.host_id),
       targetType: 'coupon', targetId: coupon.id, metadata: { paymentId: razorpay_payment_id, refunded, via: 'aerva_cancels_for_host' } });
@@ -212,7 +212,7 @@ async function answer(sql, razorpay, { guestId, ref, accept, payment }) {
     const paid = (await sql`SELECT id, razorpay_payment_id FROM coupons WHERE source_order_id = ${c.order_id} AND issuing_host_id = ${c.host_id} AND status = 'reserved'`);
     for (const cp of paid) {
       let refunded = false;
-      try { if (cp.razorpay_payment_id) { await razorpay.payments.refund(cp.razorpay_payment_id, { notes: { reason: 'host_declined_cancellation', couponId: String(cp.id) } }); refunded = true; } }
+      try { if (cp.razorpay_payment_id) { await require('./_refund-guard').guardRefund(sql, razorpay, cp.razorpay_payment_id, { source: 'coupon', sourceId: Number(cp.id) }); await razorpay.payments.refund(cp.razorpay_payment_id, { notes: { reason: 'host_declined_cancellation', couponId: String(cp.id) } }); refunded = true; } }
       catch (err) { console.error('coupon refund after decline failed (needs manual refund):', cp.razorpay_payment_id, err && err.message); }
       await sql`UPDATE coupons SET status = ${refunded ? 'refunded' : 'refund_due'} WHERE id = ${cp.id} AND status = 'reserved'`;
       await logAudit(sql, { action: 'coupon_refunded_host_declined', success: refunded, actorType: 'host', actorIdentifier: String(guestId), targetType: 'coupon', targetId: cp.id, metadata: { orderId: c.order_id } });

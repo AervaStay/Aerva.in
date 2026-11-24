@@ -1061,6 +1061,8 @@ async function refundHold(sql, razorpay, holdId) {
     } catch (e) { /* rely on the payment's refunded amount */ }
     let refund = existing;
     if (!refund) {
+      // Never on a payment refunded by hand in the Razorpay Dashboard (_refund-guard.js).
+      await require('./_refund-guard').guardRefund(sql, razorpay, c.razorpay_payment_id, { source: 'verification_hold', sourceId: Number(c.id) });
       const p = await razorpay.payments.fetch(c.razorpay_payment_id);
       const left = Number(p.amount) - Number(p.amount_refunded || 0);
       if (left <= 0) {

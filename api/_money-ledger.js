@@ -403,6 +403,43 @@ async function ledger(sql, opts = {}) {
     }));
   });
 
+  // ---- Money out: refunds made by hand in the Razorpay Dashboard ----
+  // (_refund-guard.js, 24 Nov 2026.) Only those no other row already shows:
+  // a refund made by hand that settled an owed refund carries its refund
+  // id on that row instead.
+  if (want !== 'in') await part('refunds made by hand', async () => {
+    const got = await sql`
+      SELECT m.*, (SELECT string_agg(COALESCE(o.confirmation_code, '#' || o.id), ', ') FROM orders o WHERE o.razorpay_payment_id = m.razorpay_payment_id) AS bookings,
+             (SELECT o.guest_email FROM orders o WHERE o.razorpay_payment_id = m.razorpay_payment_id ORDER BY o.id LIMIT 1) AS email,
+             (SELECT o.suite_name FROM orders o WHERE o.razorpay_payment_id = m.razorpay_payment_id ORDER BY o.id LIMIT 1) AS listing
+        FROM manual_refunds m
+       WHERE NOT EXISTS (SELECT 1 FROM refunds r WHERE r.razorpay_refund_id = m.razorpay_refund_id)
+         AND NOT EXISTS (SELECT 1 FROM group_claims c WHERE c.razorpay_refund_id = m.razorpay_refund_id)
+         AND NOT EXISTS (SELECT 1 FROM verification_holds v WHERE v.razorpay_refund_id = m.razorpay_refund_id)
+         AND (${from}::text IS NULL OR (COALESCE(m.refunded_at, m.created_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+         AND (${to}::text IS NULL OR (COALESCE(m.refunded_at, m.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+         AND (${before}::timestamptz IS NULL OR COALESCE(m.refunded_at, m.created_at) < ${before}::timestamptz)
+         AND (${state}::text IS NULL OR (${state} = 'failed' AND m.flagged_at IS NOT NULL AND m.cleared_at IS NULL)
+              OR (${state} = 'done' AND NOT (m.flagged_at IS NOT NULL AND m.cleared_at IS NULL)))
+         AND (${like}::text IS NULL OR lower(m.razorpay_refund_id) LIKE ${like} OR lower(m.razorpay_payment_id) LIKE ${like})
+       ORDER BY COALESCE(m.refunded_at, m.created_at) DESC
+       LIMIT ${take}`;
+    return got.map(r => {
+      const open = r.flagged_at && !r.cleared_at;
+      return {
+        at: r.refunded_at || r.created_at, direction: 'out', what: 'Refunded by hand in the Razorpay Dashboard',
+        who: r.email || '', whoEmail: r.email || '', whoIs: 'Guest',
+        bookingId: null, booking: r.bookings || '', listing: r.listing || '',
+        amount: paise(r.amount_paise), status: open ? 'Booking still stands — needs a decision' : 'Refunded',
+        why: open ? 'Refunded by hand, but the booking was not cancelled. Decide whether the stay is cancelled or the refund was goodwill, then clear this.'
+             : r.cleared_at ? `Cleared by ${r.cleared_by || 'an admin'}.` : 'Found by Aerva’s check with Razorpay. Aerva will never refund this payment again.',
+        paymentId: r.razorpay_payment_id || '', refundId: r.razorpay_refund_id || '', payoutId: '', rzOrder: '',
+        flagRefundId: open ? r.razorpay_refund_id : null,
+        note: ''
+      };
+    });
+  });
+
   rows.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
   const page = rows.slice(0, limit);
   const more = rows.length > limit;
@@ -411,8 +448,20 @@ async function ledger(sql, opts = {}) {
     more,
     nextBefore: more && page.length ? page[page.length - 1].at : null,
     skipped,
+    // Refunded by hand, still booked: shown above the list whatever the
+    // filters, until cleared (owner, 24 Nov 2026: "FLAG THEM IMMEDIATELY").
+    flagged: await flaggedRefunds(sql),
     totals: await totals(sql, { from, to, q, like })
   };
+}
+async function flaggedRefunds(sql) {
+  try {
+    const rows = await sql`SELECT m.razorpay_refund_id, m.razorpay_payment_id, m.amount_paise, m.refunded_at, m.flagged_at, m.flag_order_ids,
+                                  (SELECT string_agg(COALESCE(o.confirmation_code, '#' || o.id) || ' — ' || o.suite_name, '; ') FROM orders o WHERE o.id = ANY(m.flag_order_ids)) AS bookings
+                           FROM manual_refunds m WHERE m.flagged_at IS NOT NULL AND m.cleared_at IS NULL ORDER BY m.flagged_at DESC LIMIT 50`;
+    return rows.map(r => ({ refundId: r.razorpay_refund_id, paymentId: r.razorpay_payment_id, amount: paise(r.amount_paise),
+                            refundedAt: r.refunded_at, flaggedAt: r.flagged_at, bookings: r.bookings || '' }));
+  } catch (err) { return []; }
 }
 
 // ---------------------------------------------------------------------
@@ -466,6 +515,14 @@ async function totals(sql, { from, to, like }) {
        AND (${from}::text IS NULL OR (COALESCE(c.refunded_at, c.refund_claimed_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
        AND (${to}::text IS NULL OR (COALESCE(c.refunded_at, c.refund_claimed_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
        AND (${like}::text IS NULL OR lower(coalesce(c.email, '')) LIKE ${like} OR lower(coalesce(c.razorpay_refund_id, '')) LIKE ${like})`);
+  const handRefunded = await one(() => sql`
+    SELECT COALESCE(sum(m.amount_paise), 0) / 100 AS n FROM manual_refunds m
+     WHERE NOT EXISTS (SELECT 1 FROM refunds r WHERE r.razorpay_refund_id = m.razorpay_refund_id)
+       AND NOT EXISTS (SELECT 1 FROM group_claims c WHERE c.razorpay_refund_id = m.razorpay_refund_id)
+       AND NOT EXISTS (SELECT 1 FROM verification_holds v WHERE v.razorpay_refund_id = m.razorpay_refund_id)
+       AND (${from}::text IS NULL OR (COALESCE(m.refunded_at, m.created_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+       AND (${to}::text IS NULL OR (COALESCE(m.refunded_at, m.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+       AND (${like}::text IS NULL OR lower(m.razorpay_refund_id) LIKE ${like} OR lower(m.razorpay_payment_id) LIKE ${like})`);
   const paidOut = await one(() => sql`
     SELECT COALESCE(sum(p.net), 0) AS n FROM payouts p LEFT JOIN orders o ON o.id = p.order_id LEFT JOIN hosts h ON h.id = p.host_id
      WHERE p.status = 'sent'
@@ -498,7 +555,7 @@ async function totals(sql, { from, to, like }) {
        AND (${like}::text IS NULL OR lower(coalesce(h.email, '')) LIKE ${like} OR lower(coalesce(h.name, '')) LIKE ${like}
             OR lower(coalesce(o.suite_name, '')) LIKE ${like} OR lower(coalesce(p.razorpayx_payout_id, '')) LIKE ${like})`);
   const moneyIn = inr(inPaid + couponsPaid);
-  const out = inr(refunded + groupRefunded + paidOut);
+  const out = inr(refunded + groupRefunded + handRefunded + paidOut);
   // "Left with Aerva" is NOT Aerva's money: most of it is owed to someone.
   // The split (owner, 22 Nov 2026) comes from the money trail of the same
   // bookings (_money-trail.js), so it adds up to the same figure.
@@ -521,7 +578,7 @@ async function totals(sql, { from, to, like }) {
                bookingsToLookAt: rc.toLook.length, bookings: rc.bookings };
     }
   } catch (err) { console.error('transactions: split of what is held not worked out:', err.message); }
-  return { in: moneyIn, couponPayments: inr(couponsPaid), out, refunded: inr(refunded + groupRefunded), paidOut: inr(paidOut), tdsHeld: inr(tdsHeld),
+  return { in: moneyIn, couponPayments: inr(couponsPaid), out, refunded: inr(refunded + groupRefunded + handRefunded), paidOut: inr(paidOut), tdsHeld: inr(tdsHeld),
            dueOut: inr(dueOut), net: inr(moneyIn - out), held };
 }
 

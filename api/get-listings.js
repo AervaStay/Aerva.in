@@ -626,6 +626,13 @@ const JOBS = [
   // a guest who has paid should never wait behind anything else.
   { name: 'payment_reconcile', label: 'Record paid bookings whose confirmation never arrived from the browser', everyMinutes: 5,
     run: (c) => reconcilePayments(c.sql, razorpayClient(), { deadlineMs: Math.min(4000, c.remainingMs) }) },
+  // Refunds made by hand in the Razorpay Dashboard (_refund-guard.js, owner
+  // 24 Nov 2026: "Aerva should check with Razorpay and collect refund
+  // information"): every payment Aerva still owes back is checked against
+  // Razorpay; a refund made by hand is recorded, the owed refund is marked
+  // done with its refund id, and the payment is never refunded again.
+  { name: 'refund_sync', label: 'Find refunds made by hand in the Razorpay Dashboard for payments Aerva still owes back, record them, and stop any second refund', everyMinutes: 15,
+    run: (c) => require('./_refund-guard').syncOwed(c.sql, razorpayClient(), { deadlineMs: Math.min(4000, c.remainingMs) }) },
   // Last-days cancellation requests the host has not answered in 24 hours
   // are settled as no refund of the booking price (_cancellations.js).
   { name: 'unanswered_cancellations', label: 'Settle cancellation requests the host did not answer within 24 hours, and close requests still open at check-in', everyMinutes: 15,
@@ -1144,6 +1151,15 @@ module.exports = async (req, res) => {
   // &state=waiting|moving|failed|done (where the money has got to — a payout
   // still due, a refund on its way, one the bank refused, or settled),
   // &q (email, name, booking code, listing, any Razorpay id), &limit.
+  // GET ?refundFlagClear=<rfnd id> (admin): "Refunded by hand — booking
+  // still stands" has been dealt with; it leaves the top of Transactions.
+  if (req.method === 'GET' && typeof req.query.refundFlagClear === 'string') {
+    if (!(await isAdminAuthorized(req))) return res.status(401).json({ error: 'Unauthorized' });
+    let by = 'admin';
+    try { const pl = verifyToken(String(req.headers['authorization'] || '').slice(7)); if (pl && pl.email) by = pl.email; } catch (e) { /* admin secret */ }
+    try { return res.status(200).json(await require('./_refund-guard').clearFlag(sql, { refundId: req.query.refundFlagClear, by })); }
+    catch (err) { if (err.isUserFacing) return res.status(err.status || 400).json({ error: err.message }); throw err; }
+  }
   if (req.method === 'GET' && req.query.transactions === '1') {
     if (!(await isAdminAuthorized(req))) return res.status(401).json({ error: 'Unauthorized' });
     const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
