@@ -244,7 +244,13 @@ async function assistantConversation(sql, ticketId) {
     const text = String(r.body || '').replace(/\[\[HANDOFF:[^\]]*\]\]/gi, '').trim();
     return `[${t(r.created_at)}] ${r.role === 'user' ? 'Person' : 'Assistant'}: ${text || (f.length ? '' : '…')}${f.length ? `${text ? ' ' : ''}(sent ${f.length} file${f.length === 1 ? '' : 's'} — below)` : ''}`;
   }).join('\n');
-  return { id: 'chat-' + rows[0].id, sender: 'user', internal: false, admin_email: null, body, attachments: files,
+  // The same conversation as lines, so the request page can put the
+  // person's own words first and fold the assistant's replies away (owner,
+  // 24 Nov 2026: "Hard to read … Customer words are more important").
+  const lines = rows.map(r => ({ who: r.role === 'user' ? 'person' : 'assistant', at: r.created_at,
+    text: String(r.body || '').replace(/\[\[HANDOFF:[^\]]*\]\]/gi, '').trim(),
+    files: r.meta && Array.isArray(r.meta.files) ? r.meta.files : [] }));
+  return { id: 'chat-' + rows[0].id, sender: 'user', internal: false, admin_email: null, body, attachments: files, lines,
            created_at: new Date(new Date(rows[0].created_at).getTime() - 1).toISOString(), via: 'chat-transcript' };
 }
 
@@ -597,8 +603,34 @@ async function applyFeedback(sql, t, { resolved, rating, comment, actor, via = n
     targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, resolved: true, rating: stars, via: via || 'web' } });
   return { closed: true, rating: stars };
 }
-// Closing it themselves: the same feedback is asked for.
-const closeRequest = (sql, { guestId, ref, rating, comment }) => submitFeedback(sql, { guestId, ref, resolved: true, rating, comment });
+// CLOSING IT THEMSELVES, AT ANY TIME (owner, 24 Nov 2026: "Customer can
+// close issue at any time. hence provide option to close issue as well
+// here"). With a rating it is the old "resolved, and how did we do" close.
+// Without one it is simply closed by the person — sorted, or no longer
+// needed — with their reason and note recorded for the team. Either way it
+// is closed for good: a new request carries the reference if they need us
+// again.
+const CLOSE_REASONS = { sorted: 'It is sorted', not_needed: 'I no longer need help with this', other: 'Something else' };
+async function closeRequest(sql, { guestId, ref, rating, comment, reason }) {
+  if (rating != null && rating !== '') return submitFeedback(sql, { guestId, ref, resolved: true, rating, comment });
+  const t = await ownTicket(sql, guestId, ref);
+  if (CLOSED_STATUSES.includes(t.status)) throw userError('This request is already closed.', 409);
+  const why = CLOSE_REASONS[reason] ? reason : 'other';
+  const note = clean(comment, 1000);
+  try {
+    await sql`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now(), user_last_seen_at = now(),
+                feedback_resolved = ${why === 'sorted'}, feedback_comment = ${note || null}, feedback_at = now()
+              WHERE id = ${t.id} AND status <> 'closed'`;
+  } catch (err) {
+    if (!notReady(err)) throw err;
+    await sql`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now() WHERE id = ${t.id} AND status <> 'closed'`;
+  }
+  await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'system',
+              ${`You closed this request — “${CLOSE_REASONS[why]}”.${note ? ` Your note: “${note.replace(/[.\s]+$/, '')}”.` : ''} If you need us again, start a new request and mention ${t.ref}.`})`;
+  await logAudit(sql, { action: 'support_closed_by_person', success: true, actorType: 'guest', actorIdentifier: String(guestId),
+    targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, reason: why, note: note || null, was: t.status } });
+  return getRequest(sql, guestId, t.ref);
+}
 
 // Resolved requests nobody answered: closed 48 hours after being resolved,
 // with no feedback. Run by the scheduler.
@@ -919,6 +951,9 @@ async function adminGet(sql, id) {
   // conversation ahead of everything else, with every file they attached.
   const assistantTalk = await assistantConversation(sql, t.id);
   if (assistantTalk) msgs.unshift(assistantTalk);
+  // Payments owed back that no booking carries (refund_payment), so the
+  // representative can see them and propose giving them back.
+  try { t.owed_back = t.guest_id ? await require('./_support-actions').owedBack(sql, t.guest_id) : []; } catch (e) { t.owed_back = []; }
   // The timeline in numbers: how long until the first reply, and until resolved.
   const mins = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000)) : null);
   t.timings = { firstResponseMinutes: mins(t.created_at, t.first_response_at), resolvedMinutes: mins(t.created_at, t.resolved_at || t.closed_at),
@@ -1578,7 +1613,7 @@ const STAGES = [
   { key: 'resolved',  label: 'Answered',               waiting: 'Waiting to be answered' },
   { key: 'closed',    label: 'Closed',                 waiting: 'Waiting to be closed' }
 ];
-const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund'];
+const MONEY = ['cancel_refund', 'partial_refund', 'deposit_refund', 'refund_payment'];
 
 function horizon(t, acts, host, notes) {
   const a = Array.isArray(acts) ? acts : [];
