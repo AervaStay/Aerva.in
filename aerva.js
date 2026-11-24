@@ -6294,7 +6294,7 @@
     const controls = room.querySelector('.mr-controls'), mapEl = document.getElementById('mapRoomMap');
     const seg = document.createElement('div');
     seg.className = 'mr-seg'; seg.setAttribute('role', 'tablist'); seg.setAttribute('aria-label', 'Show the map or the list');
-    seg.innerHTML = '<button type="button" role="tab" data-mr-view="map" aria-selected="true">Map</button><button type="button" role="tab" data-mr-view="list" aria-selected="false">List<span class="mr-seg-n"></span></button>';
+    seg.innerHTML = '<button type="button" role="tab" data-mr-view="list" aria-selected="true">List<span class="mr-seg-n"></span></button><button type="button" role="tab" data-mr-view="map" aria-selected="false">Map</button>';
     const body = room.querySelector('.mr-body');
     (body || controls).appendChild(seg);
     const setView = (v) => {
@@ -6303,7 +6303,8 @@
       if(v === 'map'){ try{ if(mrState.map) setTimeout(() => mrState.map.invalidateSize(), 30); }catch(e){} }
     };
     seg.addEventListener('click', (e) => { const b = e.target.closest('[data-mr-view]'); if(b) setView(b.dataset.mrView); });
-    setView('map');
+    // The list first (owner, 24 Nov 2026: "by default - list should be shown and someone wants to switch to map, they can").
+    setView('list');
     // The count on the List button follows the heading ("7 homes within…").
     const count = document.getElementById('mapRoomCount'), n = seg.querySelector('.mr-seg-n');
     const syncCount = () => { const m = String(count && count.textContent || '').match(/\d+/); n.textContent = m ? ' · ' + m[0] : ''; };
@@ -6346,12 +6347,21 @@
     };
     const headerBottom = () => { const h = document.querySelector('header'); return h ? Math.max(0, h.getBoundingClientRect().bottom) : 0; };
     let heroOn = true, barOn = true;
+    // On a computer the photos and map stay put and the page slides up over
+    // them (#belowHero, aerva.css), so "out of sight" means covered, not
+    // scrolled away.
+    const below = document.getElementById('belowHero');
+    const covered = (el, by) => !!(below && el && getComputedStyle(hero).position === 'sticky' && below.getBoundingClientRect().top < el.getBoundingClientRect().bottom - by);
     const update = () => {
-      const show = !barOn && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
+      const barSeen = barOn && !covered(bar, 40);
+      const heroSeen = heroOn && !covered(hero, hero.getBoundingClientRect().height * 0.85);
+      const show = !barSeen && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
       if(show){ fill(); pin.style.top = headerBottom() + 'px'; }
       pin.hidden = !show;
-      document.body.classList.toggle('hero-frozen', !heroOn);
+      document.body.classList.toggle('hero-frozen', !heroSeen);
+      try{ if(typeof spState !== 'undefined') spState.covered = !heroSeen; }catch(e){}
     };
+    window.addEventListener('scroll', update, { passive: true });
     new IntersectionObserver(es => { es.forEach(en => { heroOn = en.isIntersecting; }); update(); }).observe(hero);
     new IntersectionObserver(es => { es.forEach(en => { barOn = en.isIntersecting; }); update(); }, { rootMargin: '-80px 0px 0px 0px' }).observe(bar);
     window.addEventListener('resize', () => { if(!pin.hidden) pin.style.top = headerBottom() + 'px'; }, { passive: true });
@@ -6359,7 +6369,8 @@
     pin.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pin]'); if(!b) return;
       const which = b.dataset.pin;
-      bar.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if(getComputedStyle(hero).position === 'sticky') window.scrollTo({ top: 0, behavior: 'smooth' });
+      else bar.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setTimeout(() => {
         if(which === 'when'){ const d = document.getElementById('dateRangeBtn'); if(d) d.click(); }
         else if(which === 'who'){ const g = document.getElementById('guestsTriggerBtn'); if(g) g.click(); }
@@ -6750,7 +6761,7 @@
     const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if(still || (spState.homes || []).length < 2) return;
     spState.timer = setInterval(() => {
-      if(document.hidden || !spState.visible || spState.busy) return;
+      if(document.hidden || !spState.visible || spState.covered || spState.busy) return;
       const n = spState.homes.length;
       let k = (spState.idx + 1) % n;
       const imgs = document.querySelectorAll('#spStage img');
@@ -7867,6 +7878,11 @@
   };
   window.AERVA_TARA = { outfits: Object.keys(TARA_OUTFITS), draw: (outfit, pi, size) => taraSvg(size || 120, outfit, TARA_PALETTES[pi || 0]) };
   window.AERVA_OWL_SVG = OWL_SVG;
+  // Arya outside this file's closure (the booking-confirmed screen), and one
+  // thing to do in a city from her saved guide, if any.
+  window.AERVA_ARYA_SVG = (size) => FOX_SVG(size);
+  window.aervaAryaGuide = (city) => foxGuide(city);
+  window.aervaAryaTip = (city) => { try{ const g = foxGuideNow(city); const t = g && (g.things || [])[0]; return t ? t.name : ''; }catch(e){ return ''; } };
   const SIDE_MIN = 300;
   let sideMoved = { owl: false, fox: false }, foxCities = null;
   const sideStore = (k, v) => { try{ if(v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); }catch(e){ return null; } };
@@ -7913,7 +7929,7 @@
   }
   function sidePlace(){
     const l = document.getElementById('sideOwl'), r = document.getElementById('sideFox');
-    if(!l || l.hidden) return;
+    if(!l || !r || (l.hidden && r.hidden)) return;
     const room = sideRoom(); if(!room) return;
     const sp = document.getElementById('spotlight'), bar = document.getElementById('filterBgWrap'), foot = document.querySelector('footer');
     const header = document.querySelector('header');
@@ -7923,7 +7939,10 @@
     // below the fixed header.
     const photoBottom = Math.max(sp && !sp.hidden ? sp.getBoundingClientRect().bottom : -1e6,
       bar && !bar.classList.contains('is-compact') ? bar.getBoundingClientRect().bottom : -1e6);
-    const heroLimit = photoBottom + 24;
+    // The page sliding up over the photos (computers): the white starts at its top edge.
+    const below = document.getElementById('belowHero');
+    const slid = below && document.body.classList.contains('hero-solid') && window.innerWidth > 900 ? below.getBoundingClientRect().top : Infinity;
+    const heroLimit = Math.min(photoBottom, slid) + 24;
     const topLimit = Math.max((header ? header.getBoundingClientRect().bottom : 0) + 24, heroLimit);
     [l, r].forEach(el => {
       const h = el.offsetHeight;
@@ -19503,6 +19522,49 @@ function aervaPrefillBooking(){
   });
 }
 
+// ---- Arya cheers the booking (owner, 24 Nov 2026: "when booking is
+// confirmed. Arya should say - Great choice by the way or some more
+// dialogues") ----
+// One line that fits this booking (a gift, a big group, a long stay, a
+// weekend, how soon it is, the month), then a second, lighter line — a
+// thing to do in the city from her saved guide when there is one. Picked
+// by the confirmation code, so the same booking always gets the same words.
+function aervaAryaCheers(items, opts){
+  if(!window.AERVA_ARYA_SVG) return '';
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const it = (items || [])[0] || {};
+  const name = it.name || 'your stay', city = it.city || '';
+  const seedStr = String(it.code || name + city);
+  let seed = 0; for(let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+  const pickOf = (arr) => arr[seed % arr.length];
+  const arrive = it.arrival ? new Date(it.arrival + 'T00:00:00') : null;
+  const days = arrive ? Math.round((arrive - new Date(new Date().toDateString())) / 864e5) : null;
+  const month = arrive ? arrive.toLocaleDateString('en-IN', { month: 'long' }) : '';
+  const nights = Number(it.nights) || 0, guests = Number(it.guests) || 0;
+  const weekend = arrive && (arrive.getDay() === 5 || arrive.getDay() === 6) && nights > 0 && nights <= 3;
+  const opening = [
+    `Great choice, by the way! ${name} is one of my favourites.`,
+    `Ooh, ${name}! You have lovely taste.`,
+    `Yay! ${name} it is. I think you're going to love it.`,
+    `Great choice, by the way. I'd have picked it too!`
+  ];
+  let first;
+  if(opts && opts.gift && opts.gift.firstName) first = `What a lovely gift! ${opts.gift.firstName} is going to be so happy.`;
+  else if(guests >= 5) first = pickOf([`Room for everyone! This is going to be a fun one.`, `${guests} of you? Great choice, by the way: there's space for all the stories.`]);
+  else if(nights >= 5) first = pickOf([`${nights} nights! Long stays are the best stays.`, `Great choice, by the way. ${nights} nights is just right to really slow down.`]);
+  else if(weekend) first = pickOf([`A weekend escape: the very best kind of plan.`, `Great choice, by the way! Weekends were made for this.`]);
+  else first = pickOf(opening);
+  const tip = city && window.aervaAryaTip ? window.aervaAryaTip(city) : '';
+  const second = [];
+  if(tip) second.push(`While you're in ${city}, don't miss ${tip}.`);
+  if(days != null && days >= 0 && days <= 2) second.push(days === 0 ? `And it's today! Have a wonderful time.` : days === 1 ? `Only one sleep to go!` : `Just two days to go. Time to pack!`);
+  else if(days != null && days <= 14) second.push(`Only ${days} days to go. I'm excited for you!`);
+  else if(month && city) second.push(`${city} in ${month}... I can picture it already.`);
+  if(!second.length) second.push(`Have a wonderful stay. I'll be here with ideas whenever you want them.`);
+  return `<div class="bs-arya"><div class="bs-arya-pic" aria-hidden="true">${window.AERVA_ARYA_SVG(76)}</div>
+    <div class="bs-arya-say"><p>${esc(first)}</p><p${!tip && city ? ` data-arya-tip-city="${esc(city)}"` : ''}>${esc(second[seed % second.length])}</p><span>Arya, your local guide</span></div></div>`;
+}
+
 // ---- "Booking confirmed" screen ----
 // Shown over the page the moment a payment is confirmed: the code to show
 // at check-in, each booking's dates and guests, what was paid, and where the
@@ -19582,6 +19644,7 @@ function aervaShowBookingSuccess(summary, codes, opts){
       <div class="bs-tick" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></div>
       <p class="bs-eyebrow">Payment received</p>
       <h2 id="bsTitle">Your booking is confirmed</h2>
+      ${aervaAryaCheers(items, opts)}
       <p class="bs-lead">${summary && summary.email ? `We have sent the confirmation to <strong>${esc(summary.email)}</strong>.` : 'We have emailed you the confirmation.'} ${opts && opts.gift ? `This stay is a gift for <strong>${esc([opts.gift.firstName, opts.gift.lastName].filter(Boolean).join(' '))}</strong>: we have emailed them the stay details (never the price) and a link to accept it.` : 'Show your confirmation code at check-in.'}</p>
       ${itemHtml}
       ${bill}
@@ -19601,6 +19664,12 @@ function aervaShowBookingSuccess(summary, codes, opts){
   wrap.addEventListener('click', (e) => { if(e.target === wrap) close(); });
   wrap.querySelector('[data-bs-close]').addEventListener('click', close);
   aervaLoadSuggestedExperiences(wrap);
+  // Arya's tip for the city, from the saved guide, when it was not on this device yet.
+  const tipEl = wrap.querySelector('[data-arya-tip-city]');
+  if(tipEl && window.aervaAryaGuide) window.aervaAryaGuide(tipEl.dataset.aryaTipCity).then(g => {
+    const t = g && (g.things || [])[0];
+    if(t && document.body.contains(tipEl)) tipEl.textContent = `While you're in ${tipEl.dataset.aryaTipCity}, don't miss ${t.name}.`;
+  }).catch(() => {});
   wrap.querySelectorAll('.bs-copy').forEach(b => b.addEventListener('click', async () => {
     try{ await navigator.clipboard.writeText(b.dataset.code); b.textContent = 'Copied'; }
     catch(e){ b.textContent = 'Select and copy'; }
