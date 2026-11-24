@@ -5143,3 +5143,41 @@ body.gp-open .guide-btn{ display:none; }
 .qr-label{ flex:0 0 auto; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#8a6c39; }
 .qr-chip{ white-space:nowrap; flex:0 0 auto; max-width:260px; overflow:hidden; text-overflow:ellipsis; border-radius:999px !important; padding:8px 14px !important; font-size:13.5px !important; min-height:36px; }
 .mr-showall{ margin-top:6px !important; }
+/* ---- "Where to this weekend?" — option C (24 Nov 2026) ---- */
+#spotlight.is-dest{ background:#faf6ef; color:#1c1a17; }
+#spotlight.is-dest > .sp-stage, #spotlight.is-dest > .sp-shade, #spotlight.is-dest > .sp-copy, #spotlight.is-dest > .sp-strip{ display:none !important; }
+.dest{ position:absolute; inset:0; display:flex; flex-direction:column; padding:22px 26px 64px; gap:14px; }
+.dest[hidden]{ display:none; }
+.dest-head{ display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.dest-head h2{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(26px, 2.6vw, 36px); margin:0; line-height:1.1; }
+.dest-head p{ font-family:'Bodoni Moda', Georgia, serif; font-size:16px; color:#5e5347; margin:6px 0 0; }
+.dest-arya{ display:flex; align-items:flex-start; gap:6px; flex:0 1 auto; }
+.dest-say{ margin:8px 0 0; max-width:270px; background:#fff; border:1px solid #ead9b8; border-radius:16px 16px 4px 16px; padding:9px 13px; font-family:'Bodoni Moda', Georgia, serif; font-size:14.5px; line-height:1.4; box-shadow:0 6px 18px rgba(60,40,10,0.08); animation:bs-arya-in .5s ease both .3s; }
+.dest-arya-pic svg{ width:74px; height:auto; display:block; }
+.dest-cards{ flex:1; min-height:0; display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:12px; }
+.dest-card{ position:relative; border:none; padding:0; border-radius:16px; overflow:hidden; cursor:pointer; background:#e9dfcf; color:#fff; text-align:left; font:inherit; transition:transform .25s ease, box-shadow .25s ease; }
+.dest-card img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:transform .6s ease; }
+.dest-card::after{ content:''; position:absolute; inset:0; background:linear-gradient(transparent 38%, rgba(15,12,9,0.82)); }
+.dest-card:hover{ box-shadow:0 14px 30px rgba(28,26,23,0.22); }
+.dest-card:hover img{ transform:scale(1.04); }
+.dest-card:focus-visible{ outline:3px solid #c9a46a; outline-offset:2px; }
+.dest-tag{ position:absolute; left:12px; top:12px; z-index:2; background:#fff; color:#1c1a17; font-size:12px; border-radius:999px; padding:4px 10px; }
+.dest-t{ position:absolute; left:16px; right:16px; bottom:14px; z-index:2; display:flex; flex-direction:column; gap:2px; }
+.dest-t b{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(22px, 2vw, 28px); }
+.dest-t span{ font-size:14px; opacity:.92; }
+body.hero-frozen .dest-card img{ transition:none; }
+@media (max-width:900px){
+  .hero-split > #spotlight.is-dest{ height:auto !important; min-height:0; }
+  .dest{ position:relative; inset:auto; padding:18px 16px 56px; }
+  .dest-head h2{ font-size:26px; }
+  .dest-head p{ font-size:14.5px; }
+  .dest-say{ max-width:170px; font-size:13px; padding:7px 10px; margin-top:0; }
+  .dest-arya-pic svg{ width:56px; }
+  .dest-cards{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; margin:0 -16px; padding:0 16px 4px; scrollbar-width:none; }
+  .dest-card{ flex:0 0 72%; height:240px; scroll-snap-align:start; }
+}
+@media (max-width:900px){
+  .dest-head{ flex-direction:column; gap:10px; }
+  .dest-arya{ flex-direction:row-reverse; align-items:center; width:100%; justify-content:flex-end; }
+  .dest-say{ max-width:none; flex:1; font-size:14px; border-radius:16px 16px 16px 4px; }
+}
