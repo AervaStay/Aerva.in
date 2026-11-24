@@ -119,7 +119,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="aerva.css?v=2026-11-25g">
+<link rel="stylesheet" href="aerva.css?v=2026-11-25h">
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 </head>
 <body class="showing-hero">
@@ -295,6 +295,12 @@
   <!-- "Now showing" (design D, Cinema; owner, 23 Nov 2026: "lets try D as
        well"; then the combined page, D + B + C: the first impression). One home at a time, full width, with a filmstrip; then the
        promise. Drawn by aerva.js renderSpotlight(). -->
+  <!-- THE TOP OF THE PAGE, SPLIT (owner, 24 Nov 2026: option A — "Split,
+       photos left and map right"): "Now showing" at about half its old
+       height on the left, the Map Room on the right, the search bar across
+       both. On phones: photos, then search, then the map. aerva.css
+       .hero-split. -->
+  <div class="hero-split" id="heroSplit">
   <section class="spotlight" id="spotlight" hidden aria-label="Now showing">
     <div class="sp-stage" id="spStage"></div>
     <div class="sp-shade" aria-hidden="true"></div>
@@ -309,6 +315,35 @@
       </div>
     </div>
     <div class="wrap sp-strip" id="spStrip" role="group" aria-label="Choose a home"></div>
+  </section>
+  <!-- "How far will you go this weekend?" (design B, the Map Room; owner,
+       23 Nov 2026: "lets try with B"). Drawn by aerva.js renderMapRoom(). -->
+  <section class="map-room" id="mapRoom" hidden aria-labelledby="mapRoomTitle">
+    <div class="wrap mr-inner">
+      <h2 class="mr-title" id="mapRoomTitle">How far will you go <br>this weekend?</h2>
+      <div class="mr-controls">
+        <label class="mr-from">From
+          <select id="mapRoomFrom" aria-label="Starting from"></select>
+        </label>
+        <button type="button" class="mr-chip mr-locate" id="mapRoomLocate">Use my location</button>
+        <span class="mr-within">within</span>
+        <div class="mr-chips" role="group" aria-label="How far" id="mapRoomChips">
+          <button type="button" class="mr-chip" data-mr-band="1">1 hour drive</button>
+          <button type="button" class="mr-chip" data-mr-band="2">2 hours</button>
+          <button type="button" class="mr-chip" data-mr-band="3">3 hours</button>
+          <button type="button" class="mr-chip" data-mr-band="9">Further</button>
+        </div>
+      </div>
+      <div class="mr-body">
+        <div class="mr-map" id="mapRoomMap" aria-label="Map of homes"></div>
+        <div class="mr-side">
+          <div class="mr-side-head"><h3 id="mapRoomCount"></h3><span>Nearest first</span></div>
+          <div class="mr-list" id="mapRoomList"></div>
+          <div class="mr-detail" id="mapRoomDetail" hidden></div>
+        </div>
+      </div>
+      <p class="mr-note">Drive times are estimates by road from where you start. Prices are a night, before taxes.</p>
+    </div>
   </section>
   <div class="filter-bg-wrap is-compact" id="filterBgWrap">
     <div class="filter-bg-slides" id="filterBgSlides"></div>
@@ -503,6 +538,7 @@
       <p class="search-status" id="searchStatus" style="display:none;"></p>
     </div>
   </div>
+  </div><!-- /hero-split -->
 
   <div class="wrap" id="specificMatchRow" style="display:none;">
     <div class="browse-row-head">
@@ -518,61 +554,6 @@
     </div>
     <div class="suite-grid" id="specificMatchNearbyContainer"></div>
   </div>
-
-  <!-- PICKED FOR YOU (owner, 24 Nov 2026: "analyse the behaviour of the
-       guest and recommend places, experience and packages"). Signed in
-       only; drawn by aerva.js renderForYou(). -->
-  <section class="wrap fy" id="forYou" hidden aria-labelledby="fyTitle">
-    <div class="fy-head"><div><span class="fy-kicker" id="fyKicker"></span><h2 id="fyTitle">Picked for you</h2></div><div class="fy-chips" id="fyChips" role="group" aria-label="Show"></div></div>
-    <div class="fy-row" id="fyRow"></div>
-  </section>
-
-  <!-- "How far will you go this weekend?" (design B, the Map Room; owner,
-       23 Nov 2026: "lets try with B"). Drawn by aerva.js renderMapRoom(). -->
-  <section class="map-room" id="mapRoom" hidden aria-labelledby="mapRoomTitle">
-    <div class="wrap mr-inner">
-      <h2 class="mr-title" id="mapRoomTitle">How far will you go<br>this weekend?</h2>
-      <div class="mr-controls">
-        <label class="mr-from">From
-          <select id="mapRoomFrom" aria-label="Starting from"></select>
-        </label>
-        <button type="button" class="mr-chip mr-locate" id="mapRoomLocate">Use my location</button>
-        <span class="mr-within">within</span>
-        <div class="mr-chips" role="group" aria-label="How far" id="mapRoomChips">
-          <button type="button" class="mr-chip" data-mr-band="1">1 hour drive</button>
-          <button type="button" class="mr-chip" data-mr-band="2">2 hours</button>
-          <button type="button" class="mr-chip" data-mr-band="3">3 hours</button>
-          <button type="button" class="mr-chip" data-mr-band="9">Further</button>
-        </div>
-      </div>
-      <div class="mr-body">
-        <div class="mr-map" id="mapRoomMap" aria-label="Map of homes"></div>
-        <div class="mr-side">
-          <div class="mr-side-head"><h3 id="mapRoomCount"></h3><span>Nearest first</span></div>
-          <div class="mr-list" id="mapRoomList"></div>
-          <div class="mr-detail" id="mapRoomDetail" hidden></div>
-        </div>
-      </div>
-      <p class="mr-note">Drive times are estimates by road from where you start. Prices are a night, before taxes.</p>
-    </div>
-  </section>
-
-  <!-- "Long weekends coming up" (design C; the combined page, 23 Nov 2026).
-       From the holiday dates in aerva-occasions.js; aerva.js renderLongWeekends(). -->
-  <section class="wrap lw" id="longWeekends" hidden aria-labelledby="lwTitle">
-    <div class="lw-head"><h2 id="lwTitle">Long weekends coming up</h2><span>Book early: these go first.</span></div>
-    <div class="lw-grid" id="lwGrid"></div>
-  </section>
-
-  <!-- DID YOU KNOW? (owner, 24 Nov 2026: "interesting facts about travel,
-       places and weird things, haunted things"). api/_travel-facts.js and
-       Admin → Travel facts; drawn by aerva.js renderDidYouKnow(). -->
-  <section class="wrap dyk" id="didYouKnow" hidden aria-labelledby="dykTitle">
-    <div class="fy-head"><div><span class="fy-kicker">Did you know? · This week</span><h2 id="dykTitle">Strange, haunted &amp; wonderful</h2></div>
-      <div class="fy-chips" id="dykChips" role="group" aria-label="Show"></div>
-      <div class="dyk-arrows"><button type="button" data-dyk-move="-1" aria-label="Back">‹</button><button type="button" data-dyk-move="1" aria-label="More facts">›</button></div></div>
-    <div class="dyk-row" id="dykRow"></div>
-  </section>
 
   <div class="wrap" id="favoritesRow" style="display:none;">
     <div class="browse-row-head">
@@ -635,6 +616,36 @@
     </div>
     <div class="suite-grid" id="resortsContainer"></div>
   </div>
+  <!-- After the homes (owner, 24 Nov 2026: "Shorten the home page: … then
+       the homes. Picked for you, Long weekends and the facts come after
+       the homes"). -->
+  <!-- PICKED FOR YOU (owner, 24 Nov 2026: "analyse the behaviour of the
+       guest and recommend places, experience and packages"). Signed in
+       only; drawn by aerva.js renderForYou(). -->
+  <section class="wrap fy" id="forYou" hidden aria-labelledby="fyTitle">
+    <div class="fy-head"><div><span class="fy-kicker" id="fyKicker"></span><h2 id="fyTitle">Picked for you</h2></div><div class="fy-chips" id="fyChips" role="group" aria-label="Show"></div></div>
+    <div class="fy-row" id="fyRow"></div>
+  </section>
+
+
+
+  <!-- "Long weekends coming up" (design C; the combined page, 23 Nov 2026).
+       From the holiday dates in aerva-occasions.js; aerva.js renderLongWeekends(). -->
+  <section class="wrap lw" id="longWeekends" hidden aria-labelledby="lwTitle">
+    <div class="lw-head"><h2 id="lwTitle">Long weekends coming up</h2><span>Book early: these go first.</span></div>
+    <div class="lw-grid" id="lwGrid"></div>
+  </section>
+
+  <!-- DID YOU KNOW? (owner, 24 Nov 2026: "interesting facts about travel,
+       places and weird things, haunted things"). api/_travel-facts.js and
+       Admin → Travel facts; drawn by aerva.js renderDidYouKnow(). -->
+  <section class="wrap dyk" id="didYouKnow" hidden aria-labelledby="dykTitle">
+    <div class="fy-head"><div><span class="fy-kicker">Did you know? · This week</span><h2 id="dykTitle">Strange, haunted &amp; wonderful</h2></div>
+      <div class="fy-chips" id="dykChips" role="group" aria-label="Show"></div>
+      <div class="dyk-arrows"><button type="button" data-dyk-move="-1" aria-label="Back">‹</button><button type="button" data-dyk-move="1" aria-label="More facts">›</button></div></div>
+    <div class="dyk-row" id="dykRow"></div>
+  </section>
+
 </section>
 
 <div class="divider-strip" style="background:var(--band);">
@@ -1661,7 +1672,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
             <!-- The assistant is Ollie the owl (owner, 24 Nov 2026). -->
-            <span class="support-avatar is-owl" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 70 70"><path d="M14 16l7 9M56 16l-7 9" stroke="#a9845a" stroke-width="6" stroke-linecap="round"/><ellipse cx="35" cy="40" rx="24" ry="27" fill="#a9845a"/><ellipse cx="35" cy="47" rx="14" ry="17" fill="#e9d5b4"/><circle cx="26" cy="32" r="9" fill="#fff"/><circle cx="44" cy="32" r="9" fill="#fff"/><circle cx="27" cy="33" r="4.5" fill="#2b2118"/><circle cx="45" cy="33" r="4.5" fill="#2b2118"/><path d="M32 41l3 5 3-5z" fill="#e39a3b"/></svg></span>
+            <span class="support-avatar is-owl" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 70 70"><path d="M16 15l6 10M54 15l-6 10" stroke="#9c7650" stroke-width="6.5" stroke-linecap="round"/><ellipse cx="35" cy="41" rx="24.5" ry="27" fill="#a9845a"/><ellipse cx="29" cy="31" rx="15" ry="13" fill="#fff" opacity=".12"/><ellipse cx="38" cy="58" rx="20" ry="9" fill="#5a3f26" opacity=".14"/><path d="M12 44c2 10 5 16 10 20-6-1-10-9-10-20zM58 44c-2 10-5 16-10 20 6-1 10-9 10-20z" fill="#8f6a44"/><ellipse cx="35" cy="48" rx="14" ry="17" fill="#ecdcc0"/><ellipse cx="32" cy="43" rx="7" ry="6" fill="#fff" opacity=".35"/><path d="M29 52q3 2 6 0M35 57q3 2 6 0M29 61q3 2 6 0" stroke="#d3bc96" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="26" cy="32" r="9.5" fill="#fff"/><circle cx="44" cy="32" r="9.5" fill="#fff"/><g class="owl-eyes"><circle cx="27" cy="33" r="5.6" fill="#3a2416"/><circle cx="45" cy="33" r="5.6" fill="#3a2416"/><circle cx="27" cy="33.5" r="3" fill="#120a05"/><circle cx="45" cy="33.5" r="3" fill="#120a05"/><circle cx="29" cy="30.6" r="1.9" fill="#fff"/><circle cx="47" cy="30.6" r="1.9" fill="#fff"/><circle cx="25.5" cy="35.5" r=".9" fill="#fff" opacity=".8"/><circle cx="43.5" cy="35.5" r=".9" fill="#fff" opacity=".8"/></g><ellipse cx="17.5" cy="40" rx="3.6" ry="2.2" fill="#ef8e86" opacity=".5"/><ellipse cx="52.5" cy="40" rx="3.6" ry="2.2" fill="#ef8e86" opacity=".5"/><path d="M31.5 41.5l3.5 5.5 3.5-5.5q-3.5 1.6-7 0z" fill="#e8a33f"/></svg></span>
             <!-- The issue is the title of the thread, not "Aerva Support":
                  with one chat per issue, the name of the counterparty is
                  the same on every one of them and says nothing. The
@@ -1921,7 +1932,7 @@
 <script src="aerva-bank-fields.js?v=2026-10-13a" defer></script>
 <script src="aerva-special.js?v=2026-11-10a" defer></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w" defer></script>
-<script src="aerva.js?v=2026-11-25j" defer></script>
+<script src="aerva.js?v=2026-11-25m" defer></script>
 
 </body>
 </html>

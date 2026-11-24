@@ -3589,6 +3589,47 @@ module.exports = async (req, res) => {
   // Deliberately separate from the 'pending' GET below — this is the
   // "manage what's already live" view (block/remove/unblock/restore),
   // not the "review a new submission" queue.
+  // ---- Admin → Live Listings → Before launch ----
+  // GET ?launchCheck=1 — every live stay with what a guest would see first:
+  // the price, the cover photo, and names that look like tests. Admin's
+  // browser then measures each cover's brightness (owner, 24 Nov 2026:
+  // "real prices, a cover photo on every listing, and a pass over photo
+  // brightness and angle"). Angle cannot be judged by code; Admin looks.
+  if (req.method === 'GET' && req.query.launchCheck === '1') {
+    try {
+      const rows = await sql`
+        SELECT l.id, l.property_name, l.city, l.host_name, l.host_email, l.nightly_rate,
+               NULLIF(btrim(l.cover_photo_url), '') AS cover_photo_url,
+               COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(l.exterior_photo_urls) = 'array' THEN l.exterior_photo_urls END), 0)
+             + COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(l.interior_photo_urls) = 'array' THEN l.interior_photo_urls END), 0) AS photo_count,
+               COALESCE(
+                 CASE WHEN jsonb_typeof(l.exterior_photo_urls->0) = 'string' THEN l.exterior_photo_urls->>0 ELSE l.exterior_photo_urls->0->>'url' END,
+                 CASE WHEN jsonb_typeof(l.interior_photo_urls->0) = 'string' THEN l.interior_photo_urls->>0 ELSE l.interior_photo_urls->0->>'url' END
+               ) AS first_photo
+        FROM listings l
+        WHERE l.status = 'approved' AND COALESCE(l.listing_type, 'stay') = 'stay'
+        ORDER BY l.property_name ASC`;
+      const TEST_NAME = /\b(test|testing|dummy|demo|sample|asdf|qwerty|xyz|abc|lorem|temp|fake)\b/i;
+      const MIN_RATE = Number(process.env.LAUNCH_MIN_RATE || 1000);
+      const listings = rows.map(r => {
+        const rate = Number(r.nightly_rate) || 0, issues = [];
+        if (!rate) issues.push({ key: 'price', text: 'No nightly price' });
+        else if (rate < MIN_RATE) issues.push({ key: 'price', text: `Price ₹${rate.toLocaleString('en-IN')} looks like a test (under ₹${MIN_RATE.toLocaleString('en-IN')})` });
+        else if (rate % 1111 === 0 || /^(\d)\1+$/.test(String(rate))) issues.push({ key: 'price', text: `Price ₹${rate.toLocaleString('en-IN')} looks typed in for testing` });
+        if (!r.cover_photo_url && !Number(r.photo_count)) issues.push({ key: 'cover', text: 'No photos at all: guests see a letter instead' });
+        else if (!r.cover_photo_url) issues.push({ key: 'cover', text: 'No cover chosen: the first photo is used', soft: true });
+        if (TEST_NAME.test(r.property_name || '') || TEST_NAME.test(r.host_name || '')) issues.push({ key: 'name', text: 'Name looks like a test listing' });
+        return { id: r.id, name: r.property_name, city: r.city, hostName: r.host_name, hostEmail: r.host_email,
+          nightlyRate: rate, cover: r.cover_photo_url || r.first_photo || null, coverChosen: !!r.cover_photo_url,
+          photoCount: Number(r.photo_count) || 0, issues };
+      });
+      return res.status(200).json({ listings, minRate: MIN_RATE });
+    } catch (err) {
+      console.error('launchCheck failed:', err);
+      return res.status(500).json({ error: 'Could not check the listings.' });
+    }
+  }
+
   if (req.query.liveListings === '1') {
     try {
       const liveListings = await sql`
