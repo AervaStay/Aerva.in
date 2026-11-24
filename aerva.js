@@ -6694,9 +6694,12 @@ window.addEventListener('error', function(e){
         }
         return;
       }
-      // A card opens its details here (not the full listing page).
+      // A card opens that home's booking page (owner, 24 Nov 2026:
+      // "selecting anything on the list should open their booking page");
+      // so does the photo or name in a home's details.
       const card = e.target.closest('#mapRoomList .mr-card');
-      if(card){ mrFocus(card.dataset.listingId); return; }
+      if(card){ openListingDetail(card.dataset.listingId); return; }
+      if(mrState.focus && e.target.closest('#mapRoomDetail .mr-d-photo, #mapRoomDetail h4, #mapRoomDetail .mr-d-name')){ openListingDetail(mrState.focus); return; }
     });
     document.getElementById('mapRoomFrom').addEventListener('change', (e) => { mrState.from = e.target.value; mrState.userChose = e.target.value !== 'me'; mrState.userBand = false; mrState.focus = null; renderMapRoom(); });
     document.getElementById('mapRoomLocate').addEventListener('click', () => {
@@ -8110,9 +8113,18 @@ window.addEventListener('error', function(e){
   // The page that lists homes: no ?view, or one of the browse views
   // (the header's Suites link opens index.html?view=suites, which is why
   // the guides never showed for someone who had clicked it).
+  function aervaLeaveListings(){
+    ['sideOwl', 'sideFox'].forEach(id => { const el = document.getElementById(id); if(el) el.hidden = true; });
+    document.body.classList.remove('has-side-guides', 'guides-pocket', 'gp-open', 'hero-frozen');
+    const pop = document.getElementById('guidePop'); if(pop) pop.hidden = true;
+    const sc = document.getElementById('guidePopScrim'); if(sc) sc.hidden = true;
+    const pin = document.getElementById('pinSearch'); if(pin) pin.hidden = true;
+    const hint = document.getElementById('guideHint'); if(hint) hint.remove();
+  }
   function aervaOnListingsView(){
     const v = new URLSearchParams(location.search).get('view');
-    return !v || ['suites', 'experiences', 'all', 'home'].includes(v);
+    const suites = document.getElementById('suites');
+    return (!v || ['suites', 'experiences', 'all', 'home'].includes(v)) && !!suites && suites.style.display !== 'none' && suites.offsetParent !== null;
   }
   function sideGuides(){
     const { l, r } = sideEls();
@@ -11252,7 +11264,10 @@ window.addEventListener('error', function(e){
 
   document.getElementById('chatInput').addEventListener('input', function(){
     const live = chatPicker && chatPicker.allowed;
-    document.getElementById('chatWarning').style.display = (live ? /\b(instagram|insta|facebook|whatsapp|telegram)\b/i.test(this.value) : looksLikeContactInfo(this.value)) ? 'block' : 'none';
+    const cw = document.getElementById('chatWarning');
+    if(cw.dataset.base === undefined) cw.dataset.base = cw.textContent;
+    else cw.textContent = cw.dataset.base;                // back from a refusal note
+    cw.style.display = (live ? /\b(instagram|insta|facebook|whatsapp|telegram)\b/i.test(this.value) : looksLikeContactInfo(this.value)) ? 'block' : 'none';
     this.style.height = 'auto';
     this.style.height = Math.min(this.scrollHeight, 100) + 'px';
   });
@@ -11284,6 +11299,11 @@ window.addEventListener('error', function(e){
         });
         const convData = await convRes.json();
         if(convRes.ok) renderChatMessages(convData.messages || [], convData.viewerRole, !!convData.photosAllowed);
+      } else {
+        // Refused (e.g. asking to book or pay outside Aerva): say why, and
+        // keep the text in the box so it can be reworded.
+        const w = document.getElementById('chatWarning');
+        if(w){ if(w.dataset.base === undefined) w.dataset.base = w.textContent; w.textContent = data.error || 'This message could not be sent. Please try again.'; w.style.display = 'block'; }
       }
     } catch(err){
       // Silently retryable — the message just doesn't appear; the guest can try again.
@@ -17132,6 +17152,10 @@ function aervaAmenityGridHtml(list, opts = {}){
     window.scrollTo(0, 0);
   }
   function hideMainViews(){
+    // Ollie, Arya and the pinned search belong to the homes page only
+    // (owner, 24 Nov 2026: "messing up other tabs - only show when user is
+    // on Suites/experience page").
+    try{ aervaLeaveListings(); }catch(e){}
     MAIN_VIEW_IDS.forEach(id => {
       const el = document.getElementById(id);
       if(el) el.style.display = 'none';

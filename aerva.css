@@ -5185,3 +5185,8 @@ body.hero-frozen .dest-card img{ transition:none; }
 .dest-all:hover{ background:#fff; }
 .dest-t{ right:120px; }
 #spStage{ cursor:pointer; }
+.dest-say{ color:#1c1a17 !important; opacity:1 !important; }
+/* Our pick: every line easy to read (24 Nov 2026) */
+.cmp-rec-how{ font-size:15px !important; color:#3d342a !important; line-height:1.5; }
+.cmp-rec-alt, .cmp-rec-why{ color:#1c1a17 !important; }
+#mapRoomDetail .mr-d-photo, #mapRoomDetail h4{ cursor:pointer; }

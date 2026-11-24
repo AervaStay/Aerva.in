@@ -86,6 +86,36 @@ function strip(text) {
   return out !== text ? out : CONTACT_REMOVED;
 }
 
+// ---- Booking or paying outside Aerva (owner, 24 Nov 2026: "user can't
+// send something which bypass booking") ----
+// Not a contact detail, so _redact.js lets it through: "Can we do direct
+// booking?", "pay me on GPay and skip the fees", "cash on arrival",
+// "seedha book kar lo". Such a message is not sent at all; the sender is
+// told why, and how to get a better price on Aerva instead (a special offer).
+// Narrow on purpose: "directly" alone ("can I check in directly at 1?") is
+// fine; it takes a booking or paying word with it.
+const BOOK = '(?:book(?:ing|ed)?|reserv(?:e|ation)|pay(?:ment|ing)?|deal|rent)';
+const OFF_PLATFORM = [
+  new RegExp(`\\bdirect(?:ly)?\\s+(?:${BOOK})`, 'i'),
+  new RegExp(`\\b${BOOK}\\s+(?:it\\s+|you\\s+|me\\s+|the\\s+\\w+\\s+)?direct(?:ly)?\\b`, 'i'),
+  new RegExp(`\\b${BOOK}\\s+(?:\\w+\\s+){0,2}(?:outside|off|offline|without)\\s+(?:of\\s+)?(?:aerva|the\\s+(?:site|app|platform|website)|platform|app|website)`, 'i'),
+  /\boutside\s+(?:of\s+)?(?:aerva|the\s+(?:site|app|platform|website))\b/i,
+  /\b(?:skip|avoid|save|bypass|cut)\s+(?:the\s+)?(?:aerva|platform|site|app|service|commission|booking)?\s*(?:fees?|commission|charges?|platform)\b/i,
+  /\bwithout\s+(?:the\s+)?(?:aerva|platform|commission|service\s+fees?|booking\s+fees?)\b/i,
+  /\b(?:pay|send|transfer|give)\s+(?:me\s+|you\s+|us\s+)?(?:the\s+)?(?:money\s+|amount\s+|rent\s+|balance\s+|advance\s+|token\s+|deposit\s+)?(?:by|via|on|through|in|using|to)?\s*(?:cash|g\s?pay|google\s?pay|phone\s?pe|paytm|upi|neft|imps|rtgs|bank\s+transfer|account\s+transfer|my\s+account|my\s+bank)\b/i,
+  /\bcash\s+(?:on\s+(?:arrival|check[\s-]?in)|payment|only|de\s*(?:na|dena|dunga|denge|do))\b/i,
+  /\b(?:cheaper|less|lower|discount|better\s+(?:price|rate))\b.{0,40}\b(?:direct(?:ly)?|outside|offline|cash)\b/i,
+  /\b(?:airbnb|booking\.com|make\s?my\s?trip|mmt|oyo|agoda|goibibo|airbnb\.co)\b.{0,30}\b(?:book|pay|cheaper|list(?:ing|ed)?|link)\b/i,
+  /\b(?:book|pay)\b.{0,20}\b(?:on|via|through)\s+(?:airbnb|booking\.com|make\s?my\s?trip|mmt|oyo|agoda|goibibo)\b/i,
+  /\b(?:seedha|sidha|direct)\s+(?:book|booking|payment|pay)\s*(?:kar|karo|kar\s*lo|karte|karenge|kijiye|ho)?\b/i,
+  /\bbahar\s+(?:se\s+)?(?:book|booking|payment|pay)\b/i
+];
+const OFF_PLATFORM_TEXT = 'This message wasn\'t sent: bookings and payments stay on Aerva. Aerva holds the money safely until check-in, and covers you if something goes wrong. Want a better price or other dates? Ask here: the host can send you a special offer.';
+function offPlatformIntent(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  return OFF_PLATFORM.some(re => re.test(t));
+}
+
 // Decides what a new message shows, and which earlier ones change.
 // Returns { displayText, wasRedacted, rewrite: [{ id, display_text }], by: null|'claude'|'limit', what }.
 async function guardMessage(sql, { conversationId, senderType, text }) {
@@ -320,4 +350,4 @@ async function checkLinkedPhotos(text) {
   return { text: out, removed, retry };
 }
 
-module.exports = { messagingClosed, MESSAGING_CLOSED_TEXT, guardMessage, askClaude, phonesAllowed, photosAllowed, scrubEndedConversations, photoVerdict, stayEndsAt, contactsEndAt, WINDOW_MINUTES, HARD_LIMIT_DIGITS, ASK_FROM_DIGITS };
+module.exports = { offPlatformIntent, OFF_PLATFORM_TEXT, messagingClosed, MESSAGING_CLOSED_TEXT, guardMessage, askClaude, phonesAllowed, photosAllowed, scrubEndedConversations, photoVerdict, stayEndsAt, contactsEndAt, WINDOW_MINUTES, HARD_LIMIT_DIGITS, ASK_FROM_DIGITS };
