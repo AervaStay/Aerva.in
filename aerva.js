@@ -12079,7 +12079,7 @@
   // which keeps this feature working either way while defaulting to the
   // free option to avoid Google Maps API costs.
   function initListingMapEmbed(container, lat, lng, label){
-    if(!container) return;
+    if(!container || container._aervaMap || container._leaflet_id) return;   // drawn once
     if(window.L){
       const centerPosition = [Number(lat), Number(lng)];
       const map = L.map(container, { zoomControl: true, attributionControl: true }).setView(centerPosition, 14);
@@ -12088,6 +12088,9 @@
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }).addTo(map);
       L.marker(centerPosition, { title: label }).addTo(map);
+      // Kept on the element, so the nearby places can be drawn on it.
+      container._aervaMap = map; container._aervaCenter = centerPosition;
+      container.dispatchEvent(new CustomEvent('aerva-map-ready'));
 
       // Recenter control — without this, panning away from the pin (easy
       // to do by accident while zooming/scrolling on a small screen)
@@ -12133,8 +12136,80 @@
   // The basics a guest needs before choosing dates, in one row under the
   // name: guests, bedrooms, check-in / check-out, refund policy, deposit,
   // extra-guest fee (guest review, 11 Nov 2026).
+
+// ---- Icons (24×24 line icons, drawn in the text colour) ----
+// Owner, 24 Nov 2026: "Amenities should be shown with icon symbols on each"
+// and the nearby places on the map. One small set, used by both.
+const AERVA_ICON_PATHS = {
+  wifi: '<path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5 12a10 10 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/>',
+  snow: '<path d="M12 2v20M4.9 6.5l14.2 11M4.9 17.5l14.2-11"/><path d="M9 4l3 2 3-2M9 20l3-2 3 2"/>',
+  pot: '<path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M2 10h20M9 6c0-1 1-2 1-3M14 6c0-1 1-2 1-3"/>',
+  parking: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>',
+  balcony: '<path d="M3 21h18M5 21v-6h14v6M9 15v6M15 15v6M7 15V8a5 5 0 0 1 10 0v7"/>',
+  tv: '<rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8M12 18v3"/>',
+  washer: '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="13" r="5"/><path d="M8 6h.01M11 6h.01"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  drop: '<path d="M12 2s6 7 6 12a6 6 0 0 1-12 0c0-5 6-12 6-12z"/>',
+  fridge: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M5 10h14M9 5v2M9 13v3"/>',
+  desk: '<rect x="4" y="5" width="16" height="11" rx="1"/><path d="M2 20h20"/>',
+  lift: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 9l3-3 3 3M9 15l3 3 3-3"/>',
+  smoke: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v2"/>',
+  bottle: '<path d="M9 2h6M10 2v4M14 2v4M7 9a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/>',
+  bed: '<path d="M2 18V7M2 13h20v5M22 18v-3a3 3 0 0 0-3-3H10v1"/><circle cx="6.5" cy="10.5" r="1.5"/>',
+  sparkle: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.8 1.7 1.7.8-1.7.8L19 20l-.8-1.7-1.7-.8 1.7-.8z"/>',
+  cup: '<path d="M3 8h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><path d="M17 10h2a2 2 0 0 1 0 4h-2M7 2v3M11 2v3"/>',
+  pool: '<path d="M2 19c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5"/><path d="M8 15V5a2 2 0 0 1 4 0M16 15V5a2 2 0 0 0-4 0M8 9h8"/>',
+  gym: '<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/>',
+  paw: '<circle cx="7" cy="9" r="1.6"/><circle cx="12" cy="6.5" r="1.6"/><circle cx="17" cy="9" r="1.6"/><path d="M12 12c-3 0-5 3-5 5a2 2 0 0 0 2 2c1 0 2-.6 3-.6s2 .6 3 .6a2 2 0 0 0 2-2c0-2-2-5-5-5z"/>',
+  thermo: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/>',
+  microwave: '<rect x="2" y="5" width="20" height="14" rx="2"/><rect x="5" y="8" width="10" height="8" rx="1"/><path d="M18 9v.01M18 13v.01"/>',
+  iron: '<path d="M3 17h17v-3a6 6 0 0 0-6-6H8L3 17z"/><path d="M10 8V5h5"/>',
+  aid: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M9 6V4h6v2M12 10v6M9 13h6"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  leaf: '<path d="M5 21c0-9 6-15 15-15 0 9-6 15-15 15z"/><path d="M5 21l8-8"/>',
+  fire: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 3 2 0-2-1-4 0-6z"/>',
+  check: '<path d="M4 12l5 5L20 6"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  food: '<path d="M7 2v9M4 2v5a3 3 0 0 0 6 0V2M7 11v11M17 2c-2 2-3 5-3 8h3v12"/>',
+  train: '<rect x="5" y="3" width="14" height="13" rx="3"/><path d="M5 10h14M9 16l-2 5M15 16l2 5"/><circle cx="9" cy="13" r=".9"/><circle cx="15" cy="13" r=".9"/>',
+  metro: '<circle cx="12" cy="12" r="9"/><path d="M8 16V8l4 5 4-5v8"/>',
+  bus: '<rect x="4" y="3" width="16" height="15" rx="2"/><path d="M4 11h16M8 21v-3M16 21v-3"/><circle cx="8" cy="15" r=".9"/><circle cx="16" cy="15" r=".9"/>',
+  taxi: '<path d="M5 11l2-5h10l2 5M3 11h18v6H3zM6 17v2M18 17v2"/><circle cx="7" cy="14" r=".9"/><circle cx="17" cy="14" r=".9"/>',
+  plane: '<path d="M2 16l8-3V6a2 2 0 0 1 4 0v7l8 3v2l-8-2v4l2 1.5V22l-4-1-4 1v-1.5l2-1.5v-4l-8 2z"/>',
+  home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>'
+};
+function aervaIcon(name, size){
+  const d = AERVA_ICON_PATHS[name] || AERVA_ICON_PATHS.check;
+  return `<svg class="ae-ico" viewBox="0 0 24 24" width="${size || 20}" height="${size || 20}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+}
+// Which icon an amenity gets, from its name (hosts type their own too).
+const AERVA_AMENITY_ICONS = [
+  [/wi-?fi|internet|broadband/i, 'wifi'], [/air.?con|\bac\b|cooling/i, 'snow'], [/heater|heating|geyser/i, 'thermo'],
+  [/hot water|shower/i, 'drop'], [/kitchen|cook|stove|utensil/i, 'pot'], [/microwave|oven/i, 'microwave'],
+  [/fridge|refrigerator/i, 'fridge'], [/coffee|tea|sugar|masala|breakfast/i, 'cup'], [/parking|garage/i, 'parking'],
+  [/balcony|terrace|patio|deck/i, 'balcony'], [/garden|lawn/i, 'leaf'], [/\btv\b|television|netflix|smart tv/i, 'tv'],
+  [/washing|laundry|dryer/i, 'washer'], [/iron/i, 'iron'], [/power|inverter|generator|backup/i, 'bolt'],
+  [/work|desk|office/i, 'desk'], [/elevator|lift/i, 'lift'], [/smoke|fire alarm|detector|extinguisher/i, 'smoke'],
+  [/first.?aid|medical/i, 'aid'], [/toiletr|shampoo|soap/i, 'bottle'], [/linen|towel|bedding|bed/i, 'bed'],
+  [/housekeep|cleaning|clean/i, 'sparkle'], [/pool|swim/i, 'pool'], [/gym|fitness/i, 'gym'], [/pet|dog|cat/i, 'paw'],
+  [/security|cctv|guard|lock|safe/i, 'lock'], [/bbq|barbecue|grill|bonfire|fire ?pit/i, 'fire']
+];
+function aervaAmenityIcon(label){
+  const hit = AERVA_AMENITY_ICONS.find(([re]) => re.test(String(label || '')));
+  return aervaIcon(hit ? hit[1] : 'check', 20);
+}
+// What's included, as icons in a grid: the first ten, then "Show all".
+function aervaAmenityGridHtml(list, opts = {}){
+  const items = (list || []).map(a => String(a || '').trim()).filter(Boolean);
+  if(!items.length) return '';
+  const SHOW = opts.show || 10;
+  const cell = (a, i) => `<li class="amen${i >= SHOW ? ' amen-more' : ''}">${aervaAmenityIcon(a)}<span>${escapeMessageHtml(a)}</span></li>`;
+  return `<div class="amen-wrap${items.length <= SHOW ? ' is-open' : ''}"><ul class="amen-grid">${items.map(cell).join('')}</ul>
+    ${items.length > SHOW ? `<button type="button" class="amen-all" onclick="this.closest('.amen-wrap').classList.add('is-open'); this.remove();">Show all ${items.length} amenities</button>` : ''}</div>`;
+}
   function listingFactsHtml(listing){
-    const nice = (t) => { const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})/); if(!m) return String(t || '').trim(); const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
+    // "1:00 PM" stays as written; "13:00" becomes "1:00 PM" (a "1:00 PM" read as 1 o'clock showed "1:00 AM").
+    const nice = (t) => { const v = String(t || '').trim(); if(/[ap]\.?m/i.test(v)) return v; const m = v.match(/^(\d{1,2}):(\d{2})/); if(!m) return v; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
     const isResort = listing.property_type === 'Resort';
     const facts = [];
     const max = parseInt(listing.max_guests, 10);
@@ -12165,8 +12240,7 @@
     const servicesList = Array.isArray(listing.services) ? listing.services : [];
     const includedList = [...amenitiesList, ...servicesList];
     const amenitiesHtml = includedList.length
-      ? `<div class="listing-modal-section-title">What's Included</div>
-         <div class="listing-modal-amenity-grid">${includedList.map(a => `<span>✓ ${a}</span>`).join('')}</div>`
+      ? `<div class="listing-modal-section-title">What's included</div>${aervaAmenityGridHtml(includedList)}`
       : '';
 
     const paidAmenities = Array.isArray(listing.paid_amenities) ? listing.paid_amenities : [];
@@ -12193,11 +12267,11 @@
         : 'No pet fee';
       petPolicyHtml = `
         <div class="listing-modal-section-title">Pet Policy</div>
-        <div class="listing-modal-amenity-grid">
-          <span>✓ ${petTypes} welcome</span>
-          <span>✓ ${maxPetsLine}</span>
-          <span>✓ ${feeLine}</span>
-        </div>
+        <ul class="amen-grid amen-grid-short">
+          <li class="amen">${aervaIcon('paw')}<span>${escapeMessageHtml(petTypes)} welcome</span></li>
+          <li class="amen">${aervaIcon('check')}<span>${escapeMessageHtml(maxPetsLine)}</span></li>
+          <li class="amen">${aervaIcon('check')}<span>${escapeMessageHtml(feeLine)}</span></li>
+        </ul>
         ${more('How animals are counted', "<p>Service and emotional-support animals aren't counted toward the pet limit. The first one is free; each additional one is charged the pet fee. Young pets (under 1 year) travelling with an adult pet aren't counted either.</p>")}`;
     } else if(listing.pet_friendly === false){
       petPolicyHtml = `
@@ -12206,7 +12280,9 @@
     }
 
     const mapLinkHtml = (listing.latitude && listing.longitude)
-      ? `<a href="https://www.google.com/maps/search/?api=1&query=${listing.latitude},${listing.longitude}" target="_blank" rel="noopener" class="link" style="font-size:13px;">View on map</a>`
+      // A clear button, not a small text link (owner, 24 Nov 2026: "View on
+      // map button should be highlighted").
+      ? `<a href="https://www.google.com/maps/search/?api=1&query=${listing.latitude},${listing.longitude}" target="_blank" rel="noopener" class="map-open-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>View on map</a>`
       : '';
 
     // A Resort's booking column is structurally different enough (room
@@ -12273,11 +12349,12 @@
               <div class="listing-modal-section-title" style="margin-top:16px;">Photos</div>
               <div id="resortPhotosContainer" data-listing-id="${listing.id}"></div>
               ${buildWalkthroughTeaserHtml(listing)}
-              <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
+              <div class="listing-included">${amenitiesHtml}</div>
               <p class="desc" style="margin-top:16px;">${escapeMessageHtml(listing.description)}</p>
+              <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
             </div>
             <div class="listing-col-map">
-              <div class="listing-modal-section-title" style="margin-top:16px;">Location</div>
+              <div class="listing-modal-section-title" style="margin-top:16px;">Location &amp; nearby</div>
               ${(listing.latitude && listing.longitude) ? `
                 <div class="listing-map-embed" id="listingMapEmbed"></div>
                 <div style="margin-top:8px;">${mapLinkHtml}</div>
@@ -12286,7 +12363,6 @@
               ${aervaHostRecsHtml(listing)}
             </div>
           </div>
-          ${amenitiesHtml}
         </div>
       `;
     }
@@ -12406,11 +12482,13 @@
             <div class="listing-modal-section-title" style="margin-top:16px;">Photos</div>
             ${photosHtml}
             ${buildWalkthroughTeaserHtml(listing)}
-            <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
+            ${/* What's included first, then the description (owner, 24 Nov 2026). */''}
+            <div class="listing-included">${amenitiesHtml}</div>
             <p class="desc" style="margin-top:16px;">${escapeMessageHtml(listing.description)}</p>
+            <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
           </div>
           <div class="listing-col-map">
-            <div class="listing-modal-section-title" style="margin-top:16px;">Location</div>
+            <div class="listing-modal-section-title" style="margin-top:16px;">Location &amp; nearby</div>
             ${(listing.latitude && listing.longitude) ? `
               <div class="listing-map-embed" id="listingMapEmbed"></div>
               <div style="margin-top:8px;">${mapLinkHtml}</div>
@@ -12419,7 +12497,6 @@
               ${aervaHostRecsHtml(listing)}
           </div>
         </div>
-        ${amenitiesHtml}
         ${paidAmenitiesHtml}
         ${petPolicyHtml}
       </div>
@@ -15880,6 +15957,23 @@
   }
 
   const BROWSE_TABS = ['catSuites', 'catExperience'];
+  // The header's own way to bookings and the collection (owner, 24 Nov
+  // 2026): a guest gets My Bookings; a host, Manage Collection; someone who
+  // is both, Manage → Bookings / Collection. On a computer they leave the
+  // account menu, since they are now one click away in the header; the
+  // phone menu keeps them.
+  function aervaHeaderManage(isHost, hasBookings){
+    const show = (id, on) => { const el = document.getElementById(id); if(el) el.style.display = on ? '' : 'none'; };
+    const both = isHost && hasBookings;
+    show('catManage', both);
+    show('catManageBookingsMobile', both);
+    show('catManageCollectionMobile', both);
+    show('catCollection', isHost && !hasBookings);
+    show('catMyBookings', !isHost);
+    const menuBookings = document.getElementById('navMyBookingsLink'), menuCollection = document.getElementById('myListingsLink');
+    if(menuBookings) menuBookings.style.display = 'none';
+    if(menuCollection && isHost) setTimeout(() => { menuCollection.style.display = 'none'; }, 0);
+  }
 
   async function showTodayView(){
     document.body.classList.remove('showing-hero');
@@ -15937,6 +16031,13 @@
     document.getElementById('suites').style.display = 'none';
     document.getElementById('listingFullViewBody').innerHTML = buildListingDetailHtml(listing);
     loadListingReviews(document.getElementById('listingFullViewBody'), listing.id);
+    // The listing page's own map (the modal draws its map; this page did
+    // not, so its Location box could stay empty and the nearby places had
+    // nowhere to go — 24 Nov 2026).
+    {
+      const mapEl = document.getElementById('listingFullViewBody').querySelector('#listingMapEmbed');
+      if(mapEl && listing.latitude && listing.longitude) setTimeout(() => initListingMapEmbed(mapEl, listing.latitude, listing.longitude, listing.property_name), 0);
+    }
     document.getElementById('listingFullView').style.display = 'block';
     document.title = listing.property_name + ' — Aerva';
     try{
@@ -17335,6 +17436,7 @@
           // health — which is theirs, not their co-host's, and the server
           // sends a co-host no verification data at all.
           const showsHostPages = data.guest.hasActiveListing === true || data.guest.isCohost === true;
+          aervaHeaderManage(showsHostPages, data.guest.hasBookings === true);
           if(showsHostPages){
             // .nav-account-menu a's CSS expects display:block (full-width,
             // stacked, with its own top/bottom padding) — display:inline
@@ -19049,7 +19151,7 @@ async function aervaLoadNearby(root){
   box.dataset.loaded = '1';
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const id = box.dataset.nearbyFor;
-  box.innerHTML = '<div class="listing-modal-section-title" style="margin-top:22px;">Nearby</div><p style="font-size:13px; opacity:0.6;">Finding things to do and ways to get around…</p>';
+  box.innerHTML = '<p class="nb-empty">Finding places to eat, things to do and ways to get around…</p>';
   let d;
   try{
     const r = await fetch(SUITES_API_BASE + '/api/get-listings?nearby=' + encodeURIComponent(id));
@@ -19058,12 +19160,21 @@ async function aervaLoadNearby(root){
   }catch(e){ box.innerHTML = ''; return; }
   const T = d.transport || {};
   const transportRows = [].concat(T.metro || [], T.train || [], T.bus || [], T.taxi || [], T.airport || []);
-  if(!(d.things || []).length && !transportRows.length && !(d.taxiApps || []).length){ box.innerHTML = ''; return; }
+  const food = d.food || [];
+  if(!(d.things || []).length && !transportRows.length && !food.length && !(d.taxiApps || []).length){
+    box.innerHTML = d.unavailable ? '<p class="nb-empty">Nearby places could not be loaded just now. Please try again in a few minutes.</p>' : '';
+    return;
+  }
   const dir = (p, mode) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=${mode}`;
-  const row = (p, kind, mode) => `<li style="display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid #eee; font-size:14px;">
-      <span><strong>${esc(p.name)}</strong><br><span style="opacity:0.7;">${esc(p.label)} · ${Number(p.km)} km</span></span>
-      <span style="white-space:nowrap; text-align:right;"><a href="#" data-tp-link="${esc(p.link)}" data-tp-name="${esc(p.name)}" data-tp-kind="${kind}" style="color:var(--gold-text);">${esc(p.linkKind || 'Details')}</a><br>
-      <a href="#" data-tp-link="${esc(dir(p, mode))}" data-tp-name="${esc('Directions to ' + p.name)}" data-tp-kind="directions" style="color:var(--gold-text);">Directions</a></span></li>`;
+  // The kind of each place: its icon, on the map and in the lists.
+  const iconOf = (p) => /Airport/.test(p.label) ? 'plane' : /Metro/.test(p.label) ? 'metro' : /Railway/.test(p.label) ? 'train'
+    : /Bus/.test(p.label) ? 'bus' : /Taxi/.test(p.label) ? 'taxi' : 'food';
+  // One line per place, with its icon (owner, 24 Nov 2026: "streamlined").
+  const row = (p, kind, mode, icon) => `<li class="nb-row">
+      <span class="nb-row-ico nb-c-${icon}">${aervaIcon(icon, 18)}</span>
+      <span class="nb-row-main"><strong>${esc(p.name)}</strong><span>${esc(p.label)} · ${Number(p.km)} km</span></span>
+      <span class="nb-row-links"><a href="#" data-tp-link="${esc(dir(p, mode))}" data-tp-name="${esc('Directions to ' + p.name)}" data-tp-kind="directions">Directions</a>
+      <a href="#" data-tp-link="${esc(p.link)}" data-tp-name="${esc(p.name)}" data-tp-kind="${kind}">${esc(p.linkKind === 'OpenStreetMap' ? 'Map' : (p.linkKind || 'Details'))}</a></span></li>`;
   // A thing to do, with what helps a guest choose (owner, 23 Nov 2026):
   // a photo, what it is and two lines about it (Wikipedia), opening hours
   // and free or paid entry (OpenStreetMap). Every link still goes through
@@ -19071,7 +19182,7 @@ async function aervaLoadNearby(root){
   const thing = (p) => {
     const facts = [p.label, Number(p.km) + ' km', p.entry, p.hours ? 'Hours: ' + p.hours : ''].filter(Boolean).map(esc).join(' · ');
     return `<li class="nb-thing">
-      ${p.photo && /^https:\/\/upload\.wikimedia\.org\//.test(p.photo) ? `<img class="nb-photo" src="${esc(p.photo)}" alt="" decoding="async" onerror="this.remove()">` : '<span class="nb-photo nb-photo-empty" aria-hidden="true"></span>'}
+      ${p.photo && /^https:\/\/upload\.wikimedia\.org\//.test(p.photo) ? `<img class="nb-photo" src="${esc(p.photo)}" alt="" decoding="async" onerror="this.remove()">` : `<span class="nb-photo nb-photo-empty nb-c-star" aria-hidden="true">${aervaIcon('star', 22)}</span>`}
       <div class="nb-text">
         <div class="nb-name">${esc(p.name)}</div>
         ${p.blurb ? `<div class="nb-blurb">${esc(p.blurb)}</div>` : ''}
@@ -19086,25 +19197,80 @@ async function aervaLoadNearby(root){
   const intro = d.cityIntro && d.cityIntro.text ? `<div class="nb-intro"><div class="nb-intro-title">About ${esc(d.cityIntro.name)}</div>
       <p>${esc(d.cityIntro.text)}</p>
       <a href="#" data-tp-link="${esc(d.cityIntro.link)}" data-tp-name="${esc(d.cityIntro.name + ' travel guide')}" data-tp-kind="guide">Travel guide on Wikivoyage</a></div>` : '';
-  box.innerHTML = `<div class="listing-modal-section-title" style="margin-top:22px;">Nearby</div>
-    <div style="display:flex; gap:8px; margin:6px 0 8px;">
-      <button type="button" class="filter-clear nb-tab" data-tab="things" style="font-weight:600;">Things to do</button>
-      <button type="button" class="filter-clear nb-tab" data-tab="around">Getting around</button>
+  // Food and transport first: what the owner asked to see on the map.
+  const tabs = [
+    ['food', 'food', 'Food', food.length],
+    ['around', 'train', 'Transport', transportRows.length],
+    ['things', 'star', 'Things to do', (d.things || []).length]
+  ].filter(t => t[3] > 0 || t[0] === 'around');
+  const first = tabs[0] ? tabs[0][0] : 'around';
+  box.innerHTML = `
+    <div class="nb-tabs" role="tablist">${tabs.map(([k, ic, label, n]) => `<button type="button" role="tab" class="nb-tab${k === first ? ' is-on' : ''}" data-tab="${k}" aria-selected="${k === first}">${aervaIcon(ic, 16)}<span>${label}</span>${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>
+    <div class="nb-pane" data-pane="things"${first === 'things' ? '' : ' hidden'}>${intro}${(d.things || []).length ? '<ul class="nb-things">' + d.things.map(thing).join('') + '</ul>' : ''}</div>
+    <div class="nb-pane" data-pane="food"${first === 'food' ? '' : ' hidden'}>${food.length ? '<ul class="nb-rows">' + food.map(p => row(p, 'food', 'walking', 'food')).join('') + '</ul>' : ''}</div>
+    <div class="nb-pane" data-pane="around"${first === 'around' ? '' : ' hidden'}>
+      ${transportRows.length ? '<ul class="nb-rows">' + transportRows.map(p => row(p, 'transport', /Airport/.test(p.label) ? 'driving' : /Bus stop/.test(p.label) ? 'walking' : 'transit', iconOf(p))).join('') + '</ul>' : `<p class="nb-empty">${d.unavailable ? 'Stations nearby could not be loaded just now. Please try again in a few minutes.' : 'No stations listed nearby yet.'}</p>`}
+      ${(d.taxiApps || []).length ? `<p class="nb-taxi">${aervaIcon('taxi', 16)} Book a taxi: ${d.taxiApps.map(a => `<a href="#" data-tp-link="${esc(a.link)}" data-tp-name="${esc(a.name)}" data-tp-kind="taxi">${esc(a.name)}</a>`).join(' · ')}</p>` : ''}
     </div>
-    <div class="nb-pane" data-pane="things">${intro}${(d.things || []).length ? '<ul class="nb-things">' + d.things.map(thing).join('') + '</ul>' : `<p style="font-size:13px; opacity:0.7;">${d.unavailable ? 'Nearby places could not be loaded just now. Please try again later.' : 'Nothing listed nearby yet.'}</p>`}</div>
-    <div class="nb-pane" data-pane="around" style="display:none;">
-      ${transportRows.length ? '<ul style="list-style:none; margin:0; padding:0;">' + transportRows.map(p => row(p, 'transport', p.label === 'Airport' || /Airport/.test(p.label) ? 'driving' : 'transit')).join('') + '</ul>' : `<p style="font-size:13px; opacity:0.7;">${d.unavailable ? 'Stations nearby could not be loaded just now. Please try again later.' : 'No stations listed nearby yet.'}</p>`}
-      ${(d.taxiApps || []).length ? `<p style="font-size:14px; margin:10px 0 0;">Book a taxi: ${d.taxiApps.map(a => `<a href="#" data-tp-link="${esc(a.link)}" data-tp-name="${esc(a.name)}" data-tp-kind="taxi" style="color:var(--gold-text);">${esc(a.name)}</a>`).join(' · ')}</p>` : ''}
-    </div>
-    <p style="font-size:12px; opacity:0.65; margin:10px 0 0; line-height:1.5;">These are third-party places and services, shown for information only. Aerva does not own, check, book or run them and is not responsible for them. ${esc(d.attribution || '')}</p>`;
+    <p class="nb-note">Third-party places, shown for information only — Aerva does not own, check, book or run them. ${esc(d.attribution || '')}</p>`;
   box.querySelectorAll('.nb-tab').forEach(b => b.addEventListener('click', () => {
-    box.querySelectorAll('.nb-tab').forEach(x => x.style.fontWeight = x === b ? '600' : '');
-    box.querySelectorAll('.nb-pane').forEach(x => x.style.display = x.dataset.pane === b.dataset.tab ? '' : 'none');
+    box.querySelectorAll('.nb-tab').forEach(x => { const on = x === b; x.classList.toggle('is-on', on); x.setAttribute('aria-selected', String(on)); });
+    box.querySelectorAll('.nb-pane').forEach(x => { x.hidden = x.dataset.pane !== b.dataset.tab; });
+    aervaNearbyShow(root, b.dataset.tab);
   }));
+  // On the map too (owner, 24 Nov 2026: "Map should show nearby
+  // restaurants, Train, bus stop").
+  aervaNearbyOnMap(root, { things: d.things || [], food, transport: transportRows.filter(p => !/Airport/.test(p.label)), iconOf, first });
   box.querySelectorAll('[data-tp-link]').forEach(a => a.addEventListener('click', (e) => {
     e.preventDefault();
     aervaOpenThirdParty({ link: a.dataset.tpLink, name: a.dataset.tpName, kind: a.dataset.tpKind, listingId: id });
   }));
+}
+// Nearby places on the listing's own map: an icon pin for each, in three
+// groups the chips switch on and off. The group whose tab is open is shown
+// by default, so the map never turns into a cloud of pins.
+function aervaNearbyOnMap(root, data){
+  const el = root && root.querySelector('#listingMapEmbed');
+  if(!el) return;
+  const draw = () => {
+    const map = el._aervaMap;
+    if(!map || !window.L || el._aervaNearby) return;
+    const esc = escapeMessageHtml;
+    const pin = (p, icon) => L.marker([p.lat, p.lng], { icon: L.divIcon({ className: 'nb-pin-wrap', iconSize: [30, 30], iconAnchor: [15, 15],
+        html: `<span class="nb-pin nb-c-${icon}" title="${esc(p.name)}">${aervaIcon(icon, 16)}</span>` }), riseOnHover: true })
+      .bindPopup(`<strong>${esc(p.name)}</strong><br><span style="opacity:0.75;">${esc(p.label)} · ${Number(p.km)} km</span>`, { closeButton: false });
+    const layers = {
+      things: L.layerGroup(data.things.filter(p => Number(p.km) <= 8).map(p => pin(p, 'star'))),
+      food: L.layerGroup(data.food.map(p => pin(p, 'food'))),
+      around: L.layerGroup(data.transport.filter(p => Number(p.km) <= 8).map(p => pin(p, data.iconOf(p))))
+    };
+    el._aervaNearby = layers;
+    // One set of controls, not two (owner: "should be streamlined"): the
+    // tabs under the map choose both the list and the pins on the map.
+    aervaNearbyShow(root, data.first);
+  };
+  if(el._aervaMap) draw(); else el.addEventListener('aerva-map-ready', draw, { once: true });
+}
+function aervaNearbyLayer(el, key, on, fit){
+  const map = el._aervaMap, layers = el._aervaNearby;
+  if(!map || !layers || !layers[key]) return;
+  if(on) layers[key].addTo(map); else layers[key].remove();
+  const chip = el.parentElement && el.parentElement.querySelector(`.nb-chip[data-layer="${key}"]`);
+  if(chip){ chip.setAttribute('aria-pressed', String(on)); chip.classList.toggle('is-on', on); }
+  if(fit){
+    // Everything that is on the map, and the home itself, in view.
+    const pts = [el._aervaCenter];
+    Object.values(layers).forEach(g => { if(map.hasLayer(g)) g.getLayers().forEach(m => pts.push(m.getLatLng())); });
+    if(pts.length > 1) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [56, 40], paddingBottomRight: [36, 36], maxZoom: 16 });
+    else map.setView(el._aervaCenter, 14);
+  }
+}
+// Opening a tab shows that group on the map (and only that one).
+function aervaNearbyShow(root, tab){
+  const el = root && root.querySelector('#listingMapEmbed');
+  if(!el || !el._aervaNearby) return;
+  ['things', 'food', 'around'].forEach(k => aervaNearbyLayer(el, k, k === tab, false));
+  aervaNearbyLayer(el, tab, true, true);
 }
 // The third-party notice: shown every time, agreed to by ticking, recorded, then the link opens.
 function aervaOpenThirdParty({ link, name, kind, listingId }){

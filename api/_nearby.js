@@ -16,10 +16,20 @@
 // Links: the place's own website or Wikipedia page when OpenStreetMap has
 // one, else its OpenStreetMap page; directions open Google Maps (no key).
 
-const OVERPASS_URL = process.env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
+// The public Overpass servers are busy and often answer 429 or 504 (owner,
+// 24 Nov 2026: "Nearby places could not be loaded just now"). So the ask
+// goes to the next server when one refuses or is slow; the first answer
+// wins. OVERPASS_URL, when set, is tried first.
+const OVERPASS_URLS = [process.env.OVERPASS_URL, 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'].filter((u, i, a) => u && a.indexOf(u) === i);
+const OVERPASS_URL = OVERPASS_URLS[0];
 const CACHE_DAYS = 30;
-const RETRY_MINUTES = 60;
+// After a failure, asked again this soon (was 60 minutes: one busy moment
+// left a listing with no Nearby for an hour).
+const RETRY_MINUTES = 10;
 const THINGS_RADIUS_M = 8000, TRANSPORT_RADIUS_M = 6000, LOCAL_RADIUS_M = 3000, AIRPORT_RADIUS_M = 80000;
+// Owner, 24 Nov 2026: "Map should show nearby restaurants, Train, bus stop".
+const FOOD_RADIUS_M = 1500, BUS_STOP_RADIUS_M = 800, MAX_FOOD = 10;
 const MAX_THINGS = 14;
 const ATTRIBUTION = 'Places: © OpenStreetMap contributors (ODbL)';
 // The richer details (owner, 23 Nov 2026: "things to do around should
@@ -29,7 +39,7 @@ const ATTRIBUTION = 'Places: © OpenStreetMap contributors (ODbL)';
 const WIKI_ATTRIBUTION = 'Descriptions and photos: Wikipedia and Wikivoyage (CC BY-SA)';
 // Bumped when the shape of a cached answer changes: an older one is asked
 // again, so every listing gets the richer details within a day of use.
-const DATA_VERSION = 2;
+const DATA_VERSION = 3;   // 3: food, bus stops (24 Nov 2026)
 const WIKI_TIMEOUT_MS = 6000;
 
 function km(aLat, aLng, bLat, bLng) {
@@ -51,6 +61,8 @@ function query(lat, lng) {
   nwr${at(TRANSPORT_RADIUS_M)}["railway"~"^(station|halt)$"]["name"];
   nwr${at(TRANSPORT_RADIUS_M)}["station"~"^(subway|light_rail)$"]["name"];
   nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(bus_station|taxi)$"];
+  nwr${at(FOOD_RADIUS_M)}["amenity"~"^(restaurant|cafe|fast_food)$"]["name"];
+  node${at(BUS_STOP_RADIUS_M)}["highway"="bus_stop"];
   nwr${at(AIRPORT_RADIUS_M)}["aeroway"="aerodrome"]["iata"]["name"];
 );out center tags 400;`;
 }
@@ -64,7 +76,7 @@ const THING_LABEL = {
 
 // Turns Overpass elements into the two lists, nearest first.
 function build(lat, lng, elements) {
-  const things = [], transport = { metro: [], train: [], bus: [], taxi: [], airport: [] };
+  const things = [], food = [], transport = { metro: [], train: [], bus: [], taxi: [], airport: [] };
   const seen = new Set();
   for (const e of elements || []) {
     const t = e.tags || {};
@@ -93,6 +105,14 @@ function build(lat, lng, elements) {
     }
     if (t.railway === 'station' || t.railway === 'halt') { if (name) transport.train.push({ ...item, label: 'Railway station' }); continue; }
     if (t.amenity === 'bus_station') { transport.bus.push({ ...item, name: name || 'Bus station', label: 'Bus station' }); continue; }
+    if (t.highway === 'bus_stop') { transport.bus.push({ ...item, name: name || 'Bus stop', label: 'Bus stop' }); continue; }
+    if (t.amenity === 'restaurant' || t.amenity === 'cafe' || t.amenity === 'fast_food') {
+      if (!name) continue;
+      const cuisine = typeof t.cuisine === 'string' ? t.cuisine.split(';')[0].replace(/_/g, ' ').trim() : '';
+      const kindLabel = t.amenity === 'cafe' ? 'Café' : t.amenity === 'fast_food' ? 'Quick bite' : 'Restaurant';
+      food.push({ ...item, label: cuisine ? `${kindLabel} · ${cuisine.charAt(0).toUpperCase() + cuisine.slice(1)}` : kindLabel });
+      continue;
+    }
     if (t.amenity === 'taxi') { transport.taxi.push({ ...item, name: name || 'Taxi stand', label: 'Taxi stand' }); continue; }
     if (!name) continue;
     const kind = t.tourism || t.historic || t.leisure || t.natural || t.amenity;
@@ -107,7 +127,8 @@ function build(lat, lng, elements) {
   return {
     v: DATA_VERSION,
     things: things.slice(0, MAX_THINGS).map(({ rank, ...x }) => x),
-    transport: { metro: near(transport.metro, 3), train: near(transport.train, 2), bus: near(transport.bus, 2), taxi: near(transport.taxi, 2), airport: near(transport.airport, 2) },
+    food: near(food, MAX_FOOD).map(({ _wiki, _wikidata, ...x }) => x),
+    transport: { metro: near(transport.metro, 3), train: near(transport.train, 2), bus: near(transport.bus, 3), taxi: near(transport.taxi, 2), airport: near(transport.airport, 2) },
     // Ride-hailing apps: the guest's own app, picked up at the property.
     taxiApps: [
       { name: 'Uber', link: `https://m.uber.com/ul/?action=setPickup&pickup[latitude]=${lat}&pickup[longitude]=${lng}` },
@@ -118,17 +139,29 @@ function build(lat, lng, elements) {
   };
 }
 
-async function fetchOverpass(lat, lng) {
+async function fetchOverpassFrom(url, body, ms) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 12000);
+  const timer = setTimeout(() => ctl.abort(), ms);
   try {
-    const r = await fetch(OVERPASS_URL, { method: 'POST', signal: ctl.signal,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Aerva/1.0 (+https://aerva.in)' },
-      body: 'data=' + encodeURIComponent(query(lat, lng)) });
-    if (!r.ok) throw new Error(`Overpass ${r.status}`);
+    const r = await fetch(url, { method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Aerva/1.0 (+https://aerva.in; hello@aerva.in)' }, body });
+    if (!r.ok) throw new Error(`Overpass ${r.status} at ${new URL(url).hostname}`);
     const j = await r.json();
-    return Array.isArray(j.elements) ? j.elements : [];
+    if (!Array.isArray(j.elements)) throw new Error(`Overpass gave no places at ${new URL(url).hostname}`);
+    return j.elements;
   } finally { clearTimeout(timer); }
+}
+// Each server in turn, within about 25 seconds in all.
+async function fetchOverpass(lat, lng) {
+  const body = 'data=' + encodeURIComponent(query(lat, lng));
+  const started = Date.now(), errors = [];
+  for (const url of OVERPASS_URLS) {
+    const left = 25000 - (Date.now() - started);
+    if (left < 3000) break;
+    try { return await fetchOverpassFrom(url, body, Math.min(12000, left)); }
+    catch (err) { errors.push(err.name === 'AbortError' ? `timed out at ${new URL(url).hostname}` : err.message); }
+  }
+  throw new Error('No Overpass server answered: ' + errors.join('; '));
 }
 
 // ---- Richer details from Wikipedia and Wikivoyage (free, no key) ----
