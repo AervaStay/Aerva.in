@@ -165,7 +165,19 @@ async function hostFlags(sql, guest) {
   } catch (err) {
     console.error('co-host check failed (non-fatal):', err);
   }
-  return { hasActiveListing, isCohost };
+  // Has this account booked anything — its own bookings, or a paid place in
+  // a group (owner, 24 Nov 2026: a host who is also a guest gets "Manage →
+  // Bookings / Collection" in the header; a guest gets "My Bookings").
+  let hasBookings = false;
+  try {
+    const b = await sql`SELECT 1 FROM orders WHERE guest_id = ${guest.id} AND razorpay_payment_id IS NOT NULL LIMIT 1`;
+    hasBookings = b.length > 0;
+    if (!hasBookings) {
+      const g = await sql`SELECT 1 FROM group_claims WHERE guest_id = ${guest.id} AND status = 'paid' LIMIT 1`.catch(() => []);
+      hasBookings = g.length > 0;
+    }
+  } catch (err) { console.error('bookings check failed (non-fatal):', err && err.message); }
+  return { hasActiveListing, isCohost, hasBookings };
 }
 
 // What every successful sign-in answers with: a session under the account's
@@ -516,7 +528,7 @@ module.exports = async (req, res) => {
       // account_type flips to 'guest_host' the moment a property is
       // submitted, so it is not used — a pending or rejected listing has
       // nothing to show.
-      const { hasActiveListing, isCohost } = await hostFlags(sql, guest);
+      const { hasActiveListing, isCohost, hasBookings } = await hostFlags(sql, guest);
 
       // ---- Standing shown beside the name in the header ----
       // A host is also a guest, so one of the two has to win. The HOST
@@ -698,7 +710,7 @@ module.exports = async (req, res) => {
       try { giftWaiting = await require('./_gifts').popupForGuest(sql, { guestId: guest.id, email: guest.email }); }
       catch (err) { /* never the reason a session check fails */ }
       return res.status(200).json({ guest: { ...safeGuest(guest), profile_photo_url: guest.profile_photo_url || null,
-        hasActiveListing, isCohost, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting } });
+        hasActiveListing, isCohost, hasBookings, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting } });
     } catch (err) {
       console.error('guest-auth (GET) error:', err);
       return res.status(500).json({ error: 'Could not verify your session.' });
