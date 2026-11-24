@@ -2,7 +2,7 @@
   "functions": {
     "api/get-listings.js": {
       "maxDuration": 60,
-      "includeFiles": "{node_modules/pdfkit/js/data/**,aerva-policies.js}"
+      "includeFiles": "{node_modules/pdfkit/js/data/**,aerva-policies.js,aerva-occasions.js}"
     },
     "api/get-pending-listings.js": {
       "maxDuration": 60,
@@ -64,6 +64,26 @@
     {
       "source": "/stays-in/:city",
       "destination": "/api/get-listings?seo=city&city=:city"
+    },
+    {
+      "source": "/getaways-from",
+      "destination": "/api/get-listings?seo=getaways"
+    },
+    {
+      "source": "/getaways-from/",
+      "destination": "/api/get-listings?seo=getaways"
+    },
+    {
+      "source": "/getaways-from/:city",
+      "destination": "/api/get-listings?seo=getaway&city=:city"
+    },
+    {
+      "source": "/long-weekends",
+      "destination": "/api/get-listings?seo=weekends"
+    },
+    {
+      "source": "/did-you-know",
+      "destination": "/api/get-listings?seo=facts"
     },
     {
       "source": "/sitemap.xml",
