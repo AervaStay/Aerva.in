@@ -7116,7 +7116,7 @@
     ensureGuideButton();
     let seen = false; try{ seen = localStorage.getItem(TOUR_KEY) === '1'; }catch(e){ seen = true; }   // no storage: never nag
     if(seen || maybeStartTour.started) return;
-    if(new URLSearchParams(location.search).get('view')) return;
+    if(!aervaOnListingsView()) return;
     maybeStartTour.started = true;
     let tries = 0;
     const tick = () => {
@@ -7525,7 +7525,7 @@
   // Map, with Wikipedia's one-line summary where it has one).
   // =====================================================================
   const OWL_SVG = (size, cls) => `<svg class="${cls || ''}" width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg>`;
-  // ERA, the local guide (named Era by the owner, 24 Nov 2026; the code
+  // ARYA, the local guide (named Arya by the owner, 24 Nov 2026; the code
   // still says "tara" in places — the same character). (owner, 24 Nov 2026: "use a guide kind of image
   // not fox"; "Make guide a girl character"; "It will change its dress
   // everyday"; then "create our own … may be design based on my daughter
@@ -7609,8 +7609,12 @@
   // transparent background, about 600 px tall) — the day's picture is shown
   // instead of the drawing. Until a picture exists (or if it fails to load),
   // the drawing stays. Pictures move gently (aerva.css .tara-pic).
+  // Which outfits have a painted picture in tara/ — none yet, so nothing is
+  // asked for (an empty list means no missing-file requests at all).
+  const TARA_PICTURES = [];
   const taraPicOk = {};
   function taraPicFor(outfit){
+    if(!TARA_PICTURES.includes(outfit)) return false;
     if(taraPicOk[outfit] !== undefined) return taraPicOk[outfit];
     taraPicOk[outfit] = false;
     const im = new Image();
@@ -7684,12 +7688,19 @@
       el.classList.toggle('is-off', top < heroLimit - 1 || top + h < 60);
     });
   }
+  // The page that lists homes: no ?view, or one of the browse views
+  // (the header's Suites link opens index.html?view=suites, which is why
+  // the guides never showed for someone who had clicked it).
+  function aervaOnListingsView(){
+    const v = new URLSearchParams(location.search).get('view');
+    return !v || ['suites', 'experiences', 'all', 'home'].includes(v);
+  }
   function sideGuides(){
     const { l, r } = sideEls();
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     const suites = document.getElementById('suites');
     // The home page and its search results alike: wherever the homes are listed.
-    const onHome = suites && suites.offsetParent !== null && !new URLSearchParams(location.search).get('view');
+    const onHome = suites && suites.offsetParent !== null && aervaOnListingsView();
     if(dykFacts === null) loadDidYouKnow();
     const show = !!(onHome && sideRoom() && dykFacts && dykFacts.length);
     l.hidden = !show; r.hidden = !show || !foxCityList().length;
@@ -7816,7 +7827,7 @@
         ${stayHtml}
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>
       </div>
-      <div class="guide-who">${FOX_SVG(86)}<span>Era, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
+      <div class="guide-who">${FOX_SVG(86)}<span>Arya, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
     sidePlace();
   }
   (function wireDidYouKnow(){
