@@ -1566,6 +1566,18 @@ module.exports = async (req, res) => {
     // GET ?nearby=<listingId> → OpenStreetMap places near the property (cached 30 days).
     // GET ?nearbyConsent=1&listing=&item=&link=&kind= → the guest agreed to the
     //   third-party notice before a link opened (recorded; signed in or not).
+    // GET ?cityGuide=<city> — a few lines about the city and 3–4 things to
+    // do there, for Arya (_city-guide.js: Wikipedia and Wikivoyage, free).
+    if (req.query.cityGuide !== undefined) {
+      try {
+        const out = await require('./_city-guide').cityGuide(String(req.query.cityGuide || ''));
+        res.setHeader('Cache-Control', (out.about || out.things.length) ? 'public, max-age=3600, s-maxage=604800, stale-while-revalidate=604800' : 'public, max-age=0, s-maxage=600');
+        return res.status(200).json(out);
+      } catch (err) {
+        console.error('cityGuide failed:', err && err.message);
+        return res.status(200).json({ city: String(req.query.cityGuide || '').slice(0, 60), about: '', things: [], unavailable: true });
+      }
+    }
     if (req.query.nearby !== undefined) {
       const out = await require('./_nearby').nearbyFor(sql, Number(req.query.nearby));
       if (out.error) return res.status(out.status || 400).json({ error: out.error });
