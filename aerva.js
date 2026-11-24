@@ -6610,7 +6610,7 @@
     im.classList.add('is-active');
     spState.idx = next;
     spShowText();
-    setTimeout(() => { prev.classList.remove('is-leaving'); spState.busy = false; }, 2300);
+    setTimeout(() => { prev.classList.remove('is-leaving'); spState.busy = false; }, 2500);
     const after = imgs[(next + 1) % imgs.length];
     if(after && after !== im && !after.dataset.broken){ after.loading = 'eager'; setTimeout(() => { if(after.decode) after.decode().catch(() => {}); }, 600); }
   }
@@ -7525,7 +7525,8 @@
   // Map, with Wikipedia's one-line summary where it has one).
   // =====================================================================
   const OWL_SVG = (size, cls) => `<svg class="${cls || ''}" width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg>`;
-  // TARA, the local guide (owner, 24 Nov 2026: "use a guide kind of image
+  // ERA, the local guide (named Era by the owner, 24 Nov 2026; the code
+  // still says "tara" in places — the same character). (owner, 24 Nov 2026: "use a guide kind of image
   // not fox"; "Make guide a girl character"; "It will change its dress
   // everyday"; then "create our own … may be design based on my daughter
   // image"; "character should resemble closely with animation like tara").
@@ -7601,7 +7602,27 @@
     const bow = look.outfit === 'frock' ? look.p.a : null;
     return `<svg class="tara" width="${Math.round(size * 0.84)}" height="${size}" viewBox="0 0 100 120" aria-hidden="true" data-outfit="${look.outfit}"><g class="guide-flag"><path d="M86 52v44" stroke="#5a3a1d" stroke-width="2.2" stroke-linecap="round"/><path d="M86 52l12 4.5-12 5z" fill="${look.p.b}"/></g>${(TARA_OUTFITS[look.outfit] || TARA_OUTFITS.frock)(look.p, u)}${TARA_HEAD(u, bow)}</svg>`;
   }
-  const FOX_SVG = (size) => taraSvg(size);
+  // PAINTED TARA (owner, 24 Nov 2026: "Use Anime AI"). When painted
+  // pictures of her are put in the repo's tara/ folder — one per outfit,
+  // named after it (tara/puffer.png, tara/turtleneck.png, tara/frock.png,
+  // tara/lehenga.png, tara/kurta.png, tara/dungarees.png, tara/raincoat.png;
+  // transparent background, about 600 px tall) — the day's picture is shown
+  // instead of the drawing. Until a picture exists (or if it fails to load),
+  // the drawing stays. Pictures move gently (aerva.css .tara-pic).
+  const taraPicOk = {};
+  function taraPicFor(outfit){
+    if(taraPicOk[outfit] !== undefined) return taraPicOk[outfit];
+    taraPicOk[outfit] = false;
+    const im = new Image();
+    im.onload = () => { if(im.naturalWidth > 20){ taraPicOk[outfit] = true; try{ const r = document.getElementById('sideFox'); if(r && !r.hidden) drawFox(); }catch(e){} } };
+    im.src = 'tara/' + outfit + '.png';
+    return false;
+  }
+  const FOX_SVG = (size) => {
+    const look = taraLook();
+    if(taraPicFor(look.outfit)) return `<span class="tara-pic" style="height:${size}px"><img src="tara/${look.outfit}.png" alt="" height="${size}"></span>`;
+    return taraSvg(size);
+  };
   window.AERVA_TARA = { outfits: Object.keys(TARA_OUTFITS), draw: (outfit, pi, size) => taraSvg(size || 120, outfit, TARA_PALETTES[pi || 0]) };
   window.AERVA_OWL_SVG = OWL_SVG;
   const SIDE_MIN = 300;
@@ -7619,6 +7640,7 @@
       });
       r.addEventListener('click', (e) => {
         if(e.target.closest('[data-fox-next]')){ foxStep(); return; }
+        const hm = e.target.closest('[data-fox-home]'); if(hm){ openListingDetail(hm.dataset.foxHome); return; }
         const g = e.target.closest('[data-fox-city]'); if(g) fySearchPlace(g.dataset.foxCity);
       });
       window.addEventListener('resize', () => { try{ sideGuides(); }catch(e){} });
@@ -7721,16 +7743,41 @@
     foxCities = { n: approvedListings.length, loc: !!guestLocation, list };
     return list;
   }
-  async function foxThings(home){
+  // Things to do around a city (owner, 24 Nov 2026: "fetch things to do
+  // around in Pune and then show our properties in Pune"): gathered from
+  // up to four of our homes there (each home's "Location & nearby"), the
+  // same place counted once, nearest first, so one home with nothing
+  // fetched yet no longer leaves the city empty.
+  const foxHomesIn = (city) => approvedListings.filter(l => (l.listing_type || 'stay') !== 'experience' && fyNorm(fyCity(l)) === fyNorm(city));
+  async function foxNearbyOf(home){
     const key = 'aerva_fox_things:' + home.id;
     try{ const c = JSON.parse(sessionStorage.getItem(key) || 'null'); if(c) return c; }catch(e){}
     try{
       const r = await fetch(SUITES_API_BASE + '/api/get-listings?nearby=' + encodeURIComponent(home.id));
       const d = await r.json();
-      const list = (d.things || []).filter(x => x && x.name).slice(0, 12).map(x => ({ name: x.name, label: x.label || 'Place', km: Number(x.km) || 0, about: x.about || x.blurb || '', link: x.linkKind === 'Wikipedia' ? x.link : '' }));
+      const list = (d.things || []).filter(x => x && x.name).slice(0, 15).map(x => ({ name: x.name, label: x.label || 'Place', km: Number(x.km) || 0, lat: Number(x.lat) || null, lng: Number(x.lng) || null,
+        about: x.about || x.blurb || '', link: x.linkKind === 'Wikipedia' ? x.link : '', home: home.id }));
       if(!d.unavailable) try{ sessionStorage.setItem(key, JSON.stringify(list)); }catch(e){}
       return list;
     }catch(e){ return []; }
+  }
+  const foxCityCache = {};
+  async function foxThings(home){
+    const city = fyCity(home);
+    if(foxCityCache[fyNorm(city)]) return foxCityCache[fyNorm(city)];
+    const homes = [home].concat(foxHomesIn(city).filter(l => String(l.id) !== String(home.id))).slice(0, 4);
+    const all = [];
+    for(const h of homes){ (await foxNearbyOf(h)).forEach(x => all.push(x)); if(all.length >= 12) break; }
+    const seen = new Set(), out = [];
+    all.sort((x, y) => x.km - y.km).forEach(x => { const k = fyNorm(x.name); if(!seen.has(k)){ seen.add(k); out.push(x); } });
+    if(out.length) foxCityCache[fyNorm(city)] = out.slice(0, 12);
+    return out.slice(0, 12);
+  }
+  // Our homes nearest to a place (or simply in the city), for "Stay nearby".
+  function foxStayNear(city, t){
+    const homes = foxHomesIn(city);
+    const d = (l) => (t && t.lat && t.lng && l.latitude && l.longitude) ? haversineDistanceKm(t.lat, t.lng, +l.latitude, +l.longitude) : 9999;
+    return homes.slice().sort((x, y) => d(x) - d(y) || (Number(x.nightly_rate) || 0) - (Number(y.nightly_rate) || 0)).slice(0, 2).map(l => ({ l, km: d(l) }));
   }
   // Moves to the next place, or the next city once a city is done.
   async function foxStep(){
@@ -7754,17 +7801,22 @@
     const things = await foxThings(c.home);
     const t = things[st.idx || 0];
     const about = t && t.about ? (t.about.length > 150 ? t.about.slice(0, 147).replace(/\s+\S*$/, '') + '…' : t.about) : '';
+    const homesHere = foxHomesIn(c.city).length;
+    const stays = foxStayNear(c.city, t);
+    const stayHtml = stays.length ? `<div class="guide-stays"><span class="guide-stays-t">${t ? 'Stay nearby' : 'Our homes in ' + escapeMessageHtml(c.city)}</span>
+        ${stays.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(Number(x.l.nightly_rate)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
     el.querySelector('.side-inner').innerHTML = `
       <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">
         <span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span>
         ${t ? `<h4>${escapeMessageHtml(t.name)}</h4>
-          <p class="guide-meta">${escapeMessageHtml(t.label)} · ${t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km'} from ${escapeMessageHtml(c.home.property_name || 'our home')}</p>
+          <p class="guide-meta">${escapeMessageHtml(t.label)}${t.km ? ' · ' + (t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km') + ' from our home' : ''}</p>
           ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
           ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}`
-        : `<h4>${escapeMessageHtml(c.city)}</h4><p>Homes on Aerva in ${escapeMessageHtml(c.city)}. Places to see nearby are on each home's page.</p>`}
-        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">Homes in ${escapeMessageHtml(c.city)} →</button>
+        : `<h4>${escapeMessageHtml(c.city)}</h4><p>I am still finding places to see around ${escapeMessageHtml(c.city)}. Meanwhile, here is where you can stay.</p>`}
+        ${stayHtml}
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>
       </div>
-      <div class="guide-who">${FOX_SVG(86)}<span>Tara, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
+      <div class="guide-who">${FOX_SVG(86)}<span>Era, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
     sidePlace();
   }
   (function wireDidYouKnow(){
@@ -18089,7 +18141,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // is not smooth"): a 2.2 s fade with a gentle ease (aerva.css), and the
     // photo after the next one is decoded ahead, so a large photo never
     // stutters as it comes in.
-    const FADE_MS = 2300;
+    const FADE_MS = 2500;
     let busy = false, leavingTimer = null;
     function ready(img){
       if(img.complete && img.naturalWidth) return (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => true);
@@ -18542,9 +18594,12 @@ function aervaAmenityGridHtml(list, opts = {}){
     // keep the session and show the logged-in state from what this browser
     // already knows, then try once more a little later.
     let sessionRetried = false;
+    // "Tanish Jain" → "Tanish"; an email → the part before @.
+    function aervaFirstName(v){ const t = String(v || '').trim(); if(!t) return ''; if(t.includes('@')) return t.split('@')[0]; return t.split(/\s+/)[0]; }
     function showCachedLoggedIn(){
       const cachedName = safeStorage.get('aerva_guest_name') || safeStorage.get('aerva_guest_email') || '';
-      const greeting = 'Hi, ' + (cachedName || 'there');
+      // First name only: the full name wrapped onto three lines (owner, 24 Nov 2026).
+      const greeting = 'Hi, ' + (aervaFirstName(cachedName) || 'there');
       if(guestNameDisplay) guestNameDisplay.textContent = greeting;
       if(guestLoginLink) guestLoginLink.style.display = 'none';
       if(guestAccountBox) guestAccountBox.style.display = 'inline-flex';
@@ -18597,7 +18652,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           showReviewReminder(Number(data.guest.pendingReviews) || 0);
           renderNavNotifications(data.guest.notifications || []);
           showWalletReminder(data.guest.wallet, token);
-          const greeting = 'Hi, ' + (data.guest.name || data.guest.email || data.guest.phone || 'there');
+          const greeting = 'Hi, ' + (aervaFirstName(data.guest.name || data.guest.email || data.guest.phone) || 'there');
           if(data.guest.name) safeStorage.set('aerva_guest_name', data.guest.name);
           guestNameDisplay.textContent = greeting;
           guestLoginLink.style.display = 'none';

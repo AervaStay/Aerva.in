@@ -4840,3 +4840,49 @@ body:has(#inboxOverlay.open) .guide-btn, body.hp-open .guide-btn, body.has-reser
 .tara .guide-flag{ transform-origin:left bottom; animation:guide-wag 2.4s ease-in-out infinite; }
 .side-guide:hover .tara .kid-head{ animation:guide-tilt .9s ease-in-out; }
 @media (prefers-reduced-motion: reduce){ .tara *{ animation:none !important; } }
+
+/* ---------- SMOOTHER WALLPAPER CHANGES (24 Nov 2026) ----------
+   Owner: "Currently change of wall paper is not smooth". Two causes:
+   1. The slow zoom: the incoming photo started at normal size while the
+      outgoing one had already zoomed in ~5%, so every change looked like a
+      small shrink under the fade. The zoom is gone; it is a pure cross-fade.
+   2. Every one of the ten full-screen photos asked the browser to keep it
+      ready for animation (will-change), which on big screens costs a lot of
+      graphics memory and makes the fade stutter. Now only the photo showing
+      and the one fading are kept ready; the others are put away. */
+.filter-bg-slides img, .sp-stage img{ animation:none !important; transform:none; will-change:auto; visibility:hidden;
+  transition:opacity 2.4s cubic-bezier(.4,0,.2,1), visibility 0s linear 2.4s; }
+.filter-bg-slides img.is-active, .sp-stage img.is-active{ visibility:visible; will-change:opacity; transition:opacity 2.4s cubic-bezier(.4,0,.2,1), visibility 0s; }
+.filter-bg-slides img.is-leaving, .sp-stage img.is-leaving{ visibility:visible; transition:none; }
+@media (prefers-reduced-motion: reduce){ .filter-bg-slides img, .sp-stage img{ transition:none; } }
+/* The greeting stays on one line (24 Nov 2026: "this looks messy") */
+.nav-account-name{ white-space:nowrap; max-width:150px; overflow:hidden; text-overflow:ellipsis; display:inline-block; vertical-align:middle; }
+/* A tidier header (owner, 24 Nov 2026: "this looks messy"): the logo never
+   squeezes ("Stay Elegant" on one line), a clear gap before the icons, and
+   the header may use more of a wide screen than the page below it. */
+header nav.wrap{ max-width:min(1440px, calc(100vw - 48px)); }
+.nav-logo{ flex:0 0 auto; }
+.nav-tagline, .nav-wordmark{ white-space:nowrap; }
+.header-category-nav{ margin:0 auto; padding:0 24px; }
+.nav-links{ flex:0 0 auto; }
+@media (max-width:1500px){
+  .header-category-nav{ gap:22px; }
+  .category-item{ letter-spacing:0.1em; }
+}
+@media (max-width:1320px){
+  .header-category-nav{ gap:16px; padding:0 14px; }
+  .category-item{ font-size:10.5px; letter-spacing:0.07em; }
+  .nav-links{ gap:16px; }
+}
+/* Tara: our homes after the place to see (24 Nov 2026) */
+.guide-stays{ margin:8px 0 8px; padding-top:8px; border-top:1px dashed #e3d8c8; display:flex; flex-direction:column; gap:6px; }
+.guide-stays-t{ font-size:10.5px; letter-spacing:0.14em; text-transform:uppercase; color:#8a6c39; }
+.guide-stay{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; width:100%; padding:7px 10px; border:1px solid #ece3d6; border-radius:10px; background:#fbf8f3; font:inherit; color:#1c1a17; cursor:pointer; text-align:left; }
+.guide-stay span{ font-weight:500; font-size:13px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.guide-stay em{ font-style:normal; font-size:11.5px; color:#6b6257; white-space:nowrap; }
+.guide-stay:hover{ border-color:#d8cfc0; background:#fff; }
+/* Painted Tara pictures (tara/<outfit>.png), when present */
+@keyframes tara-breathe{ 0%,100%{ transform:translateY(0) rotate(0); } 50%{ transform:translateY(-2px) rotate(-1.5deg); } }
+.tara-pic{ display:inline-flex; align-items:flex-end; }
+.tara-pic img{ display:block; width:auto; transform-origin:50% 100%; animation:tara-breathe 4s ease-in-out infinite; filter:drop-shadow(0 4px 6px rgba(0,0,0,0.12)); }
+@media (prefers-reduced-motion: reduce){ .tara-pic img{ animation:none; } }
