@@ -390,6 +390,11 @@ async function cohostGate(req, res, accountId) {
       const o = await sql`SELECT listing_id FROM orders WHERE id = ${Number(q.hostCancelPreview) || 0}`;
       listingId = o[0] ? o[0].listing_id : -1;
     }
+    else if (q.guestReviewsForConversation !== undefined) {
+      perm = 'bookings'; mode = 'guestProfile';
+      const c = await sql`SELECT listing_id FROM conversations WHERE id = ${Number(q.guestReviewsForConversation) || 0}`;
+      listingId = c[0] ? c[0].listing_id : -1;
+    }
     else if (q.guestProfileForOrder !== undefined) {
       perm = 'bookings'; mode = 'guestProfile';
       const o = await sql`SELECT listing_id FROM orders WHERE id = ${Number(q.guestProfileForOrder) || 0}`;
@@ -2081,6 +2086,48 @@ module.exports = async (req, res) => {
   // someone who actually booked one of their own properties. Allowed from
   // the moment the booking is confirmed, and still after checkout or a
   // cancellation — the relationship happened, so the host keeps the view.
+  // GET ?guestReviewsForConversation=<conversationId>
+  // Before a booking (a question to the host): the guest's reviews from
+  // other hosts, and their first name — nothing else (owner, 24 Nov 2026:
+  // "unless guest book it host can't see these details or cohost also …
+  // Only review for guest and host will be visible").
+  if (req.method === 'GET' && req.query.guestReviewsForConversation !== undefined) {
+    try {
+      const cid = Number(req.query.guestReviewsForConversation);
+      const meRows = await sql`SELECT host_id FROM guests WHERE id = ${guestId}`;
+      const me = meRows[0];
+      if (!cid || !me || !me.host_id) return res.status(404).json({ error: 'Conversation not found.' });
+      const c = (await sql`SELECT c.guest_id, g.name FROM conversations c JOIN listings l ON l.id = c.listing_id JOIN guests g ON g.id = c.guest_id
+                           WHERE c.id = ${cid} AND l.host_id = ${me.host_id}`)[0];
+      if (!c) return res.status(404).json({ error: 'Conversation not found.' });
+      const reviews = await sql`
+        SELECT published_at, comment, rating, cleanliness, communication, respectful, rules
+        FROM guest_reviews
+        WHERE guest_id = ${c.guest_id} AND published_at IS NOT NULL AND admin_reverted_at IS NULL
+        ORDER BY published_at DESC, id DESC LIMIT 50`;
+      const n = (v) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; };
+      const pick = (f) => GUEST_FACTORS.map(x => ({ key: x.key, label: x.label, value: Number(f[x.key].toFixed(2)) })).filter(x => x.value > 0);
+      const out = reviews.map(r => {
+        const f = { cleanliness: n(r.cleanliness), communication: n(r.communication), respectful: n(r.respectful), rules: n(r.rules) };
+        const rated = GUEST_FACTORS.some(x => f[x.key] > 0);
+        const d = new Date(r.published_at);
+        return { month: isNaN(d) ? null : d.toISOString().slice(0, 7), score: rated ? reviewScore(f, GUEST_FACTORS) : (n(r.rating) || null), factors: rated ? pick(f) : [], comment: String(r.comment || '') };
+      });
+      const rated = reviews.filter(r => r.cleanliness != null);
+      const avg = (k) => rated.reduce((a, r) => a + n(r[k]), 0) / (rated.length || 1);
+      const sumF = rated.length ? { cleanliness: avg('cleanliness'), communication: avg('communication'), respectful: avg('respectful'), rules: avg('rules') } : null;
+      return res.status(200).json({
+        guest: { name: String(c.name || 'Guest').trim().split(/\s+/)[0] || 'Guest' },
+        reviewsOnly: true,
+        summary: sumF ? { count: reviews.length, score: reviewScore(sumF, GUEST_FACTORS), factors: pick(sumF) } : { count: reviews.length },
+        reviews: out
+      });
+    } catch (err) {
+      console.error('guestReviewsForConversation error:', err);
+      return res.status(500).json({ error: 'Could not load this guest right now.' });
+    }
+  }
+
   if (req.method === 'GET' && req.query.guestProfileForOrder !== undefined) {
     try {
       const orderId = Number(req.query.guestProfileForOrder);

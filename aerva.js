@@ -104,7 +104,19 @@ window.addEventListener('error', function(e){
       if(r.ok){ const d = await r.json(); (d.ids || []).forEach(id => hiddenListingIds.add(Number(id))); }
     }catch(e){ /* nothing hidden then */ }
   })();
-  function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l => !hiddenListingIds.has(Number(l && l.id))) : (list || []); }
+  // Homes whose host this guest has a confirmed booking with: "View profile"
+// shows only on these (owner, 24 Nov 2026: host profile only once the
+// booking is made; get-listings.js ?hostProfile checks it too).
+const bookedHostListingIds = new Set();
+const bookedHostListingsReady = (async () => {
+  let tok = null; try{ tok = localStorage.getItem('aerva_guest_session'); }catch(e){}
+  if(!tok) return;
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=bookedHostListings', { headers: { 'Authorization': 'Bearer ' + tok } });
+    if(r.ok) ((await r.json()).ids || []).forEach(id => bookedHostListingIds.add(Number(id)));
+  }catch(e){}
+})();
+function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l => !hiddenListingIds.has(Number(l && l.id))) : (list || []); }
   const EXTRA_GUEST_RATE = 1500;
   const BASE_OCCUPANCY = 2;
   // A listing's own extra-guest terms (set by its host); 2 guests and ₹1,500
@@ -5114,6 +5126,7 @@ window.addEventListener('error', function(e){
           ${ratingHtml}
         </div>
       </div>
+      ${p.reviewsOnly ? '<p class="map-after-book" style="margin:4px 0 14px;">You see their reviews for now. The rest of their profile, their contact details and the exact address are shared once you book one of their homes.</p>' : ''}
       ${facts ? `<div class="hp-section"><div class="hp-facts">${facts}</div></div>` : ''}
       ${tasteViewHtml(p)}
       ${answers ? `<div class="hp-section"><h3 class="hp-title">Get to know ${esc((p.name || '').split(' ')[0] || 'them')}</h3>${answers}</div>` : ''}
@@ -5823,11 +5836,13 @@ window.addEventListener('error', function(e){
     // Host profiles are for signed-in users: logged out, "Hosted by" is plain
     // text — no button, no "View profile".
     const profileId = !guestAuthToken() ? null : (Number(listing.id) || 0);
+    // Before a booking with this host: their reviews only (owner, 24 Nov 2026).
+    const hostBooked = bookedHostListingIds.has(Number(listing.id));
     const hostInner = `
         ${initial ? `<span class="ts-host-avatar">${initial}</span>` : ''}
         <span class="ts-host-text">
           ${hostName ? `<span class="ts-host-label">Hosted by</span><span class="ts-host-name">${escapeMessageHtml(hostName)}</span>` : ''}
-          ${(host || profileId) ? `<span class="ts-host-badges">${host ? hostTierBadgeHtml(host) : ''}${profileId ? '<span class="ts-host-view">View profile</span>' : ''}</span>` : ''}
+          ${(host || profileId) ? `<span class="ts-host-badges">${host ? hostTierBadgeHtml(host) : ''}${profileId ? `<span class="ts-host-view">${hostBooked ? 'View profile' : 'See reviews'}</span>` : ''}</span>` : ''}
         </span>`;
     const hostBlock = (host || hostName)
       ? (profileId
@@ -6512,7 +6527,8 @@ window.addEventListener('error', function(e){
         html: `<button type="button" class="mr-pin${items.length > 1 ? ' is-group' : ''}${on ? ' is-on' : ''}" data-mr-pins="${ids}" aria-label="${escapeMessageHtml(items.length === 1 ? (items[0].l.property_name || 'Home') : items.length + ' homes here')}">${escapeMessageHtml(label)}</button>` });
       const m = L.marker([lat, lng], { icon, riseOnHover: true, zIndexOffset: items.length > 1 ? 200 : 0 });
       m.on('click', () => {
-        if(items.length === 1){ mrFocus(items[0].l.id); return; }
+        // One home: its price opens its booking page, as the list does (owner, 24 Nov 2026).
+        if(items.length === 1){ mrOpenHome(items[0].l.id); return; }
         const b = L.latLngBounds(items.map(h => [h.lat, h.lng]));
         // Homes at one spot are listed (public locations are rounded to about
         // a kilometre, so homes in one area share a spot); otherwise zoom in
@@ -6550,11 +6566,17 @@ window.addEventListener('error', function(e){
         const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
           html: `<button type="button" class="mr-pin is-spread${on ? ' is-on' : ''}" data-mr-pins="${h.l.id}" aria-label="${escapeMessageHtml(name)}">${escapeMessageHtml(label)}</button>` });
         const m = L.marker(at, { icon, riseOnHover: true, zIndexOffset: 300 });
-        m.on('click', () => mrFocus(h.l.id));
+        m.on('click', () => mrOpenHome(h.l.id));
         markers.push(m);
       });
     }
     mrState.pins = L.layerGroup(markers).addTo(map);
+  }
+
+  // A home's price on the map opens its booking page, like a click in the list.
+  function mrOpenHome(id){
+    mrState.focus = id;
+    if(typeof openListingDetail === 'function') openListingDetail(id); else mrFocus(id);
   }
 
   // ---- The side: the list, or one home's details ----
@@ -7326,10 +7348,11 @@ window.addEventListener('error', function(e){
     const n = GUIDE_ITEMS.filter(i => done[i.k]).length;
     s.innerHTML = `<div class="guide-head"><svg class="guide-head-owl" width="44" height="44" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg><div style="flex:1"><h3>Getting around Aerva</h3><span>${n} of ${GUIDE_ITEMS.length} done</span></div><button type="button" class="guide-x" data-guide-close aria-label="Close">✕</button></div>
       <div class="guide-bar"><i style="width:${Math.round(n / GUIDE_ITEMS.length * 100)}%"></i></div>
+      <button type="button" class="guide-tour-cta" data-guide-tour><span aria-hidden="true">▶</span> Take the tour <em>Ollie shows you around in four steps</em></button>
       <ul class="guide-list">${GUIDE_ITEMS.map((it, i) => `<li class="${done[it.k] ? 'is-done' : ''}"><span class="guide-dot" aria-hidden="true">${done[it.k] ? '✓' : i + 1}</span><span class="guide-t">${it.t}</span>
         ${done[it.k] ? '<span class="guide-ok">Done</span>' : `<button type="button" class="guide-show" data-guide-go="${i}">Show me</button>`}</li>`).join('')}</ul>
       <div class="guide-how">${GUIDE_HOWTO.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
-      <div class="guide-foot"><button type="button" class="guide-show" data-guide-tour>Take the tour again</button><a href="index.html?view=help">Help &amp; Support</a></div>`;
+      <div class="guide-foot"><span></span><a href="index.html?view=help">Help &amp; Support</a></div>`;
   }
   function openGuide(){
     let s = document.getElementById('guideSheet');
@@ -7511,7 +7534,10 @@ window.addEventListener('error', function(e){
       const busy = document.body.classList.contains('cmp-open') || document.querySelector('.listing-modal.open, .listing-modal-overlay.open, #agvProfilePrompt, .agv-overlay, .modal-overlay.open')
         || (document.getElementById('listingFullPage') && document.getElementById('listingFullPage').offsetParent);
       const ready = document.querySelector('#suitesContainer .suite-card');
-      if(!busy && ready && window.scrollY < 400){ runTour(); return; }
+      // Counted as seen the moment it starts, so a reload or leaving half-way
+      // never brings it back; Ollie's guide has "Take the tour" for later
+      // (owner, 24 Nov 2026: "tour is enabled only first time").
+      if(!busy && ready && window.scrollY < 400){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} runTour(); return; }
       if(tries < 20) setTimeout(tick, 1500); else maybeStartTour.started = false;
     };
     setTimeout(tick, 2500);
@@ -8162,7 +8188,7 @@ window.addEventListener('error', function(e){
         <button type="button" role="tab" data-gp-tab="fox"><span class="gp-face">${FOX_SVG(26)}</span>Discover</button></div>
         <button type="button" class="gp-x" data-gp-close aria-label="Close">✕</button></div>
       <div class="gp-body" id="guidePopBody"></div>
-      <div class="gp-foot"><button type="button" data-gp-howto>How Aerva works</button></div>`;
+      <div class="gp-foot"><button type="button" data-gp-tour>Take the tour</button> · <button type="button" data-gp-howto>How Aerva works</button></div>`;
     document.body.appendChild(p);
     // A light dimming behind the sheet; tapping it closes the sheet.
     const scrim = document.createElement('div'); scrim.id = 'guidePopScrim'; scrim.className = 'gp-scrim'; scrim.hidden = true;
@@ -8170,6 +8196,7 @@ window.addEventListener('error', function(e){
     document.body.appendChild(scrim);
     p.addEventListener('click', (e) => {
       if(e.target.closest('[data-gp-close]')){ guidePopOpen(false); return; }
+      if(e.target.closest('[data-gp-tour]')){ guidePopOpen(false); runTour(); return; }
       if(e.target.closest('[data-gp-howto]')){ guidePopOpen(false); openGuide(); return; }
       const t = e.target.closest('[data-gp-tab]'); if(t){ p.dataset.tab = t.dataset.gpTab; guidePopTabs(); return; }
     });
@@ -10867,6 +10894,8 @@ window.addEventListener('error', function(e){
           // 12 Nov 2026, suggestion 17).
           : `<button type="button" class="filter-clear" data-refund-preview="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">What would I get back?</button>`
             + `<button type="button" class="filter-clear" data-policy-cancel="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">Request cancellation</button>`;
+        const destB = upcoming ? bookingDestination(b) : null;
+        const dirHtml = destB ? `<a class="filter-clear" href="${escapeMessageHtml(destB.go)}" target="_blank" rel="noopener">Get directions</a>` : '';
         const chatBtnHtml = (b.status === 'paid' || b.status === 'cancelled')
           ? `<button type="button" class="filter-clear" data-order-id="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">${upcoming ? 'Message host' : 'View messages'}</button>`
           : '';
@@ -10898,7 +10927,7 @@ window.addEventListener('error', function(e){
               ${b.status === 'cancelled' || b.status === 'refunded' ? `<p class="booking-cancel-line">Cancelled${b.cancelled_at ? ` on ${new Date(b.cancelled_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}${b.cancellation_reason ? ` · ${escapeMessageHtml(b.cancellation_reason)}` : ''}${b.refunded && b.refunded.amount > 0 ? ` · ${moneyBoth(b.refunded.amount)} ${b.refunded.pending ? 'is being refunded' : 'refunded'}` : ''}</p>` : ''}
               ${codeHtml}
               ${aervaOwnBookingExtrasHtml(b)}
-              <div class="booking-actions">${chatBtnHtml}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
+              <div class="booking-actions">${chatBtnHtml}${dirHtml}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
               ${promiseHtml}
               ${upcoming && b.status === 'paid' ? aervaBookingGlance(b) : ''}
               ${upcoming && b.status === 'paid' && b.listing_id ? `<div class="sx-slot sx-compact" data-suggest-exp-for="${Number(b.listing_id)}" onclick="event.stopPropagation()"></div>` : ''}
@@ -11386,6 +11415,7 @@ window.addEventListener('error', function(e){
   function refreshMessagesBadge(){
     const badge = document.getElementById('hostMessagesUnreadBadge');
     const badgeMobile = document.getElementById('hostMessagesUnreadBadgeMobile');
+    const badgeFab = document.getElementById('msgFabBadge');
     const token = guestAuthToken();
     if(!badge || !token) return;
     fetch(SUITES_API_BASE + '/api/guest-profile?mode=unreadMessageCount', {
@@ -11395,7 +11425,7 @@ window.addEventListener('error', function(e){
       .then(countData => {
         if(!countData) return;
         const label = countData.count > 9 ? '9+' : String(countData.count);
-        [badge, badgeMobile].forEach(el => {
+        [badge, badgeMobile, badgeFab].forEach(el => {
           if(!el) return;
           if(countData.count > 0){
             el.textContent = label;
@@ -11432,6 +11462,20 @@ window.addEventListener('error', function(e){
     e.preventDefault();
     openInboxOverlay(); // the mobile-nav-panel's generic "close on any link click" listener already handles closing the menu itself
   });
+  // Phones: Messages at the bottom of the screen, one tap from anywhere
+  // (owner, 24 Nov 2026). Shown whenever the header's Messages icon is
+  // (signed in); same unread count.
+  (function messagesFab(){
+    const icon = document.getElementById('hostMessagesIcon'); if(!icon) return;
+    const fab = document.createElement('button');
+    fab.type = 'button'; fab.id = 'msgFab'; fab.className = 'msg-fab'; fab.hidden = true; fab.setAttribute('aria-label', 'Messages');
+    fab.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="msg-fab-badge" id="msgFabBadge" style="display:none;"></span>';
+    fab.addEventListener('click', openInboxOverlay);
+    document.body.appendChild(fab);
+    const sync = () => { fab.hidden = icon.style.display === 'none' || !guestAuthToken(); };
+    new MutationObserver(sync).observe(icon, { attributes: true, attributeFilter: ['style'] });
+    sync();
+  })();
   document.getElementById('inboxCloseBtn').addEventListener('click', closeInboxOverlay);
   document.getElementById('inboxOverlay').addEventListener('click', (e) => {
     if(e.target.id === 'inboxOverlay') closeInboxOverlay();
@@ -12462,7 +12506,8 @@ window.addEventListener('error', function(e){
       ${isHostView && conv.order_id ? '<div id="inboxGuestProfile" style="margin-top:24px;"></div>' : ''}
     `;
     document.getElementById('inboxPanel').classList.add('details-open');
-    if(isHostView && conv.order_id) loadHostGuestProfile(conv.order_id, conv.id);
+    // Before a booking (a question), only the guest's reviews (owner, 24 Nov 2026).
+    if(isHostView) loadHostGuestProfile(conv.order_id || null, conv.id);
     const openBtn = document.getElementById('hcCancelOpen');
     if(openBtn) openBtn.addEventListener('click', () => { openBtn.hidden = true; startHostCancel(conv); });
   }
@@ -12628,7 +12673,7 @@ window.addEventListener('error', function(e){
     if(!el) return;
     el.innerHTML = '<p style="font-size:13px; opacity:0.6;">Loading guest profile\u2026</p>';
     try{
-      const res = await fetch(SUITES_API_BASE + `/api/host-listings?guestProfileForOrder=${Number(orderId)}`, {
+      const res = await fetch(SUITES_API_BASE + (orderId ? `/api/host-listings?guestProfileForOrder=${Number(orderId)}` : `/api/host-listings?guestReviewsForConversation=${Number(conversationId)}`), {
         headers: { 'Authorization': 'Bearer ' + guestAuthToken() }
       });
       const data = await res.json();
@@ -12637,11 +12682,12 @@ window.addEventListener('error', function(e){
       if(!res.ok) throw new Error(data.error || 'Failed');
       const sm = data.summary || { count: 0 };
       el.innerHTML = `
-        <div class="listing-modal-section-title" style="margin-top:0;">Guest profile</div>
-        <p style="font-size:15px; margin:0 0 10px;">${escapeMessageHtml(data.guest && data.guest.name || 'Guest')}${data.profile && data.profile.idVerified
+        <div class="listing-modal-section-title" style="margin-top:0;">${data.reviewsOnly ? 'Guest reviews' : 'Guest profile'}</div>
+        ${data.reviewsOnly ? `<p style="font-size:15px; margin:0 0 6px;">${escapeMessageHtml(data.guest && data.guest.name || 'Guest')}</p><p class="map-after-book" style="margin:0 0 10px;">Their profile and contact details are shared once they book.</p>` : ''}
+        ${data.reviewsOnly ? '' : `<p style="font-size:15px; margin:0 0 10px;">${escapeMessageHtml(data.guest && data.guest.name || 'Guest')}${data.profile && data.profile.idVerified
           ? ` <span class="id-ok" style="font-size:12.5px; margin-left:6px;">\u2713 ID verified (${escapeMessageHtml(data.profile.idVerified.document)})</span>`
-          : ' <span style="font-size:12.5px; margin-left:6px; opacity:0.6;">ID not verified on Aerva \u2014 check a photo ID at check-in</span>'}</p>
-        ${tasteViewHtml(data.profile)}
+          : ' <span style="font-size:12.5px; margin-left:6px; opacity:0.6;">ID not verified on Aerva \u2014 check a photo ID at check-in</span>'}</p>`}
+        ${data.profile ? tasteViewHtml(data.profile) : ''}
         ${sm.count ? `
           <div class="rv-summary">
             ${sm.score ? `<span class="rv-summary-score">${Number(sm.score).toFixed(1)} out of 5</span> &middot; ` : ''}
@@ -14138,10 +14184,10 @@ function aervaAmenityGridHtml(list, opts = {}){
         <p style="font-size:13.5px; opacity:0.7;">This property does not allow pets.</p>`;
     }
 
+    // The exact location and a maps link come once the booking is made
+    // (owner, 24 Nov 2026); before that the map shows the area only.
     const mapLinkHtml = (listing.latitude && listing.longitude)
-      // A clear button, not a small text link (owner, 24 Nov 2026: "View on
-      // map button should be highlighted").
-      ? `<a href="https://www.google.com/maps/search/?api=1&query=${listing.latitude},${listing.longitude}" target="_blank" rel="noopener" class="map-open-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>View on map</a>`
+      ? `<p class="map-after-book"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>The map shows the area. The exact address and directions are shared once you book.</p>`
       : '';
 
     // A Resort's booking column is structurally different enough (room
@@ -16203,7 +16249,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     ` : '';
 
     const mapLinkHtml = (exp.latitude && exp.longitude)
-      ? `<a href="https://www.google.com/maps/search/?api=1&query=${exp.latitude},${exp.longitude}" target="_blank" rel="noopener" class="link" style="font-size:13px;">View on map</a>`
+      ? '<p class="map-after-book">The map shows the area. The exact address and directions are shared once you book.</p>'
       : '';
 
     // Same title-and-location-above, three-column-below structure the
@@ -16767,10 +16813,14 @@ function aervaAmenityGridHtml(list, opts = {}){
     const bookedOn = b.created_at ? new Date(b.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
     const pets = Array.isArray(b.pet_types) ? b.pet_types.length : 0;
     const address = b.listing_address || (listing && listing.formatted_address) || '';
+    const dest = bookingDestination(b);
     const detailRows = [
       guestName ? ['Booked for', esc(guestName)] : null,
       b.guest_email ? ['Confirmation sent to', esc(b.guest_email)] : null,
       b.host_name ? ['Host', esc(b.host_name)] : null,
+      // The host's number: confirmed bookings, until the review window
+      // closes (guest-profile.js sends it only then).
+      b.host_phone ? ['Host phone', `<a href="tel:${esc(String(b.host_phone).replace(/[^+\d]/g, ''))}">${esc(b.host_phone)}</a>`] : null,
       bookedOn ? ['Booked on', esc(bookedOn)] : null,
       policyName ? ['Refund policy', `${esc(policyName)} · <a href="index.html?view=policies&doc=${policyDoc}" target="_blank" rel="noopener">Read it</a>`] : null,
       b.razorpay_payment_id ? ['Payment ID', `<code>${esc(b.razorpay_payment_id)}</code>`] : null,
@@ -16798,9 +16848,15 @@ function aervaAmenityGridHtml(list, opts = {}){
       actions.push('<button type="button" class="filter-clear" id="bkRefundPreview">What would I get back?</button>');
     }
     if(listing) actions.push('<button type="button" class="filter-clear" id="bkListing">View the listing</button>');
-    actions.push('<button type="button" class="filter-clear" id="bkPrint">Print or save as PDF</button>');
+    if(b.status === 'paid') actions.push('<button type="button" class="filter-clear" id="bkPdf">Download PDF</button>');
+    actions.push('<button type="button" class="filter-clear" id="bkPrint">Print</button>');
 
     document.getElementById('bookingViewBody').innerHTML = `
+      <div class="bk-print-brand" aria-hidden="true">
+        <img src="aerva-logo.png" alt="">
+        <span class="bk-print-word"><strong>AERVA</strong><em>STAY ELEGANT</em></span>
+        <span class="bk-print-site">aerva.in</span>
+      </div>
       <p class="bk-eyebrow">Booking summary</p>
       <h2 class="bk-title">${esc(b.suite_name || 'Your booking')}</h2>
       <p class="bk-sub"><span class="bk-status is-${esc(isCompleted ? 'completed' : b.status)}">${esc(statusWordGuest(isCompleted ? 'completed' : b.status))}</span>${place ? `<span class="bk-place">${esc(place)}</span>` : ''}</p>
@@ -16853,7 +16909,11 @@ function aervaAmenityGridHtml(list, opts = {}){
       <div class="bk-cols">
         <div>
           <div class="listing-modal-section-title" style="margin-top:0;">Where it is</div>
-          ${listing && listing.latitude && listing.longitude
+          ${dest && !isCompleted
+            ? `${dest.lat != null ? '<div class="bk-map" id="bkMap"></div>' : ''}
+               ${dest.addr ? `<p class="bk-note" style="margin-top:8px;">${esc(dest.addr)}</p>` : ''}
+               <div class="bk-dir"><a class="btn solid" href="${esc(dest.go)}" target="_blank" rel="noopener">Get directions</a><a class="filter-clear" href="${esc(dest.view)}" target="_blank" rel="noopener">Open in Google Maps</a></div>`
+            : listing && listing.latitude && listing.longitude
             ? `<div class="bk-map" id="bkMap"></div>
                <p class="bk-note" style="margin-top:8px;">${esc(listing.formatted_address || formatCityArea(listing))}</p>`
             : `<p class="bk-note">${address || place ? esc(address || place) : 'This listing is no longer published on Aerva, so its map and reviews are not available.'}</p>`}
@@ -16861,7 +16921,8 @@ function aervaAmenityGridHtml(list, opts = {}){
         <div>
           ${listing ? `<div class="listing-reviews" data-reviews-for="${Number(b.listing_id)}"></div>` : ''}
         </div>
-      </div>`;
+      </div>
+      <p class="bk-print-foot">Aerva · aerva.in · For help with this booking, open Help &amp; Support in your Aerva account.</p>`;
 
     const msgBtn = document.getElementById('bkMessage');
     if(msgBtn) msgBtn.addEventListener('click', () => openChatForOrder(Number(b.id), b.suite_name || ''));
@@ -16870,6 +16931,8 @@ function aervaAmenityGridHtml(list, opts = {}){
       try{ await navigator.clipboard.writeText(b.confirmation_code); copyBtn.textContent = 'Copied'; setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500); }
       catch(err){ copyBtn.textContent = b.confirmation_code; }
     });
+    const pdfBtn = document.getElementById('bkPdf');
+    if(pdfBtn) pdfBtn.addEventListener('click', () => aervaDownloadBookingPdf(b.id, pdfBtn));
     const printBtn = document.getElementById('bkPrint');
     if(printBtn) printBtn.addEventListener('click', () => {
       document.body.classList.add('printing-booking');
@@ -16886,13 +16949,33 @@ function aervaAmenityGridHtml(list, opts = {}){
       document.getElementById('bookingView').style.display = 'none';
       if(isExp) showExperienceDetailPage(listing); else showFullListingPage(listing);
     });
+    if(dest && !isCompleted && dest.lat != null) initListingMapEmbed(document.getElementById('bkMap'), dest.lat, dest.lng, b.suite_name || '');
     if(listing){
       loadListingReviews(document.getElementById('bookingViewBody'), b.listing_id);
-      if(listing.latitude && listing.longitude){
+      if(listing.latitude && listing.longitude && !(dest && !isCompleted && dest.lat != null)){
         initListingMapEmbed(document.getElementById('bkMap'), listing.latitude, listing.longitude, listing.property_name);
       }
     }
   }
+
+  // Directions to a confirmed booking (owner, 24 Nov 2026: "maps should
+  // show the url location, so user can click and reach the booking … only
+  // once the booking is made"). The exact spot comes from the booking
+  // itself (guest-profile.js sends it for paid bookings only); an
+  // experience goes to its meeting point.
+  function bookingDestination(b){
+    if(!b || b.status !== 'paid') return null;
+    const isExp = (b.listing_type || 'stay') !== 'stay';
+    const lat = Number(isExp && b.meet_lat ? b.meet_lat : b.exact_lat), lng = Number(isExp && b.meet_lng ? b.meet_lng : b.exact_lng);
+    const addr = String((isExp && b.meeting_point_address) || b.listing_address || '').trim();
+    const spot = Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? `${lat},${lng}` : '';
+    if(!spot && !addr) return null;
+    const q = spot || encodeURIComponent(addr);
+    return { lat: spot ? lat : null, lng: spot ? lng : null, addr,
+      view: `https://www.google.com/maps/search/?api=1&query=${q}`,
+      go: `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving` };
+  }
+  window.aervaBookingDestination = bookingDestination;
 
   function statusWordGuest(status){
     return status === 'paid' ? 'Confirmed' : status === 'completed' ? 'Completed' : status === 'cancelled' ? 'Cancelled' : status === 'refunded' ? 'Refunded' : String(status || '');
@@ -19860,6 +19943,28 @@ function aervaAryaCheers(items, opts){
     <div class="bs-arya-say"><p>${esc(first)}</p><p${!tip && city ? ` data-arya-tip-city="${esc(city)}"` : ''}>${esc(second[seed % second.length])}</p><span>Arya, your local guide</span></div></div>`;
 }
 
+// The booking's confirmation PDF, the same one the email carries
+// (guest-profile.js ?mode=bookingPdf; owner, 24 Nov 2026).
+async function aervaDownloadBookingPdf(orderId, btn){
+  let tok = null; try{ tok = localStorage.getItem('aerva_guest_session'); }catch(e){}
+  const label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = 'Preparing PDF…'; }
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=bookingPdf&orderId=' + encodeURIComponent(orderId), { headers: tok ? { 'Authorization': 'Bearer ' + tok } : {} });
+    if(!r.ok){ let m = 'Could not make the PDF right now.'; try{ m = (await r.json()).error || m; }catch(e){} throw new Error(m); }
+    const blob = await r.blob();
+    const name = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'aerva-booking.pdf';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if(btn) btn.textContent = 'Downloaded';
+  }catch(err){
+    if(btn) btn.textContent = err.message || 'Could not make the PDF';
+  }
+  if(btn) setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 2500);
+}
+window.aervaDownloadBookingPdf = aervaDownloadBookingPdf;
+
 // ---- "Booking confirmed" screen ----
 // Shown over the page the moment a payment is confirmed: the code to show
 // at check-in, each booking's dates and guests, what was paid, and where the
@@ -19892,6 +19997,7 @@ function aervaShowBookingSuccess(summary, codes, opts){
     return `<div class="bs-item">
       <div class="bs-item-head"><h3>${esc(it.name || 'Your booking')}</h3>${facts ? `<p>${esc(facts)}</p>` : ''}</div>
       ${it.code ? `<div class="bs-code"><span>Confirmation code</span><strong>${esc(it.code)}</strong><button type="button" class="bs-copy" data-code="${esc(it.code)}">Copy</button></div>` : ''}
+      ${it.orderId ? `<button type="button" class="bs-pdf" data-bs-pdf="${Number(it.orderId)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download PDF</button>` : ''}
       ${when}
     </div>`;
   }).join('');
@@ -19965,6 +20071,7 @@ function aervaShowBookingSuccess(summary, codes, opts){
     const t = g && (g.things || [])[0];
     if(t && document.body.contains(tipEl)) tipEl.textContent = `While you're in ${tipEl.dataset.aryaTipCity}, don't miss ${t.name}.`;
   }).catch(() => {});
+  wrap.querySelectorAll('[data-bs-pdf]').forEach(b => b.addEventListener('click', () => aervaDownloadBookingPdf(b.dataset.bsPdf, b)));
   wrap.querySelectorAll('.bs-copy').forEach(b => b.addEventListener('click', async () => {
     try{ await navigator.clipboard.writeText(b.dataset.code); b.textContent = 'Copied'; }
     catch(e){ b.textContent = 'Select and copy'; }

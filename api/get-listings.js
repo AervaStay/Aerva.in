@@ -1414,6 +1414,21 @@ module.exports = async (req, res) => {
         `;
         const a = rows[0];
         if (!a) return res.status(404).json({ error: 'This host profile is not available.' });
+        // Only once the booking is made (owner, 24 Nov 2026): a guest with a
+        // confirmed booking with this host, or the host themselves.
+        {
+          const gid = Number(who.listingId) || 0;   // a guest session carries the guest id here
+          let allowed = false;
+          try {
+            const ok = await sql`
+              SELECT 1 FROM guests g WHERE g.id = ${gid} AND (
+                g.host_id = ${a.host_id}
+                OR EXISTS (SELECT 1 FROM orders o JOIN listings l ON l.id = o.listing_id
+                           WHERE o.guest_id = g.id AND o.status = 'paid' AND l.host_id = ${a.host_id}))`;
+            allowed = ok.length > 0 || (a.account_id && Number(a.account_id) === gid);
+          } catch (e) { allowed = false; }
+          var hpBooked = allowed;   // before a booking: name, rating and reviews only
+        }
         // Reviews come in pages, the same steps as a listing's own reviews:
         // 5 first, then 15, 20, and 100 at a time (the page asks for each
         // batch; capped here at 100 per request). The rating covers ALL of
@@ -1484,6 +1499,14 @@ module.exports = async (req, res) => {
         const joined = a.account_created_at || a.host_created_at;
         // What the host chose to show here (Account Settings → Privacy).
         const privacy = await readPrivacy(sql, a.account_id);
+        const keepAll = typeof hpBooked === 'undefined' || hpBooked;
+        if (!keepAll) {
+          return res.status(200).json({ profile: {
+            name: hostDisplayName({ name: String(a.account_name || a.host_record_name || a.listing_host_name || '').trim(),
+                                    alias: a.host_alias, use_alias: a.host_use_alias === null || a.host_use_alias === undefined ? true : a.host_use_alias !== 'false' }, 'Aerva host'),
+            reviewsOnly: true, photoUrl: null, memberSince: null, work: null, hobbies: null, answers: [], taste: null, hostingIn: [], listings: [],
+            rating, reviews: pageReviews, hasMoreReviews } });
+        }
         return res.status(200).json({
           profile: {
             // The same rule as the listing cards: alias unless the host
