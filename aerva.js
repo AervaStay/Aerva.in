@@ -7950,18 +7950,20 @@
     const below = document.getElementById('belowHero');
     const slid = below && document.body.classList.contains('hero-solid') && window.innerWidth > 900 ? below.getBoundingClientRect().top : Infinity;
     const heroLimit = Math.min(photoBottom, slid) + 24;
-    const topLimit = Math.max((header ? header.getBoundingClientRect().bottom : 0) + 24, heroLimit);
+    // FIXED IN PLACE (owner, 24 Nov 2026: "Fix positions of ollie and arya.
+    // If someone is scrolling, it can't move"): each card sits at one spot
+    // under the header and never slides. It fades in once the white page is
+    // under that spot, and out again when the photos or the footer reach it.
+    const top = Math.round((header ? header.getBoundingClientRect().bottom : 0) + 24);
+    const footTop = foot ? foot.getBoundingClientRect().top : Infinity;
     [l, r].forEach(el => {
-      const h = el.offsetHeight;
-      const bottomLimit = (foot ? foot.getBoundingClientRect().top : window.innerHeight + 9999) - 24;
-      let top = Math.max(topLimit, 0);
-      if(top + h > bottomLimit) top = bottomLimit - h;
-      el.style.top = Math.round(top) + 'px';
+      el.style.top = top + 'px';
+      el.style.maxHeight = (window.innerHeight - top - 16) + 'px';
       el.style.width = room.width + 'px';
       el.style.left = el === l ? Math.round((room.side - room.width) / 2) + 'px' : '';
       el.style.right = el === r ? Math.round((room.side - room.width) / 2 + (window.innerWidth - document.documentElement.clientWidth)) + 'px' : '';
-      // No room on the white page (above the footer, below the photo): out of sight.
-      el.classList.toggle('is-off', top < heroLimit - 1 || top + h < 60);
+      const h = Math.min(el.offsetHeight, window.innerHeight - top - 16);
+      el.classList.toggle('is-off', heroLimit > top + 1 || footTop - 24 < top + h);
     });
   }
   // The page that lists homes: no ?view, or one of the browse views
@@ -7994,7 +7996,7 @@
     if(showL) drawOwl(false);
     if(showR && (!wasR || !r.querySelector('.guide-bubble'))) drawFox();
     if(!pocket) sidePlace();
-    else guidePopTabs();
+    else { guidePopTabs(); guidesPocketHint(); }
   }
   // ---- The phone pocket: Ollie and Arya behind the guide button ----
   function guidePop(){
@@ -8039,9 +8041,32 @@
   }
   function guidePopOpen(on){
     const p = document.getElementById('guidePop'); if(!p) return;
+    const hint = document.getElementById('guideHint'); if(hint) hint.remove();
     p.hidden = !on;
     const b = document.getElementById('guideBtn'); if(b) b.classList.toggle('is-open', on);
     if(on) guidePopTabs();
+  }
+  // On a phone Arya is behind the button too, so the button shows her face
+  // beside Ollie's, and a first-time hint says what is inside (owner, 24 Nov
+  // 2026: "I don't see arya coming on phone browser").
+  function guidesPocketHint(){
+    const b = document.getElementById('guideBtn'); if(!b) return;
+    const { r } = sideEls();
+    b.classList.toggle('has-arya', !r.hidden);
+    if(!b.querySelector('.guide-btn-arya')){ const a = document.createElement('span'); a.className = 'guide-btn-arya'; a.setAttribute('aria-hidden', 'true'); a.innerHTML = FOX_SVG(30); b.appendChild(a); }
+    if(r.hidden || sideStore('aerva_pocket_hint')) return;
+    if(document.getElementById('guideHint')) return;
+    setTimeout(() => {
+      if(!document.body.classList.contains('guides-pocket') || document.getElementById('guideHint')) return;
+      const pop = document.getElementById('guidePop'); if(pop && !pop.hidden) return;
+      const h = document.createElement('button');
+      h.type = 'button'; h.id = 'guideHint'; h.className = 'guide-hint';
+      h.innerHTML = 'Arya and Ollie are here: <b>places to discover</b> and travel facts. Tap to see.';
+      h.addEventListener('click', () => { h.remove(); guidePop().dataset.tab = 'fox'; guidePopOpen(true); });
+      document.body.appendChild(h);
+      sideStore('aerva_pocket_hint', { at: Date.now() });
+      setTimeout(() => { if(h.parentElement) h.remove(); }, 9000);
+    }, 2500);
   }
   window.aervaGuidesPocketOpen = () => { if(document.body.classList.contains('guides-pocket')){ const p = guidePop(); guidePopOpen(p.hidden); return true; } return false; };
   // ---- Ollie: one fact, the next one each visit ----

@@ -5100,3 +5100,11 @@ body.hero-solid .hero-split{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h
 #guidePopBody .guide-bubble::after, #guidePopBody .guide-bubble::before{ display:none; }
 .guide-btn.is-open{ box-shadow:0 0 0 3px #c9a46a, 0 10px 26px rgba(28,26,23,0.25); }
 body.guides-pocket #didYouKnow{ display:none !important; }
+.side-guide{ overflow-y:auto; scrollbar-width:thin; }
+/* Phones: Arya's face on the guide button, and a first-time hint */
+.guide-btn-arya{ display:none; }
+body.guides-pocket .guide-btn.has-arya .guide-btn-arya{ display:block; position:absolute; left:-14px; bottom:-4px; width:30px; height:30px; border-radius:50%; background:#fff; box-shadow:0 3px 10px rgba(28,26,23,0.2); overflow:hidden; }
+body.guides-pocket .guide-btn.has-arya .guide-btn-arya svg, body.guides-pocket .guide-btn.has-arya .guide-btn-arya img{ width:30px; height:30px; display:block; }
+.guide-hint{ position:fixed; right:calc(16px + env(safe-area-inset-right, 0px)); bottom:calc(84px + env(safe-area-inset-bottom, 0px)); z-index:875; max-width:250px; text-align:left;
+  background:#1c1a17; color:#fff; border:none; border-radius:14px 14px 4px 14px; padding:10px 14px; font:inherit; font-size:13.5px; line-height:1.4; box-shadow:0 10px 26px rgba(28,26,23,0.28); animation:gp-in .3s ease; cursor:pointer; }
+.guide-hint b{ color:#f0d9a8; font-weight:600; }
