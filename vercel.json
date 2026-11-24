@@ -30,6 +30,14 @@
       "includeFiles": "aerva-policies.js"
     }
   },
+  "images": {
+    "sizes": [256, 640, 1080, 1920],
+    "formats": ["image/avif", "image/webp"],
+    "minimumCacheTTL": 2592000,
+    "remotePatterns": [
+      { "protocol": "https", "hostname": "*.public.blob.vercel-storage.com" }
+    ]
+  },
   "crons": [
     {
       "path": "/api/get-listings?refreshCurrencyRates=1",

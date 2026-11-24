@@ -789,6 +789,32 @@
     .mg-name{ font-size:23px; }
     .mg-tabs{ margin:16px -16px 0; padding:0 16px; }
   }
+
+  /* Today, at a glance */
+  .host-today{ border:1px solid #ece4d8; border-radius:18px; padding:18px 20px; margin:0 0 22px; background:#fff; }
+  .host-today[hidden]{ display:none; }
+  .ht-head{ display:flex; align-items:baseline; gap:12px; margin-bottom:12px; }
+  .ht-head h2{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:24px; margin:0; }
+  .ht-head span{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#6b5f52; }
+  .ht-grid{ display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; }
+  .ht-cell{ background:#faf6ef; border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:2px; }
+  .ht-cell b{ font-family:'Bodoni Moda', Georgia, serif; font-size:28px; font-weight:500; line-height:1; }
+  .ht-cell span{ font-size:13px; color:#5e5347; }
+  .ht-cell em{ font-style:normal; font-family:'Bodoni Moda', Georgia, serif; font-size:13.5px; color:#8a6c39; }
+  .ht-fix{ margin-top:14px; }
+  .ht-fix-t{ font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:#8a5a12; }
+  .ht-fix ul{ list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .ht-fix li{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid #f0e3c9; background:#fffaf0; border-radius:12px; }
+  .ht-fix li span{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#3d342a; }
+  .ht-fix .mg-btn{ height:36px; flex:0 0 auto; }
+  .ht-ok{ margin:12px 0 0; font-family:'Bodoni Moda', Georgia, serif; font-size:15px; color:#2f5a2b; }
+  .ht-link{ display:inline-block; margin-top:12px; font-size:14px; color:#8a6c39; }
+  @media (max-width:700px){ .ht-grid{ grid-template-columns:repeat(2, minmax(0, 1fr)); } .ht-fix li{ flex-direction:column; align-items:flex-start; } }
+
+  .ht-month{ margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid #efe6d6; }
+  .ht-month-row{ display:flex; flex-wrap:wrap; gap:8px 22px; align-items:baseline; margin-top:6px; font-size:14px; color:#5e5347; }
+  .ht-month-row b{ font-family:'Bodoni Moda', Georgia, serif; font-size:20px; font-weight:500; color:#1c1a17; margin-right:4px; }
+  .ht-month-row a{ margin-left:auto; color:#8a6c39; font-size:14px; }
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
@@ -961,6 +987,8 @@
       <a href="index.html?view=list-property" class="add-listing-link">List a New Property</a>
       <a href="index.html?view=list-experience" class="add-listing-link" style="background:none; border:1px solid #1c1a17; color:#1c1a17;">List an Experience</a>
     </div>
+
+    <div class="host-today" id="hostToday" hidden></div>
 
     <div class="listings-layout">
       <div>
@@ -3274,6 +3302,7 @@
       renderListings(data.listings || []);
       loadHostReviews(data.listings || []);
       allHostBookings = data.bookings || [];
+      try{ renderHostToday(data); }catch(e){ console.error('today card', e); }
       renderVerification(data.verification);
       renderWaitingForDetails(data.waitingForDetails);
 
@@ -3576,7 +3605,8 @@
     clone: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 9v6M14 9v6"/></svg>',
     play: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l5 3.5-5 3.5z"/></svg>',
-    bin: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>'
+    bin: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
+    cam: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>'
   };
   function mgFind(type, id){
     return (type === 'experience' ? currentExperiences : currentListings).find(x => Number(x.id) === Number(id)) || null;
@@ -3605,6 +3635,8 @@
     else if(st === 'rejected') acts.push(link('is-dark', 'edit', 'Edit &amp; resubmit', `index.html?view=list-property&edit=${id}`));
     else if(st === 'pending') acts.push(btn('', 'edit', 'Awaiting review', 'disabled'));
     else if(manageHref) acts.push(link(st === 'approved' && !isResort ? '' : 'is-dark', 'edit', isResort ? 'Manage rooms &amp; details' : 'Photos &amp; details', manageHref));
+    // Better photos in one tap (owner, 24 Nov 2026): straight to Photos, with tips.
+    if(!isExp && ['approved', 'deactivated'].includes(st) && manageHref && !isResort) acts.push(link('', 'cam', 'Add better photos', manageHref + '#photos'));
     if(!isExp && st === 'approved' && manageHref) acts.push(btn('', 'cal', 'Copy calendar link', `data-mg="cal" data-id="${id}" title="Paste it into another site's Import calendar"`));
     if(!isExp) acts.push(btn('', 'clone', 'Clone', `data-mg="clone" data-id="${id}"`));
     if(owner && st === 'approved') acts.push(btn('is-amber', 'pause', 'Deactivate', `data-mg="deactivate" data-id="${id}"`));
@@ -3619,6 +3651,7 @@
     else if(st === 'draft') note = '<p class="mg-note">A draft: finish it and send it for review to go live.</p>';
     else if(st === 'deactivated') note = '<p class="mg-note">Hidden from guests and taking no new bookings. Bookings already made go ahead.</p>';
     else if(isResort) note = '<p class="mg-note">A resort’s dates are set room by room on the Status page.</p>';
+    else if(!isExp && st === 'approved' && !String(item.cover_photo_url || '').trim()) note = '<p class="mg-note">No cover photo chosen yet: guests see whichever photo comes first. Pick your best one in Photos &amp; details.</p>';
     else if(!isExp && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0)) note = '<p class="mg-note">Set a price to keep offering free cancellation (Photos &amp; details). Until then guests can’t add it.</p>';
     const tabs = st === 'approved' && !isResort
       ? `<div class="mg-tabs" role="tablist">
@@ -3681,6 +3714,63 @@
       : document.getElementById(exp ? 'expPriceInput' : 'sbNightlyRateInput');
     const at = target && (j.dataset.mgJump === 'amenities' ? target.previousElementSibling || target : target);
     if(at) at.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  // ================= TODAY, AT A GLANCE (owner, 24 Nov 2026) =================
+  // The top of Manage: who arrives, stays and leaves today; what is booked
+  // for the next 30 days and what it pays; and the one or two things that
+  // most need doing (a home without a cover photo, a draft not sent, a
+  // listing sent back, guests whose details are missing).
+  function renderHostToday(data){
+    const box = document.getElementById('hostToday'); if(!box) return;
+    const t = data.today || {}, list = data.listings || [], bookings = data.bookings || [];
+    const n = (a) => (Array.isArray(a) ? a.length : 0);
+    const names = (a) => (Array.isArray(a) ? a : []).map(x => String(x.guest_name || x.guestName || '').trim().split(/\s+/)[0]).filter(Boolean).slice(0, 2).join(', ');
+    const day = (d) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); return isNaN(x) ? null : x; };
+    const now = new Date(new Date().toDateString()), in30 = new Date(now.getTime() + 30 * 864e5);
+    // This month: stays that start in it, paid; what they pay you.
+    const m0 = new Date(now.getFullYear(), now.getMonth(), 1), m1 = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const month = bookings.filter(b => String(b.status) === 'paid' && day(b.arrival) && day(b.arrival) >= m0 && day(b.arrival) < m1);
+    const monthPay = month.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
+    const monthNights = month.reduce((a, b) => a + (Number(b.nights) || 0), 0);
+    const soon = bookings.filter(b => ['paid', 'confirmed'].includes(String(b.status)) && day(b.arrival) && day(b.arrival) > now && day(b.arrival) <= in30);
+    const soonPay = soon.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
+    const stays = list.filter(l => (l.listing_type || 'stay') === 'stay');
+    const fixes = [];
+    stays.filter(l => l.status === 'approved' && !String(l.cover_photo_url || '').trim()).slice(0, 2).forEach(l => fixes.push({ text: `Choose a cover photo for ${l.property_name || 'your home'}: it is the first thing guests see.`, id: l.id, type: 'stay', go: 'Open' }));
+    const photoCount = (l) => (Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls.length : 0) + (Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls.length : 0);
+    stays.filter(l => l.status === 'approved' && l.property_type !== 'Resort' && photoCount(l) < 6).slice(0, 2).forEach(l => fixes.push({ text: `${l.property_name || 'A home'} has ${photoCount(l)} photo${photoCount(l) === 1 ? '' : 's'}. Homes with 6 or more get more bookings.`, href: (typeof l.manageLink === 'string' ? l.manageLink + '#photos' : ''), go: 'Add photos' }));
+    list.filter(l => l.status === 'rejected').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A listing'} was sent back: fix it and send it again.`, id: l.id, type: (l.listing_type || 'stay') === 'experience' ? 'experience' : 'stay', go: 'See why' }));
+    list.filter(l => l.status === 'draft').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A draft'} is not sent for review yet.`, id: l.id, type: 'stay', go: 'Continue' }));
+    const waiting = ((data.waitingForDetails && data.waitingForDetails.waiting) || []).length;
+    if(waiting) fixes.push({ text: `${waiting} guest${waiting === 1 ? '' : 's'} still need${waiting === 1 ? 's' : ''} to finish their details before arriving.`, go: '' });
+    const cell = (num, label, sub) => `<div class="ht-cell"><b>${num}</b><span>${label}</span>${sub ? `<em>${escH(sub)}</em>` : ''}</div>`;
+    const anything = n(t.arrivals) || n(t.staying) || n(t.departures) || soon.length || fixes.length;
+    if(!anything && !stays.some(l => l.status === 'approved')){ box.hidden = true; return; }
+    box.innerHTML = `<div class="ht-head"><h2>Today</h2><span>${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+      <div class="ht-grid">
+        ${cell(n(t.arrivals), 'arriving', names(t.arrivals))}
+        ${cell(n(t.staying), 'staying', names(t.staying))}
+        ${cell(n(t.departures), 'leaving', names(t.departures))}
+        ${cell(soon.length, 'booked, next 30 days', soonPay ? inrText(soonPay) + ' to you' : '')}
+      </div>
+      <div class="ht-month"><span class="ht-fix-t">${new Date().toLocaleDateString('en-IN', { month: 'long' })}</span>
+        <div class="ht-month-row"><span><b>${month.length}</b> booking${month.length === 1 ? '' : 's'}</span><span><b>${monthNights}</b> night${monthNights === 1 ? '' : 's'}</span><span><b>${monthPay ? inrText(monthPay) : '₹0'}</b> your earnings</span>
+        <a href="host-earnings.html">All earnings →</a></div></div>
+      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Needs you</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escH(f.text)}</span>${f.id ? `<button type="button" class="mg-btn" data-ht-open="${f.type}:${Number(f.id)}">${f.go}</button>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escH(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
+        : '<p class="ht-ok">Nothing needs you right now.</p>'}
+      ${n(t.arrivals) || n(t.staying) || n(t.departures) ? '<a class="ht-link" href="index.html?view=today">Open Today →</a>' : ''}`;
+    box.hidden = false;
+  }
+  document.getElementById('hostToday').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ht-open]'); if(!b) return;
+    const [type, id] = b.dataset.htOpen.split(':');
+    const item = mgFind(type, id); if(!item) return;
+    if(item.status !== 'approved') currentListingsTab = 'inactive', document.getElementById('tabActiveBtn').classList.remove('active'), document.getElementById('tabInactiveBtn').classList.add('active'), renderListingsForCurrentTab();
+    if(item.status === 'approved' && type === 'stay' && item.property_type !== 'Resort') selectListingForSidebar(Number(id));
+    else if(item.status === 'approved' && type === 'experience') selectExperienceForCalendar(Number(id));
+    else mgShowOnly(type, Number(id));
+    document.getElementById('listingSidebar').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   async function selectListingForSidebar(listingId){
     const listing = currentListings.find(l => l.id === listingId);

@@ -1,3 +1,29 @@
+// SMALLER PHOTOS (owner, 24 Nov 2026: "Use smaller photos for cards and
+// slideshows"). Photos are stored at full size in Vercel Blob; cards,
+// thumbnails and the slideshow now ask Vercel's image service for a copy at
+// the width they show (and in WebP/AVIF where the browser takes it), set up
+// in vercel.json "images". Anywhere else (a test copy, or if the service
+// says no) the original is used: data-orig, and the listener below swaps
+// back before any other error handling runs.
+function aervaImg(url, w){
+  const u = String(url || '');
+  if(!/^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i.test(u)) return u;
+  if(!/(^|\.)aerva\.in$|\.vercel\.app$/i.test(location.hostname)) return u;
+  const size = [256, 640, 1080, 1920].find(x => x >= w) || 1920;
+  return '/_vercel/image?url=' + encodeURIComponent(u) + '&w=' + size + '&q=72';
+}
+function aervaImgAttrs(url, w){
+  const e = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const small = aervaImg(url, w);
+  return small === String(url || '') ? `src="${e(url)}"` : `src="${e(small)}" data-orig="${e(url)}"`;
+}
+window.addEventListener('error', function(e){
+  const t = e.target;
+  if(t && t.tagName === 'IMG' && t.dataset && t.dataset.orig && t.getAttribute('src') !== t.dataset.orig){
+    e.stopPropagation(); t.src = t.dataset.orig;
+  }
+}, true);
+
 // Every localStorage.getItem/setItem/removeItem call in this file goes
   // through this wrapper instead of calling localStorage directly. The
   // reason: Safari in Private Browsing mode (and some phones under
@@ -4633,7 +4659,7 @@
     if(allPhotos.length === 0){
       photoHtml = `<div class="suite-photo-placeholder"><span>${initial}</span></div>`;
     } else if(allPhotos.length === 1){
-      photoHtml = `<img src="${escapeMessageHtml(allPhotos[0])}" alt="${escapeMessageHtml(exp.property_name)}" loading="lazy" ${imgFallback}>`;
+      photoHtml = `<img ${aervaImgAttrs(allPhotos[0], 640)} alt="${escapeMessageHtml(exp.property_name)}" loading="lazy" ${imgFallback}>`;
     } else {
       const slides = allPhotos.map(url => `<img src="${escapeMessageHtml(url)}" alt="${escapeMessageHtml(exp.property_name)}" loading="lazy" ${imgFallback}>`).join('');
       const dots = allPhotos.map(() => '<span></span>').join('');
@@ -5921,9 +5947,9 @@
     if(allPhotos.length === 0){
       photoHtml = `<div class="suite-photo-placeholder"><span>${initial}</span></div>`;
     } else if(allPhotos.length === 1){
-      photoHtml = `<img src="${escapeMessageHtml(allPhotos[0])}" alt="${escapeMessageHtml(listing.property_name)}" loading="lazy" ${imgFallback}>`;
+      photoHtml = `<img ${aervaImgAttrs(allPhotos[0], 640)} alt="${escapeMessageHtml(listing.property_name)}" loading="lazy" ${imgFallback}>`;
     } else {
-      const slides = allPhotos.map(url => `<img src="${escapeMessageHtml(url)}" alt="${escapeMessageHtml(listing.property_name)}" loading="lazy" ${imgFallback}>`).join('');
+      const slides = allPhotos.map(url => `<img ${aervaImgAttrs(url, 640)} alt="${escapeMessageHtml(listing.property_name)}" loading="lazy" ${imgFallback}>`).join('');
       const dots = allPhotos.map(() => '<span></span>').join('');
       photoHtml = `
         <div class="suite-photo-slider">${slides}</div>
@@ -6249,7 +6275,7 @@
       const card = document.createElement('article');
       card.className = 'suite-card mr-card';
       card.dataset.listingId = l.id;
-      card.innerHTML = `<div class="mr-card-photo">${photos.length ? `<img src="${escapeMessageHtml(photos[0])}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="suite-photo-placeholder"><span>${initial}</span></div>`}</div>
+      card.innerHTML = `<div class="mr-card-photo">${photos.length ? `<img ${aervaImgAttrs(photos[0], 256)} alt="" loading="lazy" onerror="this.remove()">` : `<div class="suite-photo-placeholder"><span>${initial}</span></div>`}</div>
         <div class="mr-card-text">
           <span class="mr-card-drive">${mrDrive(h.min)}</span>
           <h4>${escapeMessageHtml(l.property_name || '')}</h4>
@@ -6310,7 +6336,9 @@
     const syncCount = () => { const m = String(count && count.textContent || '').match(/\d+/); n.textContent = m ? ' · ' + m[0] : ''; };
     if(count && window.MutationObserver){ new MutationObserver(syncCount).observe(count, { childList: true, characterData: true, subtree: true }); syncCount(); }
     // A pin (one home or a group) opens the list view on it.
-    if(mapEl) mapEl.addEventListener('click', (e) => { if(e.target.closest('.leaflet-marker-icon')) setTimeout(() => setView('list'), 0); });
+    // A price pin for several homes zooms the map in to show them all, so it
+    // stays on the map (owner, 24 Nov 2026); one home opens its details,
+    // which the list view shows (the detail watcher below).
     const det = document.getElementById('mapRoomDetail');
     if(det && window.MutationObserver) new MutationObserver(() => { if(!det.hidden) setView('list'); }).observe(det, { attributes: true, attributeFilter: ['hidden'] });
     window.aervaMapRoomView = setView;
@@ -6384,6 +6412,20 @@
   function mrEnsureMap(){
     if(mrState.map) return mrState.map;
     const map = mrState.map = L.map(document.getElementById('mapRoomMap'), { zoomControl: true, scrollWheelZoom: false, attributionControl: true });
+    // Zooming with the mouse wheel once the map is clicked (owner, 24 Nov
+    // 2026: "zooming of map allowed"); off again when the pointer leaves, so
+    // scrolling the page never gets caught by the map. Pinch works on phones.
+    map.on('click focus', () => map.scrollWheelZoom.enable());
+    map.on('mouseout blur', () => map.scrollWheelZoom.disable());
+    // "Show all": back out to every home in the drive band.
+    const ShowAll = L.Control.extend({ options: { position: 'topright' }, onAdd(){
+      const b = L.DomUtil.create('button', 'mr-recenter mr-showall');
+      b.type = 'button'; b.setAttribute('aria-label', 'Zoom out to show every home');
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Show all</span>';
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', () => { mrState.focus = null; mrState.only = null; mrState.spread = null; mrShowList(); mrFit(); mrDrawPins(); });
+      return b;
+    } });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap' }).addTo(map);
     // A quieter, warmer map so the gold pins stand out (owner: on the
     // site's own light background, not dark).
@@ -6399,7 +6441,7 @@
       L.DomEvent.on(b, 'click', () => mrRecenter());
       return b;
     } });
-    map.addControl(new Recenter());
+    map.addControl(new Recenter()); map.addControl(new ShowAll());
     // Pins are grouped by how close they are ON SCREEN, so the grouping
     // changes as the map zooms.
     map.on('zoomend', () => mrDrawPins());
@@ -6563,7 +6605,7 @@
     const amen = (Array.isArray(l.amenities) ? l.amenities : []).map(a => typeof a === 'string' ? a : (a && (a.name || a.label)) || '').filter(Boolean).slice(0, 8);
     det.innerHTML = `
       <button type="button" class="mr-back" data-mr-back>← All homes ${esc(mrState.label || '')}</button>
-      <div class="mr-d-photo">${photos.length ? `<img src="${esc(photos[0])}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
+      <div class="mr-d-photo">${photos.length ? `<img ${aervaImgAttrs(photos[0], 640)} alt="" loading="lazy" onerror="this.remove()">` : ''}</div>
       <span class="mr-card-drive">${mrDrive(h.min)} from ${esc(mrState.origin && mrState.origin.id === 'me' ? 'you' : (mrState.origin || {}).name || '')}</span>
       <h4 class="mr-d-name">${esc(l.property_name || '')}</h4>
       <span class="mr-card-place">${esc([formatCityArea(l), l.property_type].filter(Boolean).join(' · '))}</span>
@@ -6590,22 +6632,34 @@
     if(String(mrState.focus) !== String(l.id) || !box || !box.isConnected) return;   // moved on meanwhile
     const esc = escapeMessageHtml;
     const things = (d && d.things || []).slice(0, 5);
+    const food = (d && d.food || []).slice(0, 4);
+    const shops = (d && d.essentials || []).filter(p => /Mall|Supermarket|Hospital|Pharmacy/.test(p.label)).slice(0, 4);
     const T = (d && d.transport) || {};
     const around = [].concat((T.metro || []).slice(0, 1), (T.train || []).slice(0, 1), (T.airport || []).slice(0, 1));
+    const mini = (list) => '<ul class="mr-around">' + list.map(p => `<li><strong>${esc(p.name)}</strong> · ${esc(p.label)} · ${Number(p.km)} km</li>`).join('') + '</ul>';
     box.innerHTML = `<h5>Things to do nearby</h5>${things.length ? '<ul class="mr-near-list">' + things.map(p => `<li>
         ${p.photo && /^https:\/\/upload\.wikimedia\.org\//.test(p.photo) ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : '<span class="mr-near-dot" aria-hidden="true"></span>'}
         <div><strong>${esc(p.name)}</strong><span>${esc([p.blurb || p.label, Number(p.km) + ' km', p.entry].filter(Boolean).join(' · '))}</span></div></li>`).join('') + '</ul>'
         : '<p class="mr-d-muted">Nothing listed nearby yet.</p>'}
-      ${around.length ? `<h5>Getting around</h5><ul class="mr-around">${around.map(p => `<li><strong>${esc(p.name)}</strong> · ${esc(p.label)} · ${Number(p.km)} km</li>`).join('')}</ul>` : ''}
-      ${d && d.attribution ? `<p class="mr-d-credit">${esc(d.attribution)}</p>` : ''}`;
+      ${food.length ? `<h5>Places to eat</h5>${mini(food)}` : ''}
+      ${shops.length ? `<h5>Malls, shops and help</h5>${mini(shops)}` : ''}
+      ${around.length ? `<h5>Getting around</h5>${mini(around)}` : ''}
+      ${things.length || food.length || shops.length ? '<button type="button" class="mr-chip" data-mr-view-map>See them on the map</button>' : ''}
+      ${d && d.unavailable ? '<p class="mr-d-muted">Places nearby could not be loaded just now. Please try again in a few minutes.</p>' : ''}`;
     // The things to do on the map too, as small dots around the home.
     if(mrState.nearLayer) mrState.nearLayer.remove();
-    const dots = things.filter(p => isFinite(Number(p.lat)) && isFinite(Number(p.lng))).map(p =>
-      L.circleMarker([Number(p.lat), Number(p.lng)], { radius: 6, color: '#ffffff', weight: 2, fillColor: '#8a6c39', fillOpacity: 0.95 })
-        .bindTooltip(esc(p.name) + ' · ' + Number(p.km) + ' km', { direction: 'top', offset: [0, -6] }));
+    // Landmarks, food and shops on the map (owner, 24 Nov 2026: "no
+    // restaurants, Mall, Landmarks are shown in the map"), each with its icon.
+    const ok = (p) => isFinite(Number(p.lat)) && isFinite(Number(p.lng)) && (Number(p.lat) || Number(p.lng));
+    const pinOf = (p, icon) => L.marker([Number(p.lat), Number(p.lng)], { icon: L.divIcon({ className: 'nb-pin-wrap', iconSize: [28, 28], iconAnchor: [14, 14],
+        html: `<span class="nb-pin nb-c-${icon}">${aervaIcon(icon, 15)}</span>` }) })
+      .bindTooltip(esc(p.name) + ' · ' + esc(p.label) + ' · ' + Number(p.km) + ' km', { direction: 'top', offset: [0, -10] });
+    const placed = [].concat(things.filter(ok).map(p => [p, 'star']), food.filter(ok).map(p => [p, 'food']),
+      shops.filter(ok).map(p => [p, /Mall|Supermarket/.test(p.label) ? 'bag' : 'aid']));
+    const dots = placed.map(([p, ic]) => pinOf(p, ic));
     mrState.nearLayer = L.layerGroup(dots).addTo(mrState.map);
     if(dots.length && !keepView){
-      const b = L.latLngBounds([[h.lat, h.lng]].concat(things.map(p => [Number(p.lat), Number(p.lng)])));
+      const b = L.latLngBounds([[h.lat, h.lng]].concat(placed.filter(([p]) => Number(p.km) <= 6).map(([p]) => [Number(p.lat), Number(p.lng)])));
       mrState.map.flyToBounds(b, { padding: [50, 50], maxZoom: 14, duration: 0.7 });
     }
   }
@@ -6627,6 +6681,7 @@
       const b = e.target.closest('[data-mr-band]');
       if(b){ mrState.band = Number(b.dataset.mrBand); mrState.userBand = true; mrState.focus = null; renderMapRoom(); return; }
       if(e.target.closest('[data-mr-back]')){ mrState.focus = null; mrShowList(); mrFit(); return; }
+      if(e.target.closest('[data-mr-view-map]')){ if(window.aervaMapRoomView) window.aervaMapRoomView('map'); return; }
       if(e.target.closest('[data-mr-all]')){ mrState.only = null; mrState.spread = null; mrShowList(); mrFit(); return; }
       const open = e.target.closest('[data-mr-open]');
       if(open){ openListingDetail(open.dataset.mrOpen); return; }
@@ -6706,8 +6761,8 @@
     if(ids !== spState.ids){
       spState.ids = ids; spState.idx = 0;
       const stage = document.getElementById('spStage'), strip = document.getElementById('spStrip');
-      stage.innerHTML = homes.map((l, i) => `<img src="${escapeMessageHtml(spPhoto(l))}" alt="" decoding="async" ${i === 0 ? 'fetchpriority="high" class="is-active"' : 'loading="lazy"'}>`).join('');
-      strip.innerHTML = homes.map((l, i) => `<button type="button" class="sp-thumb${i === 0 ? ' is-on' : ''}" data-sp="${i}" aria-label="Show ${escapeMessageHtml(l.property_name || 'home')}" aria-pressed="${i === 0}"><img src="${escapeMessageHtml(spPhoto(l))}" alt="" loading="lazy"></button>`).join('');
+      stage.innerHTML = homes.map((l, i) => `<img ${aervaImgAttrs(spPhoto(l), window.innerWidth > 900 ? 1920 : 1080)} alt="" decoding="async" ${i === 0 ? 'fetchpriority="high" class="is-active"' : 'loading="lazy"'}>`).join('');
+      strip.innerHTML = homes.map((l, i) => `<button type="button" class="sp-thumb${i === 0 ? ' is-on' : ''}" data-sp="${i}" aria-label="Show ${escapeMessageHtml(l.property_name || 'home')}" aria-pressed="${i === 0}"><img ${aervaImgAttrs(spPhoto(l), 256)} alt="" loading="lazy"></button>`).join('');
       // A thumbnail that will not load takes its slide with it.
       stage.querySelectorAll('img').forEach((im, i) => im.addEventListener('error', () => { const t = strip.querySelector(`[data-sp="${i}"]`); if(t) t.hidden = true; im.dataset.broken = '1'; }));
       spState.homes = homes;
@@ -6832,7 +6887,11 @@
     const sec = document.getElementById('longWeekends');
     if(!sec) return;
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
-    const list = (searching || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
+    // A calmer first visit (owner, 24 Nov 2026): long weekends show once a
+    // guest is signed in or has searched before, like "Picked for you".
+    let known = !!guestAuthToken();
+    if(!known){ try{ const r = JSON.parse(safeStorage.get(accountKey(RECENT_SEARCHES_KEY)) || '[]'); known = Array.isArray(r) && r.length > 0; }catch(e){} }
+    const list = (searching || !known || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
     sec.hidden = !list.length;
     if(!list.length) return;
     const key = list.map(w => w.arrival).join(',');
@@ -6944,7 +7003,7 @@
       const l = cmpListing(cmpIds[i]);
       const ph = l && spPhoto(l);
       slots.push(l ? `<button type="button" class="cmp-slot" data-cmp-rm="${l.id}" title="Remove ${escapeMessageHtml(l.property_name || '')}" aria-label="Remove ${escapeMessageHtml(l.property_name || 'home')}">
-          ${ph ? `<img src="${escapeMessageHtml(ph)}" alt="" onerror="this.remove()">` : ''}<span class="cmp-slot-l">${escapeMessageHtml((l.property_name || '?').charAt(0))}</span><i aria-hidden="true">×</i></button>`
+          ${ph ? `<img ${aervaImgAttrs(ph, 256)} alt="" onerror="this.remove()">` : ''}<span class="cmp-slot-l">${escapeMessageHtml((l.property_name || '?').charAt(0))}</span><i aria-hidden="true">×</i></button>`
         : '<span class="cmp-slot is-empty" aria-hidden="true">+</span>');
     }
     const n = cmpIds.length;
@@ -7108,7 +7167,7 @@
         <thead><tr><th scope="col"><span class="sr-only">Detail</span></th>${homes.map(l => {
           const ph = spPhoto(l);
           return `<th scope="col"><div class="cmp-home">
-            ${ph ? `<img src="${escapeMessageHtml(ph)}" alt="" onerror="this.outerHTML='<div class=&quot;cmp-ph&quot;>${escapeMessageHtml((l.property_name || '?').charAt(0)).replace(/'/g, '')}</div>'">` : `<div class="cmp-ph">${escapeMessageHtml((l.property_name || '?').charAt(0))}</div>`}
+            ${ph ? `<img ${aervaImgAttrs(ph, 640)} alt="" onerror="this.outerHTML='<div class=&quot;cmp-ph&quot;>${escapeMessageHtml((l.property_name || '?').charAt(0)).replace(/'/g, '')}</div>'">` : `<div class="cmp-ph">${escapeMessageHtml((l.property_name || '?').charAt(0))}</div>`}
             <strong>${escapeMessageHtml(l.property_name || '')}</strong>
             <button type="button" class="cmp-drop" data-cmp-drop="${l.id}">Remove</button></div></th>`;
         }).join('')}</tr></thead>
@@ -7588,7 +7647,7 @@
     document.getElementById('fyChips').innerHTML = tabs.length > 1 ? tabs.map(([k, l, list]) => `<button type="button" class="fy-chip${k === fyTab ? ' is-on' : ''}" data-fy-tab="${k}" aria-pressed="${k === fyTab}">${l} <span>${list.length}</span></button>`).join('') : '';
     const list = tabs.find(t => t[0] === fyTab)[2];
     document.getElementById('fyRow').innerHTML = list.map(c => `<button type="button" class="fy-card" data-fy-kind="${c.kind}" data-fy-id="${escapeMessageHtml(String(c.id))}">
-        <span class="fy-ph">${c.photo ? `<img src="${escapeMessageHtml(c.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="fy-ph-l">${escapeMessageHtml((c.title || '?').charAt(0))}</span></span>
+        <span class="fy-ph">${c.photo ? `<img ${aervaImgAttrs(c.photo, 640)} alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="fy-ph-l">${escapeMessageHtml((c.title || '?').charAt(0))}</span></span>
         <span class="fy-t">${escapeMessageHtml(c.title || '')}</span>
         ${c.sub ? `<span class="fy-s">${escapeMessageHtml(c.sub)}</span>` : ''}
         ${c.why ? `<span class="fy-why">${escapeMessageHtml(c.why)}</span>` : ''}</button>`).join('');
@@ -8004,13 +8063,17 @@
     if(p) return p;
     p = document.createElement('div');
     p.id = 'guidePop'; p.className = 'guide-pop'; p.hidden = true; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Ollie and Arya');
-    p.innerHTML = `<div class="gp-head"><div class="gp-tabs" role="tablist">
-        <button type="button" role="tab" data-gp-tab="owl" class="on">Did you know?</button>
-        <button type="button" role="tab" data-gp-tab="fox">Discover</button></div>
+    p.innerHTML = `<div class="gp-handle" aria-hidden="true"></div><div class="gp-head"><div class="gp-tabs" role="tablist">
+        <button type="button" role="tab" data-gp-tab="owl" class="on"><span class="gp-face">${OWL_SVG(26)}</span>Did you know?</button>
+        <button type="button" role="tab" data-gp-tab="fox"><span class="gp-face">${FOX_SVG(26)}</span>Discover</button></div>
         <button type="button" class="gp-x" data-gp-close aria-label="Close">✕</button></div>
       <div class="gp-body" id="guidePopBody"></div>
       <div class="gp-foot"><button type="button" data-gp-howto>How Aerva works</button></div>`;
     document.body.appendChild(p);
+    // A light dimming behind the sheet; tapping it closes the sheet.
+    const scrim = document.createElement('div'); scrim.id = 'guidePopScrim'; scrim.className = 'gp-scrim'; scrim.hidden = true;
+    scrim.addEventListener('click', () => guidePopOpen(false));
+    document.body.appendChild(scrim);
     p.addEventListener('click', (e) => {
       if(e.target.closest('[data-gp-close]')){ guidePopOpen(false); return; }
       if(e.target.closest('[data-gp-howto]')){ guidePopOpen(false); openGuide(); return; }
@@ -8043,6 +8106,8 @@
     const p = document.getElementById('guidePop'); if(!p) return;
     const hint = document.getElementById('guideHint'); if(hint) hint.remove();
     p.hidden = !on;
+    const sc = document.getElementById('guidePopScrim'); if(sc) sc.hidden = !on;
+    document.body.classList.toggle('gp-open', on);
     const b = document.getElementById('guideBtn'); if(b) b.classList.toggle('is-open', on);
     if(on) guidePopTabs();
   }
@@ -8205,8 +8270,11 @@
     const g = foxGuideNow(city); if(!g) return '';
     const o = opts || {};
     const skip = fyNorm(o.skip || '');
-    const things = (g.things || []).filter(t => fyNorm(t.name) !== skip).slice(0, 4);
-    const about = !o.noAbout && g.about ? (g.about.length > 200 ? g.about.slice(0, 197).replace(/\s+\S*$/, '') + '…' : g.about) : '';
+    // A phone's sheet: two lines about the city and three things, so it all fits.
+    const small = document.body.classList.contains('guides-pocket');
+    const things = (g.things || []).filter(t => fyNorm(t.name) !== skip).slice(0, small ? 3 : 4);
+    const cap = small ? 140 : 200;
+    const about = !o.noAbout && g.about ? (g.about.length > cap ? g.about.slice(0, cap - 3).replace(/\s+\S*$/, '') + '…' : g.about) : '';
     if(!about && !things.length) return '';
     return `${about ? `<p class="guide-about">${escapeMessageHtml(about)}</p>` : ''}
       ${things.length ? `<div class="guide-todo"><span class="guide-stays-t">Things to do in ${escapeMessageHtml(city)}</span><ul>
@@ -8363,7 +8431,7 @@
     const taken = searchArrivalDate && searchDepartureDate && d.is_available === false;
     card.innerHTML = `
       <div class="rv-photo">
-        ${photos.length ? `<img src="${escapeMessageHtml(photos[0])}" alt="${escapeMessageHtml(d.property_name || '')}" loading="lazy"
+        ${photos.length ? `<img ${aervaImgAttrs(photos[0], 640)} alt="${escapeMessageHtml(d.property_name || '')}" loading="lazy"
             onerror="this.replaceWith(Object.assign(document.createElement('div'), {className:'suite-photo-placeholder', innerHTML:'<span>${initial}</span>'}))">`
           : `<div class="suite-photo-placeholder"><span>${initial}</span></div>`}
         ${isStay ? `<button type="button" class="fav-heart${isFav ? ' is-fav' : ''}" data-fav-id="${d.id}" aria-label="Save this home" aria-pressed="${isFav}">
@@ -11063,13 +11131,21 @@
         headers: { 'Authorization': 'Bearer ' + token }
       });
       const data = await res.json();
-      const templates = data.templates || [];
-      if(!templates.length){ row.innerHTML = ''; return; }
-      row.innerHTML = templates.map(t => `<button type="button" class="filter-clear" data-template="${escapeMessageHtml(t.body)}" title="${escapeMessageHtml(t.body)}" style="white-space:nowrap; flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis;">${escapeMessageHtml(t.body)}</button>`).join('');
+      // The host's own templates first; when there are none, a few ready
+      // replies so a host on a phone can answer in one tap (owner, 24 Nov
+      // 2026: "quick replies to guests from a phone"). Tapping fills the box,
+      // it never sends by itself.
+      const own = data.templates || [];
+      const ready = ['Thank you for booking! Looking forward to hosting you.', 'Yes, that works for us.', 'Let me check and get back to you shortly.',
+        'I will share directions and check-in details a day before you arrive.', 'Hope you are enjoying the stay! Tell me if you need anything.', 'Thank you for staying with us. Safe travels!'];
+      const templates = own.length ? own : ready.map(body => ({ body }));
+      row.innerHTML = `<span class="qr-label">Quick replies</span>` + templates.map(t => `<button type="button" class="filter-clear qr-chip" data-template="${escapeMessageHtml(t.body)}" title="${escapeMessageHtml(t.body)}">${escapeMessageHtml(t.body)}</button>`).join('');
       row.querySelectorAll('[data-template]').forEach(btn => {
         btn.addEventListener('click', () => {
-          document.getElementById('chatInput').value = btn.dataset.template;
-          document.getElementById('chatInput').focus();
+          const box = document.getElementById('chatInput');
+          box.value = btn.dataset.template;
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+          box.focus();
         });
       });
     } catch(err){
@@ -13357,7 +13433,7 @@
   function buildPhotoCollageHtml(photos, altText, listingId){
     if(!photos.length) return '';
     if(photos.length === 1){
-      return `<div class="photo-collage-single" data-lightbox-photos data-listing-id="${listingId}"><img src="${escapeMessageHtml(photos[0])}" alt="${escapeMessageHtml(altText)}" loading="lazy" data-lightbox-index="0"></div>`;
+      return `<div class="photo-collage-single" data-lightbox-photos data-listing-id="${listingId}"><img ${aervaImgAttrs(photos[0], 1080)} alt="${escapeMessageHtml(altText)}" loading="lazy" data-lightbox-index="0"></div>`;
     }
     const shown = photos.slice(0, 4);
     const remaining = photos.length - shown.length;
@@ -13366,7 +13442,7 @@
       const overlay = (isLastVisible && remaining > 0)
         ? `<div class="photo-collage-more-overlay">+${remaining} photo${remaining === 1 ? '' : 's'}</div>`
         : '';
-      return `<div class="photo-collage-tile" data-lightbox-index="${i}"><img src="${escapeMessageHtml(url)}" alt="${escapeMessageHtml(altText)}" loading="lazy">${overlay}</div>`;
+      return `<div class="photo-collage-tile" data-lightbox-index="${i}"><img ${aervaImgAttrs(url, 640)} alt="${escapeMessageHtml(altText)}" loading="lazy">${overlay}</div>`;
     }).join('');
     return `<div class="photo-collage" data-lightbox-photos data-listing-id="${listingId}">${tiles}</div>`;
   }
@@ -13830,6 +13906,8 @@ const AERVA_ICON_PATHS = {
   microwave: '<rect x="2" y="5" width="20" height="14" rx="2"/><rect x="5" y="8" width="10" height="8" rx="1"/><path d="M18 9v.01M18 13v.01"/>',
   iron: '<path d="M3 17h17v-3a6 6 0 0 0-6-6H8L3 17z"/><path d="M10 8V5h5"/>',
   aid: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M9 6V4h6v2M12 10v6M9 13h6"/>',
+  bag: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v6M18 9v6"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   leaf: '<path d="M5 21c0-9 6-15 15-15 0 9-6 15-15 15z"/><path d="M5 21l8-8"/>',
   fire: '<path d="M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 3 2 0-2-1-4 0-6z"/>',
@@ -13891,6 +13969,20 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
     if(!facts.length) return '';
     return `<dl class="listing-facts" aria-label="About this stay">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  }
+  // Reasons to trust, next to the price (owner, 24 Nov 2026). Only what is
+  // true of every booking or of this home: Aerva approves each home itself
+  // (approve-listing.js), the refund policy is the home's own, and payment
+  // goes through Razorpay.
+  function listingTrustHtml(listing){
+    const firm = String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm';
+    const tick = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+    const rows = [
+      'Checked and approved by Aerva before it went live',
+      firm ? 'Full refund if you cancel 30+ days before check-in (Firm policy)' : 'Full refund if you cancel 30+ days before check-in, part refunds after (Flexible policy)',
+      'Pay securely through Razorpay: UPI, cards or net banking'
+    ];
+    return `<ul class="trust-list">${rows.map(r => `<li>${tick}<span>${r}</span></li>`).join('')}</ul>`;
   }
   function buildListingDetailHtml(listing){
     const exteriorPhotos = Array.isArray(listing.exterior_photo_urls) ? listing.exterior_photo_urls : [];
@@ -14050,6 +14142,7 @@ function aervaAmenityGridHtml(list, opts = {}){
             ${promoOfferLine ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${promoOfferLine}</div>` : ''}
             ${formatPromotionHint(listing) ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${formatPromotionHint(listing)}</div>` : ''}
             ${listing.free_cancel_offered === true ? '<p class="fc-available" data-free-cancel-line>Free cancellation available at checkout</p>' : ''}
+            ${listingTrustHtml(listing)}
             ${bookStep(1, 'Choose your dates')}
             <div id="availabilityCalendar" data-listing-id="${listing.id}">
               <p style="font-size:13px; opacity:0.6;">Loading availability…</p>
@@ -20991,6 +21084,7 @@ async function aervaLoadNearby(root){
     return;
   }
   const dir = (p, mode) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=${mode}`;
+  const essIcon = (p) => /Mall|Supermarket|Grocery/.test(p.label) ? 'bag' : /ATM/.test(p.label) ? 'cash' : 'aid';
   // The kind of each place: its icon, on the map and in the lists.
   const iconOf = (p) => /Airport/.test(p.label) ? 'plane' : /Metro/.test(p.label) ? 'metro' : /Railway/.test(p.label) ? 'train'
     : /Bus/.test(p.label) ? 'bus' : /Taxi/.test(p.label) ? 'taxi' : 'food';
@@ -21027,14 +21121,14 @@ async function aervaLoadNearby(root){
     ['food', 'food', 'Food', food.length],
     ['around', 'train', 'Transport', transportRows.length],
     ['things', 'star', 'Things to do', (d.things || []).length],
-    ['essentials', 'aid', 'Essentials', essentials.length]
+    ['essentials', 'bag', 'Shops & essentials', essentials.length]
   ].filter(t => t[3] > 0 || t[0] === 'around');
   const first = tabs[0] ? tabs[0][0] : 'around';
   box.innerHTML = `
     <div class="nb-tabs" role="tablist">${tabs.map(([k, ic, label, n]) => `<button type="button" role="tab" class="nb-tab${k === first ? ' is-on' : ''}" data-tab="${k}" aria-selected="${k === first}">${aervaIcon(ic, 16)}<span>${label}</span>${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>
     <div class="nb-pane" data-pane="things"${first === 'things' ? '' : ' hidden'}>${intro}${(d.things || []).length ? '<ul class="nb-things">' + d.things.map(thing).join('') + '</ul>' : ''}</div>
     <div class="nb-pane" data-pane="food"${first === 'food' ? '' : ' hidden'}>${food.length ? '<ul class="nb-rows">' + food.map(p => row(p, 'food', 'walking', 'food')).join('') + '</ul>' : ''}</div>
-    <div class="nb-pane" data-pane="essentials"${first === 'essentials' ? '' : ' hidden'}>${essentials.length ? '<ul class="nb-rows">' + essentials.map(p => row(p, 'essential', 'walking', 'aid')).join('') + '</ul>' : ''}</div>
+    <div class="nb-pane" data-pane="essentials"${first === 'essentials' ? '' : ' hidden'}>${essentials.length ? '<ul class="nb-rows">' + essentials.map(p => row(p, 'essential', /Mall/.test(p.label) ? 'driving' : 'walking', essIcon(p))).join('') + '</ul>' : ''}</div>
     <div class="nb-pane" data-pane="around"${first === 'around' ? '' : ' hidden'}>
       ${transportRows.length ? '<ul class="nb-rows">' + transportRows.map(p => row(p, 'transport', /Airport/.test(p.label) ? 'driving' : /Bus stop/.test(p.label) ? 'walking' : 'transit', iconOf(p))).join('') + '</ul>' : `<p class="nb-empty">${d.unavailable ? 'Stations nearby could not be loaded just now. Please try again in a few minutes.' : 'No stations listed nearby yet.'}</p>`}
       ${(d.taxiApps || []).length ? `<p class="nb-taxi">${aervaIcon('taxi', 16)} Book a taxi: ${d.taxiApps.map(a => `<a href="#" data-tp-link="${esc(a.link)}" data-tp-name="${esc(a.name)}" data-tp-kind="taxi">${esc(a.name)}</a>`).join(' · ')}</p>` : ''}
@@ -21070,7 +21164,7 @@ function aervaNearbyOnMap(root, data){
       things: L.layerGroup(data.things.filter(p => Number(p.km) <= 8).map(p => pin(p, 'star'))),
       food: L.layerGroup(data.food.map(p => pin(p, 'food'))),
       around: L.layerGroup(data.transport.filter(p => Number(p.km) <= 8).map(p => pin(p, data.iconOf(p)))),
-      essentials: L.layerGroup((data.essentials || []).map(p => pin(p, 'aid')))
+      essentials: L.layerGroup((data.essentials || []).map(p => pin(p, /Mall|Supermarket|Grocery/.test(p.label) ? 'bag' : /ATM/.test(p.label) ? 'cash' : 'aid')))
     };
     el._aervaNearby = layers;
     // One set of controls, not two (owner: "should be streamlined"): the

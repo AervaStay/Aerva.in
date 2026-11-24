@@ -5108,3 +5108,38 @@ body.guides-pocket .guide-btn.has-arya .guide-btn-arya svg, body.guides-pocket .
 .guide-hint{ position:fixed; right:calc(16px + env(safe-area-inset-right, 0px)); bottom:calc(84px + env(safe-area-inset-bottom, 0px)); z-index:875; max-width:250px; text-align:left;
   background:#1c1a17; color:#fff; border:none; border-radius:14px 14px 4px 14px; padding:10px 14px; font:inherit; font-size:13.5px; line-height:1.4; box-shadow:0 10px 26px rgba(28,26,23,0.28); animation:gp-in .3s ease; cursor:pointer; }
 .guide-hint b{ color:#f0d9a8; font-weight:600; }
+/* Phone sheet, refined (24 Nov 2026): anchored to the bottom with a handle
+   and a light dimming behind; the guide's face, name and Next at the top of
+   each tab; no box inside the box; faces in the tabs. */
+.gp-scrim{ position:fixed; inset:0; z-index:868; background:rgba(28,26,23,0.32); animation:gp-fade .2s ease; }
+.gp-scrim[hidden]{ display:none; }
+@keyframes gp-fade{ from{ opacity:0; } to{ opacity:1; } }
+@keyframes gp-up{ from{ transform:translateY(40px); opacity:.4; } to{ transform:none; opacity:1; } }
+.guide-pop{ left:0; right:0; bottom:0; max-height:min(78vh, 640px); border-radius:22px 22px 0 0; border:none; border-top:1px solid #e6dccd;
+  padding-bottom:env(safe-area-inset-bottom, 0px); animation:gp-up .26s cubic-bezier(.2,.8,.2,1); box-shadow:0 -12px 40px rgba(28,26,23,0.22); }
+.gp-handle{ width:42px; height:5px; border-radius:999px; background:#ddd2c2; margin:8px auto 2px; flex:0 0 auto; }
+.gp-head{ border-bottom:none; padding:6px 12px 6px 14px; }
+.gp-tabs button{ display:inline-flex; align-items:center; gap:7px; padding:5px 13px 5px 5px; }
+.gp-face{ width:26px; height:26px; border-radius:50%; overflow:hidden; background:#f6f1e8; display:inline-flex; align-items:center; justify-content:center; flex:0 0 26px; }
+.gp-face svg, .gp-face img{ width:26px !important; height:26px !important; }
+.gp-tabs button.on .gp-face{ background:#fff; }
+body.gp-open .guide-btn{ display:none; }
+.gp-body{ padding:4px 18px 8px; }
+#guidePopBody .side-inner{ display:flex; flex-direction:column; }
+#guidePopBody .guide-who{ order:-1; flex-direction:row !important; margin:4px 0 10px; padding:0 0 12px !important; border-bottom:1px solid #f0e9de; gap:10px; }
+#guidePopBody .guide-who svg, #guidePopBody .guide-who img{ width:48px !important; height:48px !important; flex:0 0 48px; }
+#guidePopBody .guide-who > span{ flex:1; font-family:'Bodoni Moda', Georgia, serif; font-size:16px; color:#1c1a17; }
+#guidePopBody .guide-next{ margin-left:auto; }
+#guidePopBody .guide-bubble{ border:none !important; padding:0 !important; background:none !important; border-radius:0; }
+#guidePopBody .guide-bubble h4{ font-size:21px; }
+.gp-foot{ padding:8px 14px 12px; }
+/* Reasons to trust, next to the price */
+.trust-list{ list-style:none; margin:12px 0 16px; padding:10px 12px; display:flex; flex-direction:column; gap:6px; background:#f7faf5; border:1px solid #dfe9d9; border-radius:12px; }
+.trust-list li{ display:flex; gap:8px; align-items:flex-start; font-family:'Bodoni Moda', Georgia, serif; font-size:14px; line-height:1.4; color:#2f4a2b; }
+.trust-list svg{ flex:0 0 15px; margin-top:2px; color:#3f7a3a; }
+.nb-c-bag{ --nb:#7b4fa8; } .nb-c-cash{ --nb:#2f7a6a; }
+/* Quick replies for hosts in the chat */
+#chatTemplatesRow{ align-items:center; padding-top:8px !important; padding-bottom:6px; scrollbar-width:none; }
+.qr-label{ flex:0 0 auto; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#8a6c39; }
+.qr-chip{ white-space:nowrap; flex:0 0 auto; max-width:260px; overflow:hidden; text-overflow:ellipsis; border-radius:999px !important; padding:8px 14px !important; font-size:13.5px !important; min-height:36px; }
+.mr-showall{ margin-top:6px !important; }
