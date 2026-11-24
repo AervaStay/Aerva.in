@@ -211,7 +211,9 @@
 
   function showAccount(guest){
     var name = guest.name || guest.email || guest.phone || 'there';
-    document.getElementById('ahName').textContent = 'Hi, ' + name;
+    // First name only, on one line (owner, 24 Nov 2026: the full name wrapped).
+    var first = String(name).indexOf('@') > 0 ? String(name).split('@')[0] : String(name).trim().split(/\s+/)[0];
+    document.getElementById('ahName').textContent = 'Hi, ' + (first || 'there');
     var avatar = document.getElementById('ahAvatar');
     if(guest.profile_photo_url){
       avatar.innerHTML = '<img src="' + esc(guest.profile_photo_url) + '" alt="">';
