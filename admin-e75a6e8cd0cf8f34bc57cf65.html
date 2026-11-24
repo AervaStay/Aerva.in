@@ -997,6 +997,7 @@
       <h3>Before launch</h3>
       <p>Every live stay checked for what a guest sees first: a real price, a cover photo, a name that is not a test, and a cover that is not too dark or too washed out. Brightness is measured here in your browser. Whether a photo is straight cannot be measured: look at each cover below and fix any that lean.</p>
       <div class="lc-bar"><label><input type="checkbox" id="lcOnlyIssues" checked> Only listings that need something</label> <button type="button" class="approve-btn" id="lcRun">Check again</button></div>
+      <div class="lc-bar"><button type="button" class="approve-btn" id="lcCityFill">Save city information</button> <span id="lcCityMsg" style="font-size:13px; opacity:.8;">For Arya: a few lines and things to do in each city, from Wikipedia and Wikivoyage. New homes get theirs when approved; this fills the cities already live.</span></div>
       <div id="launchCheckContainer"><p class="empty">Loading…</p></div>
     </div>
     <div class="deposit-section">
@@ -3614,6 +3615,25 @@
   }
   document.addEventListener('change', e => { if(e.target && e.target.id === 'lcOnlyIssues') renderLaunchCheck(); });
   document.addEventListener('click', e => { if(e.target && e.target.id === 'lcRun') loadLaunchCheck(); });
+
+  document.addEventListener('click', async e => {
+    if(!e.target || e.target.id !== 'lcCityFill') return;
+    const b = e.target, msg = document.getElementById('lcCityMsg');
+    b.disabled = true; msg.textContent = 'Saving… (up to a minute)';
+    try{
+      let saved = [], none = [], left = 1, rounds = 0;
+      while(left > 0 && rounds++ < 10){
+        const res = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()), body: JSON.stringify({ fillCityGuides: true }) });
+        const d = await res.json();
+        if(!res.ok || d.error) throw new Error(d.error || 'failed');
+        saved = saved.concat(d.saved || []); none = none.concat(d.nothingFound || []); left = d.left || 0;
+        msg.textContent = `Saved ${saved.length} cit${saved.length === 1 ? 'y' : 'ies'}…`;
+        if(!(d.saved || []).length && !(d.nothingFound || []).length) break;
+      }
+      msg.textContent = (saved.length ? 'Saved: ' + saved.join(', ') + '. ' : 'Every city with a live home already has its information. ') + (none.length ? 'Nothing found for: ' + none.join(', ') + '.' : '');
+    }catch(err){ msg.textContent = 'Could not save: ' + err.message; }
+    b.disabled = false;
+  });
   async function loadLiveListings(){
     loadPhotoRemovals();
     loadLaunchCheck();

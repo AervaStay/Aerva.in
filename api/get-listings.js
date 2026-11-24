@@ -1567,11 +1567,13 @@ module.exports = async (req, res) => {
     // GET ?nearbyConsent=1&listing=&item=&link=&kind= → the guest agreed to the
     //   third-party notice before a link opened (recorded; signed in or not).
     // GET ?cityGuide=<city> — a few lines about the city and 3–4 things to
-    // do there, for Arya (_city-guide.js: Wikipedia and Wikivoyage, free).
+    // do there, for Arya, as saved in city_guides (_city-guide.js). Never
+    // asks Wikipedia or Wikivoyage itself.
     if (req.query.cityGuide !== undefined) {
       try {
+        // Only what is saved (filled when a home in the city is approved).
         const out = await require('./_city-guide').cityGuide(String(req.query.cityGuide || ''), sql);
-        res.setHeader('Cache-Control', (out.about || out.things.length) ? 'public, max-age=3600, s-maxage=604800, stale-while-revalidate=604800' : 'public, max-age=0, s-maxage=600');
+        res.setHeader('Cache-Control', (out.about || out.things.length) ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800' : 'public, max-age=0, s-maxage=300');
         return res.status(200).json(out);
       } catch (err) {
         console.error('cityGuide failed:', err && err.message);

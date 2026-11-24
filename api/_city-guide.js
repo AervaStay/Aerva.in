@@ -9,13 +9,12 @@
 //     Each entry is a {{see|name=…|content=…}} or {{do|…}} template (or
 //     {{listing|type=see|…}}), so names and one-line descriptions can be
 //     read straight from the page's text.
-// Saved in city_guides (2026-11-24-06) for 30 days: filled when a home in
-// the city goes live (_nearby.js warmListing), or by the first guest to ask.
-// Also cached here and by the CDN (get-listings.js sets s-maxage).
+// Saved in city_guides (2026-11-24-06): fetched when a home in the city is
+// approved (_nearby.js warmListing) or from Admin → Live Listings for the
+// cities already live, and refreshed when a home there is approved after
+// 30 days. Guests only ever read the saved copy.
 const { wikiSummaries, getJson, plain } = require('./_nearby');
 
-const TTL_MS = 7 * 86400e3;
-const cache = new Map();
 const ATTRIBUTION = 'From Wikipedia and Wikivoyage (CC BY-SA)';
 
 // What kind of thing each entry is, from its name and words.
@@ -114,18 +113,24 @@ const cleanCity = (c) => String(c || '').replace(/[^\p{L}\p{M} .'-]/gu, '').repl
 const DB_DAYS = 30;
 // From the database first (saved when a home in the city went live);
 // then memory; then Wikipedia and Wikivoyage, saving what came back.
+// opts.fetch: may ask Wikipedia and Wikivoyage when nothing (or only an
+// old copy) is saved — only when a home in the city is approved (owner,
+// 24 Nov 2026: "when listing is approved - take information for that city
+// using wiki and then save it in DB. not when person actually visit first
+// time"). A visit only ever reads what is saved: it never asks out.
 async function cityGuide(cityRaw, sql, opts = {}) {
   const city = cleanCity(cityRaw);
   if (city.length < 2) return { city, about: '', things: [] };
   const key = city.toLowerCase();
-  if (sql && !opts.refresh) {
+  let saved = null;
+  if (sql) {
     try {
       const row = (await sql`SELECT data, fetched_at FROM city_guides WHERE city_key = ${key}`)[0];
-      if (row && row.data && Date.now() - new Date(row.fetched_at).getTime() < DB_DAYS * 86400e3) return { city, ...row.data };
-    } catch (e) { /* before the database update 2026-11-24-06: memory only */ }
+      if (row && row.data) saved = { v: { city, ...row.data }, fresh: Date.now() - new Date(row.fetched_at).getTime() < DB_DAYS * 86400e3 };
+    } catch (e) { /* before the database update 2026-11-24-06 */ }
   }
-  const hit = cache.get(key);
-  if (!opts.refresh && hit && Date.now() - hit.at < TTL_MS) return hit.v;
+  if (!opts.fetch) return saved ? saved.v : { city, about: '', things: [], notSaved: true };
+  if (saved && saved.fresh && !opts.refresh) return saved.v;
   const [wp, wv] = await Promise.allSettled([
     wikiSummaries('wikipedia.org', 'en', [city]),
     wikivoyageText(city)
@@ -138,8 +143,6 @@ async function cityGuide(cityRaw, sql, opts = {}) {
     guideLink = 'https://en.wikivoyage.org/wiki/' + encodeURIComponent(wv.value.title.replace(/ /g, '_'));
   }
   const v = { city, about: s ? s.about : '', link: s ? s.url : '', guideLink, things, attribution: ATTRIBUTION };
-  // A miss is kept only briefly, so a slow moment does not stick for a week.
-  cache.set(key, { at: (s || things.length) ? Date.now() : Date.now() - TTL_MS + 15 * 60e3, v });
   if (sql && (v.about || things.length)) {
     const { city: _c, ...data } = v;
     try {
@@ -150,4 +153,25 @@ async function cityGuide(cityRaw, sql, opts = {}) {
   return v;
 }
 
-module.exports = { cityGuide, parseGuide, listings, section, kindOf, ATTRIBUTION };
+// Admin → Live Listings → "Save city information": every city with a live
+// home and no saved guide (homes approved before this existed), while time
+// is left. Returns what was done and how many are still to do.
+async function fillMissing(sql, { deadlineMs = 45000 } = {}) {
+  const started = Date.now(), done = [], empty = [];
+  let todo = [];
+  try {
+    todo = (await sql`
+      SELECT DISTINCT btrim(l.city) AS city FROM listings l
+      LEFT JOIN city_guides g ON g.city_key = lower(btrim(l.city))
+      WHERE l.status = 'approved' AND COALESCE(btrim(l.city), '') <> '' AND g.city_key IS NULL
+      ORDER BY 1`).map(r => r.city);
+  } catch (e) { return { error: 'Apply the database update 2026-11-24-06-city-guides first.' }; }
+  for (const c of todo) {
+    if (Date.now() - started > deadlineMs - 8000) break;
+    const g = await cityGuide(c, sql, { fetch: true });
+    (g.about || (g.things || []).length ? done : empty).push(c);
+  }
+  return { saved: done, nothingFound: empty, left: todo.length - done.length - empty.length };
+}
+
+module.exports = { fillMissing, cityGuide, parseGuide, listings, section, kindOf, ATTRIBUTION };

@@ -3595,6 +3595,14 @@ module.exports = async (req, res) => {
   // browser then measures each cover's brightness (owner, 24 Nov 2026:
   // "real prices, a cover photo on every listing, and a pass over photo
   // brightness and angle"). Angle cannot be judged by code; Admin looks.
+  // POST { fillCityGuides: true } — save the city information Arya shows
+  // (Wikipedia and Wikivoyage) for cities whose homes went live before it
+  // was saved on approval. Admin only (no tab grants it). Call again while
+  // "left" is above 0.
+  if (req.method === 'POST' && req.body && req.body.fillCityGuides) {
+    try { return res.status(200).json(await require('./_city-guide').fillMissing(sql, { deadlineMs: 45000 })); }
+    catch (err) { console.error('fillCityGuides failed:', err); return res.status(500).json({ error: 'Could not save city information right now.' }); }
+  }
   if (req.method === 'GET' && req.query.launchCheck === '1') {
     try {
       const rows = await sql`

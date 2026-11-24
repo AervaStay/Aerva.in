@@ -367,7 +367,7 @@ async function warmListing(sql, listingId) {
     const r = await nearbyFor(sql, l.id);
     out.places = r && !r.unavailable && !r.noLocation ? (r.stale ? 'saved before (refreshing next time)' : 'ready') : 'not fetched';
     if (l.city && String(l.city).trim()) {
-      const g = await require('./_city-guide').cityGuide(String(l.city).trim(), sql);
+      const g = await require('./_city-guide').cityGuide(String(l.city).trim(), sql, { fetch: true });
       out.cityGuide = g && (g.about || (g.things || []).length) ? 'ready' : 'nothing found';
     }
   } catch (e) { out.error = e.message; console.error('warmListing failed:', listingId, e.message); }
