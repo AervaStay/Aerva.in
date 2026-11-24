@@ -3733,6 +3733,7 @@
         <section class="bh-s"><h3>Price ranges</h3><div class="bh-2">
           <div><h4>Booked, by price a night</h4>${(() => { const m = Math.max(1, ...d.priceBands.map(b => b.booked)); return d.priceBands.map(b => `<div class="bh-f"><span>${e(b.band)}</span>${bar(b.booked, m)}<b>${n(b.booked)}</b></div>`).join(''); })()}</div>
           <div><h4>By place</h4>${table(['Place', 'Bookings', 'Median a night', 'Range'], d.priceByCity.map(c => [e(c.city), n(c.bookings), inr(c.nightlyMedian), e(c.band)]))}</div></div></section>
+        ${(() => { const r = d.cities.filter(c => c.emptyResults > 0 && c.city !== '(anywhere)').sort((a, b) => b.emptyResults - a.emptyResults); return r.length ? `<section class="bh-s bh-dec"><h3>Recruit hosts here</h3><p class="bh-note" style="margin:0 0 8px;">Places guests searched where Aerva showed no homes, most-missed first. These are where new hosts would get bookings soonest.</p>${table(['Place', 'Searches that found nothing', 'All searches', 'Budget (median max)'], r.map(c => [e(c.city), n(c.emptyResults), n(c.searches), inr(c.budgetMedian)]))}</section>` : ''; })()}
         <section class="bh-s"><h3>What guests search for</h3>${table(['Place', 'Searches', 'Found nothing', 'Homes opened', 'Booked', 'Budget (median max)'],
           d.cities.map(c => [e(c.city), n(c.searches), `${n(c.emptyResults)} (${c.emptyPct}%)`, n(c.views), n(c.paid), inr(c.budgetMedian)]))}</section>
         <section class="bh-s"><h3>Homes</h3><div class="bh-2">
