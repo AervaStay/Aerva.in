@@ -5056,3 +5056,9 @@ body.hero-frozen #spotlight{ content-visibility:auto; contain-intrinsic-size:aut
   .pin-go span{ display:none; }
   .pin-go{ padding:10px 12px; }
 }
+/* Header and map kept apart (24 Nov 2026): the photos and map begin under
+   the header, which is solid white above them. */
+body.hero-solid #heroSplit{ margin-top:calc(var(--rr-h, 0px) + var(--site-hdr-h, 76px)); }
+body.hero-solid .hero-split > #mapRoom .mr-inner{ padding-top:16px; }
+body.hero-solid .hero-split > #spotlight, body.hero-solid .hero-split > #mapRoom{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h, 76px) / 2), 560px); }
+body.hero-solid .hero-split{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h, 76px) / 2), 560px); }

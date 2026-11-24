@@ -39,9 +39,21 @@
   }
 
   const header = document.getElementById('siteHeader');
-  window.addEventListener('scroll', () => {
-    header.classList.toggle('scrolled', window.scrollY > 40);
-  });
+  // The photos and map start BELOW the header, and the header is solid
+  // white over them (owner, 24 Nov 2026: "map is mixing up with header").
+  // The photo used to run under a see-through header; with the map beside
+  // it, the header's words sat half on the photo and half on the map.
+  const heroSolid = () => { const h = document.getElementById('heroSplit'); return !!(h && h.offsetParent !== null && h.getBoundingClientRect().height > 40); };
+  const headerState = () => {
+    const solid = heroSolid();
+    document.body.classList.toggle('hero-solid', solid);
+    header.classList.toggle('scrolled', window.scrollY > 40 || solid);
+    document.documentElement.style.setProperty('--site-hdr-h', Math.round(header.getBoundingClientRect().height) + 'px');
+  };
+  window.addEventListener('scroll', headerState, { passive: true });
+  window.addEventListener('resize', headerState, { passive: true });
+  if(window.ResizeObserver){ const ro = new ResizeObserver(headerState); ro.observe(header); const hs = document.getElementById('heroSplit'); if(hs) ro.observe(hs); }
+  headerState();
 
   const io = new IntersectionObserver((entries) => {
     entries.forEach(e => { if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } });
