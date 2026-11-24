@@ -3982,7 +3982,7 @@ module.exports = async (req, res) => {
         // This payment is not needed (a retired order, or the coupon was
         // already paid from another tab): give the money straight back.
         let refunded = false;
-        try { await razorpay.payments.refund(razorpay_payment_id, { notes: { reason: 'duplicate_host_coupon_payment', couponId: String(coupon.id) } }); refunded = true; }
+        try { await require('./_refund-guard').guardRefund(sql, razorpay, razorpay_payment_id, { source: 'coupon', sourceId: Number(coupon.id) }); await razorpay.payments.refund(razorpay_payment_id, { notes: { reason: 'duplicate_host_coupon_payment', couponId: String(coupon.id) } }); refunded = true; }
         catch (err) { console.error('duplicate coupon payment refund failed (needs manual refund):', razorpay_payment_id, err && err.message); }
         await logAudit(sql, { action: 'coupon_payment_duplicate', success: refunded, actorType: cohostActor ? 'cohost' : 'host', actorIdentifier: String(cohostActor ? accountId : guest.host_id),
           targetType: 'coupon', targetId: coupon.id, metadata: { paymentId: razorpay_payment_id, refunded } });

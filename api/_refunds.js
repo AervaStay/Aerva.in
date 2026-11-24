@@ -115,6 +115,8 @@ async function safeRefund(sql, razorpay, { orderId, paymentId, amountSubunit, ki
     }
     // Nothing refunded yet for this row: the amount asked for now is the one of record.
     if (Number(row.amount) !== amount) await sql`UPDATE refunds SET amount = ${amount} WHERE id = ${row.id} AND status = 'creating'`;
+    // Never on a payment refunded by hand in the Razorpay Dashboard (_refund-guard.js).
+    await require('./_refund-guard').guardRefund(sql, razorpay, paymentId, { source: 'refund', sourceId: Number(row.id) });
     const payment = await razorpay.payments.fetch(paymentId);
     const left = Number(payment.amount) - Number(payment.amount_refunded || 0);
     if (amount > left) {
