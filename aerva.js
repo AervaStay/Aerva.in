@@ -222,6 +222,22 @@
     if(typeof syncHostPricingCurrencyDefault === 'function') syncHostPricingCurrencyDefault();
   }
 
+  // Account Settings → Currency (owner, 24 Nov 2026): the same choice the
+  // header picker made, now kept with the person's settings.
+  function aervaMountCurrencySetting(){
+    const box = document.getElementById('settingsCurrencyBox');
+    if(!box) return;
+    const draw = () => {
+      box.innerHTML = Object.keys(SUPPORTED_CURRENCIES).map(code => `<button type="button" class="settings-cur${code === currentCurrency ? ' is-on' : ''}" data-cur="${code}" aria-pressed="${code === currentCurrency}">
+          <strong>${code}</strong><span>${SUPPORTED_CURRENCIES[code].symbol}</span></button>`).join('');
+      box.querySelectorAll('[data-cur]').forEach(b => b.addEventListener('click', async () => { await setCurrency(b.dataset.cur, true); draw(); }));
+    };
+    draw();
+  }
+  // Signed in: the currency lives in Account Settings, not the header.
+  function aervaHeaderCurrency(signedIn){
+    document.querySelectorAll('.currency-picker-wrap').forEach(w => { w.style.display = signedIn ? 'none' : ''; });
+  }
   async function setCurrency(code, persistToAccount){
     if(!SUPPORTED_CURRENCIES[code]) return;
     currentCurrency = code;
@@ -9404,7 +9420,7 @@
       // one was fixed — the two must stay on the same path.
       return `
         <div style="align-self:${isMine ? 'flex-end' : 'flex-start'}; max-width:78%;">
-          ${m.sender_name && !isMine ? `<div class="msg-sender-name">${escapeMessageHtml(m.sender_name)}</div>` : ''}
+          ${m.sender_name ? `<div class="msg-sender-name"${isMine ? ' style="text-align:right;"' : ''}>${isMine ? 'You — ' : ''}${escapeMessageHtml(m.sender_name)}</div>` : ''}
           ${m.display_text ? `<div style="background:${isMine ? 'var(--ink)' : 'var(--cream-deep)'}; color:${isMine ? 'var(--cream)' : 'var(--ink)'}; padding:10px 14px; border-radius:14px; font-size:13.5px; line-height:1.5; white-space:pre-wrap;">${renderMessageBody(m.display_text)}</div>` : ''}
           ${chatPhotosHtml(m.photos)}
           ${m.was_redacted ? '<p style="font-size:10px; opacity:0.5; margin-top:2px;">Some content was removed — contact info can\'t be shared here.</p>' : ''}
@@ -9531,6 +9547,15 @@
   // ============================================================
   let inboxConversations = [];
   let inboxFilter = 'all';
+  // Bookings (conversations with hosts) or Issues (requests with Aerva).
+  // Bookings by default (owner, 24 Nov 2026: "By default: guest should
+  // always see bookings").
+  let inboxTab = 'bookings';
+  function setInboxTab(tab){
+    inboxTab = tab === 'issues' ? 'issues' : 'bookings';
+    document.querySelectorAll('[data-inbox-tab]').forEach(t => { const on = t.dataset.inboxTab === inboxTab; t.classList.toggle('is-on', on); t.setAttribute('aria-selected', String(on)); });
+    renderInboxConversationList();
+  }
   let inboxSearchTerm = '';
   let inboxCurrentConversationId = null;
   let inboxCurrentOrderId = null;
@@ -9627,14 +9652,16 @@
     inboxSearchTerm = this.value.trim().toLowerCase();
     renderInboxConversationList();
   });
-  document.querySelectorAll('.inbox-filter-pill').forEach(pill => {
+  // Unread: on or off, in either tab.
+  document.querySelectorAll('.inbox-unread-toggle').forEach(pill => {
     pill.addEventListener('click', () => {
-      document.querySelectorAll('.inbox-filter-pill').forEach(p => p.classList.remove('active'));
-      pill.classList.add('active');
-      inboxFilter = pill.dataset.inboxFilter;
+      inboxFilter = inboxFilter === 'unread' ? 'all' : 'unread';
+      pill.classList.toggle('active', inboxFilter === 'unread');
+      pill.setAttribute('aria-pressed', String(inboxFilter === 'unread'));
       renderInboxConversationList();
     });
   });
+  document.querySelectorAll('[data-inbox-tab]').forEach(t => t.addEventListener('click', () => setInboxTab(t.dataset.inboxTab)));
 
   // ---- Status tag: derived from the linked booking's own dates/status,
   // never a separate field to keep in sync. Every Aerva conversation
@@ -9693,53 +9720,69 @@
   function renderInboxConversationList(){
     const listEl = document.getElementById('inboxConversationList');
     const foot = document.getElementById('inboxListFoot');
-    if(foot) foot.style.display = 'flex';
+    // "Raise a request" belongs with the Issues.
+    if(foot) foot.style.display = inboxTab === 'issues' ? 'flex' : 'none';
 
-    // ---- Your requests: one row per issue ----
-    let reqs = supportChats;
-    if(supportReqFilter === 'open') reqs = reqs.filter(c => c.open);
-    if(supportReqFilter === 'closed') reqs = reqs.filter(c => c.closed);
-    if(inboxSearchTerm){
-      reqs = reqs.filter(c =>
-        (c.subject || '').toLowerCase().includes(inboxSearchTerm) ||
-        (c.ref || '').toLowerCase().includes(inboxSearchTerm) ||
-        (c.about || '').toLowerCase().includes(inboxSearchTerm)
-      );
-    }
-    // The counts come from the server, over every request this person has
-    // raised — not from whatever subset happens to be on screen.
-    const reqPill = (key, label) => `<button type="button" class="req-pill${supportReqFilter === key ? ' active' : ''}" data-req-filter="${key}"`
-      + `${supportReqFilter === key ? ' aria-current="true"' : ''}>${label}<span>${Number(supportChatCounts[key]) || 0}</span></button>`;
-    let html = `<div class="inbox-sec">
-        <span class="inbox-sec-lab" id="inboxReqLab">Your requests · Aerva</span>
-        <span class="req-pills" role="group" aria-labelledby="inboxReqLab">${reqPill('all', 'All')}${reqPill('open', 'Open')}${reqPill('closed', 'Closed')}</span>
-      </div>`;
-    html += reqs.length
-      ? reqs.map(requestCardHtml).join('')
-      : `<p class="inbox-sec-empty">${supportChats.length
-          ? (inboxSearchTerm ? 'No requests match that.' : supportReqFilter === 'open' ? 'Nothing open — every request is closed.' : 'Nothing closed yet.')
-          : 'Nothing raised yet. “Raise a request” below starts one.'}</p>`;
+    // The counts on the tabs: conversations with a message waiting.
+    const unreadBookings = inboxConversations.filter(c => Number(c.unread_count) > 0).length;
+    const unreadIssues = supportChats.filter(c => c.unread).length;
+    const setCount = (id, n) => { const el = document.getElementById(id); if(el){ el.textContent = n > 99 ? '99+' : String(n); el.hidden = !n; } };
+    setCount('inboxTabCountBookings', unreadBookings);
+    setCount('inboxTabCountIssues', unreadIssues);
+    // The one whose message came in or went out last is "Recent".
+    const newest = (list, at) => list.reduce((best, c) => (at(c) && (!best || new Date(at(c)) > new Date(at(best))) ? c : best), null);
 
-    // ---- Your hosts: the conversations about stays ----
-    let items = inboxConversations;
-    if(inboxFilter === 'unread') items = items.filter(c => Number(c.unread_count) > 0);
-    if(inboxSearchTerm){
-      items = items.filter(c =>
-        (c.counterpart_name || '').toLowerCase().includes(inboxSearchTerm) ||
-        (c.property_name || '').toLowerCase().includes(inboxSearchTerm)
-      );
-    }
-    const inboxHasBothRoles = inboxConversations.some(c => c.my_role === 'host') && inboxConversations.some(c => c.my_role !== 'host');
-    // Archived: no message for two years (server-side, never stored). Kept
-    // below the rest, folded; a new message brings a thread straight back.
-    const activeItems = items.filter(c => !c.archived), archivedItems = items.filter(c => c.archived);
-    html += `<div class="inbox-sec"><span class="inbox-sec-lab">Your hosts</span></div>`;
-    html += activeItems.length
-      ? activeItems.map(c => convCardHtml(c, inboxHasBothRoles)).join('')
-      : `<p class="inbox-sec-empty">${inboxConversations.length ? (archivedItems.length ? 'Nothing recent — older conversations are under Archived.' : 'No conversations match.') : 'No conversations with hosts or guests yet — these open on their own once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
-    if(archivedItems.length){
-      html += `<details class="inbox-archived"${inboxSearchTerm ? ' open' : ''}><summary class="inbox-sec-lab" style="cursor:pointer; padding:10px 22px;">Archived · ${archivedItems.length} (no messages for two years)</summary>`
-        + archivedItems.map(c => convCardHtml(c, inboxHasBothRoles)).join('') + `</details>`;
+    let html = '';
+    if(inboxTab === 'issues'){
+      // ---- Issues: one row per request with Aerva ----
+      let reqs = supportChats;
+      if(inboxFilter === 'unread') reqs = reqs.filter(c => c.unread);
+      if(supportReqFilter === 'open') reqs = reqs.filter(c => c.open);
+      if(supportReqFilter === 'closed') reqs = reqs.filter(c => c.closed);
+      if(inboxSearchTerm){
+        reqs = reqs.filter(c =>
+          (c.subject || '').toLowerCase().includes(inboxSearchTerm) ||
+          (c.ref || '').toLowerCase().includes(inboxSearchTerm) ||
+          (c.about || '').toLowerCase().includes(inboxSearchTerm)
+        );
+      }
+      reqs = reqs.slice().sort((a, b) => new Date(b.lastAt || 0) - new Date(a.lastAt || 0));
+      const recent = newest(supportChats, c => c.lastAt);
+      // The counts come from the server, over every request this person has
+      // raised — not from whatever subset happens to be on screen.
+      const reqPill = (key, label) => `<button type="button" class="req-pill${supportReqFilter === key ? ' active' : ''}" data-req-filter="${key}"`
+        + `${supportReqFilter === key ? ' aria-current="true"' : ''}>${label}<span>${Number(supportChatCounts[key]) || 0}</span></button>`;
+      html = `<div class="inbox-sec">
+          <span class="req-pills" role="group" aria-label="Requests">${reqPill('all', 'All')}${reqPill('open', 'Open')}${reqPill('closed', 'Closed')}</span>
+        </div>`;
+      html += reqs.length
+        ? reqs.map(c => requestCardHtml(c, recent && c === recent)).join('')
+        : `<p class="inbox-sec-empty">${supportChats.length
+            ? (inboxSearchTerm ? 'No requests match that.' : inboxFilter === 'unread' ? 'No unread messages on your requests.' : supportReqFilter === 'open' ? 'Nothing open — every request is closed.' : 'Nothing closed yet.')
+            : 'Nothing raised yet. “Raise a request” below starts one.'}</p>`;
+    } else {
+      // ---- Bookings: the conversations about stays ----
+      let items = inboxConversations;
+      if(inboxFilter === 'unread') items = items.filter(c => Number(c.unread_count) > 0);
+      if(inboxSearchTerm){
+        items = items.filter(c =>
+          (c.counterpart_name || '').toLowerCase().includes(inboxSearchTerm) ||
+          (c.property_name || '').toLowerCase().includes(inboxSearchTerm)
+        );
+      }
+      items = items.slice().sort((a, b) => new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0));
+      const inboxHasBothRoles = inboxConversations.some(c => c.my_role === 'host') && inboxConversations.some(c => c.my_role !== 'host');
+      const recent = newest(inboxConversations.filter(c => !c.archived), c => c.last_message_at);
+      // Archived: no message for two years (server-side, never stored). Kept
+      // below the rest, folded; a new message brings a thread straight back.
+      const activeItems = items.filter(c => !c.archived), archivedItems = items.filter(c => c.archived);
+      html = activeItems.length
+        ? activeItems.map(c => convCardHtml(c, inboxHasBothRoles, recent && c.id === recent.id)).join('')
+        : `<p class="inbox-sec-empty">${inboxConversations.length ? (inboxFilter === 'unread' ? 'No unread messages.' : archivedItems.length ? 'Nothing recent — older conversations are under Archived.' : 'No conversations match.') : 'No conversations with hosts or guests yet — these open on their own once you message a host, or a guest with a confirmed booking messages you.'}</p>`;
+      if(archivedItems.length){
+        html += `<details class="inbox-archived"${inboxSearchTerm ? ' open' : ''}><summary class="inbox-sec-lab" style="cursor:pointer; padding:10px 22px;">Archived · ${archivedItems.length} (no messages for two years)</summary>`
+          + archivedItems.map(c => convCardHtml(c, inboxHasBothRoles, false)).join('') + `</details>`;
+      }
     }
 
     listEl.innerHTML = html;
@@ -9760,7 +9803,7 @@
 
   // A conversation with a host. Unchanged in substance; lifted out of the
   // render loop so the two sections read as two things.
-  function convCardHtml(c, inboxHasBothRoles){
+  function convCardHtml(c, inboxHasBothRoles, isRecent){
     const tag = inboxStatusTag(c);
     const name = c.counterpart_name || c.guest_email;
     const thumb = c.cover_photo_url || c.counterpart_photo_url || '';
@@ -9775,6 +9818,7 @@
         ${thumb ? `<img class="inbox-conv-thumb" src="${escapeMessageHtml(thumb)}" alt="">` : `<div class="inbox-conv-thumb"></div>`}
         <div class="inbox-conv-info">
           <div class="inbox-conv-topline">
+            ${isRecent ? '<span class="inbox-recent-tag">Recent</span>' : ''}
             <span class="inbox-status-tag ${tag.cls}">${tag.label}</span>
             ${roleLabel ? `<span style="opacity:0.5;">·</span>
             <span style="opacity:0.6;">${roleLabel}</span>` : ''}
@@ -9821,7 +9865,7 @@
   // The issue is the headline. The reference and the date sit above it,
   // and the booking beside the status, because "Refund not received" says
   // nothing on its own to someone with two stays.
-  function requestCardHtml(c){
+  function requestCardHtml(c, isRecent){
     const when = c.closed
       ? (c.closedAt ? 'closed ' + reqDay(c.closedAt) : 'closed')
       : (c.openedAt ? 'opened ' + reqDay(c.openedAt) : '');
@@ -9835,7 +9879,7 @@
             <div class="inbox-conv-name">${escapeMessageHtml(c.subject || 'Support request')}</div>
             <span class="inbox-conv-time">${inboxRelativeTime(c.lastAt)}</span>
           </div>
-          <div class="inbox-conv-topline">${reqChip(c)}${c.about ? `<span>${escapeMessageHtml(c.about)}</span>` : ''}</div>
+          <div class="inbox-conv-topline">${isRecent ? '<span class="inbox-recent-tag">Recent</span>' : ''}${reqChip(c)}${c.about ? `<span>${escapeMessageHtml(c.about)}</span>` : ''}</div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
             <div class="inbox-conv-preview">${escapeMessageHtml(c.preview || 'No messages yet')}</div>
             ${c.unread ? '<span class="inbox-conv-unread-dot"></span>' : ''}
@@ -9915,6 +9959,7 @@
   // Without one, the newest live request opens — what tapping through from
   // a help link should land on.
   async function openSupportChat(chatId){
+    if(inboxTab !== 'issues'){ inboxTab = 'issues'; document.querySelectorAll('[data-inbox-tab]').forEach(t => { const on = t.dataset.inboxTab === 'issues'; t.classList.toggle('is-on', on); t.setAttribute('aria-selected', String(on)); }); }
     inboxCurrentConversationId = null;
     supportChatId = chatId == null ? null : String(chatId);
     supportOpen = true;
@@ -10483,9 +10528,11 @@
       if(m.sender_type === 'system') return systemNoticeHtml(m);
       // The sender's name on a booking several guests share — "Tanish
       // (group) · Guest" — and "You" only on your own (owner, 24 Nov 2026).
-      const label = isMine ? ('You · ' + (inboxCurrentRole === 'host' ? 'Host' : 'Guest'))
-        : m.sender_name ? escapeMessageHtml(m.sender_name) + ' · Guest'
-        : (inboxCurrentRole === 'host' ? 'Guest' : 'Host');
+      const side = m.sender_type === 'host' ? 'Host' : 'Guest';
+      // The sender sees their own name too (owner, 24 Nov 2026): "You — Tanish (group) · Guest".
+      const label = isMine ? ('You' + (m.sender_name ? ' — ' + escapeMessageHtml(m.sender_name) : '') + ' · ' + (inboxCurrentRole === 'host' ? 'Host' : 'Guest'))
+        : m.sender_name ? escapeMessageHtml(m.sender_name) + ' · ' + side
+        : side;
       const time = new Date(m.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
       if(m.unsent){
         return `<div class="inbox-message-row${isMine ? ' mine' : ''}"><div class="inbox-message-avatar"></div><div>
@@ -15649,6 +15696,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // Appearance first: it belongs to the device, so it shows logged in or not.
     if(window.AervaTheme) window.AervaTheme.mount(document.getElementById('settingsThemeBox'));
     else { const ts = document.getElementById('settingsThemeSection'); if(ts) ts.style.display = 'none'; }
+    aervaMountCurrencySetting();
     const box = document.getElementById('settingsPrivacyBox');
     if(!guestAuthToken()){
       box.innerHTML = '<p class="profile-hint">Log in to see your account settings.</p><a class="btn" href="guest-login.html">Log in</a>';
@@ -17437,6 +17485,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           // sends a co-host no verification data at all.
           const showsHostPages = data.guest.hasActiveListing === true || data.guest.isCohost === true;
           aervaHeaderManage(showsHostPages, data.guest.hasBookings === true);
+          aervaHeaderCurrency(true);
           if(showsHostPages){
             // .nav-account-menu a's CSS expects display:block (full-width,
             // stacked, with its own top/bottom padding) — display:inline

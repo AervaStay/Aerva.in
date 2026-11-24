@@ -38,6 +38,7 @@
     suites: '<svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/></svg>',
     experience: '<svg viewBox="0 0 24 24"><path d="M12 3a5 5 0 0 1 5 5c0 3-2 5-5 8-3-3-5-5-5-8a5 5 0 0 1 5-5z"/><path d="M9 20h6M10 16l-1 4M14 16l1 4"/></svg>',
     host: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="1.5"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    grid: '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 8a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>'
   };
@@ -57,6 +58,19 @@
           '<a href="index.html?view=today" class="ah-cat" id="ahToday" hidden>' + ICONS.today + 'Today</a>' +
           '<a href="index.html?view=suites" class="ah-cat">' + ICONS.suites + 'Suites</a>' +
           '<a href="index.html?view=experiences" class="ah-cat">' + ICONS.experience + 'Aerva Experience</a>' +
+          // The same as index.html (owner, 24 Nov 2026): a guest's My
+          // Bookings, a host's Manage Collection, and Manage → Bookings /
+          // Collection for someone who is both (showAccount decides).
+          '<a href="index.html?view=my-bookings" class="ah-cat" id="ahMyBookings" hidden>' + ICONS.today + 'My Bookings</a>' +
+          '<a href="host-dashboard.html" class="ah-cat" id="ahCollection" hidden>' + ICONS.grid + 'Manage Collection</a>' +
+          '<span class="ah-cat ah-dd" id="ahManage" tabindex="0" hidden>' + ICONS.grid + 'Manage' +
+            '<span class="ah-dd-menu">' +
+              '<a href="index.html?view=my-bookings">Bookings</a>' +
+              '<a href="host-dashboard.html">Collection</a>' +
+            '</span>' +
+          '</span>' +
+          '<a href="index.html?view=my-bookings" class="ah-cat ah-mobile-only" id="ahManageBookingsM" hidden>Bookings</a>' +
+          '<a href="host-dashboard.html" class="ah-cat ah-mobile-only" id="ahManageCollectionM" hidden>Collection</a>' +
           '<span class="ah-cat ah-dd" tabindex="0">' + ICONS.host + 'Host With Aerva' +
             '<span class="ah-dd-menu">' +
               '<a href="index.html?view=list-property" target="_blank" rel="noopener">List Property</a>' +
@@ -127,6 +141,9 @@
       '<a href="index.html?view=cohost">Co-hosting</a>' +
       '<a href="index.html?view=help">Help &amp; Support</a>' +
       '<a href="index.html?view=settings" data-ah-settings>Account Settings</a>' +
+      // Currency moved out of the header for people signed in (owner, 24 Nov
+      // 2026); it is chosen in Account Settings on the main site.
+      '<a href="index.html?view=settings#settingsCurrencySection" class="ah-sub">Currency</a>' +
       '<hr>' +
       '<a href="#" data-ah-logout>Log Out</a>';
   }
@@ -212,6 +229,12 @@
       el.hidden = !(isHost || (isCohost && el.hasAttribute('data-ah-cohost')));
     });
     document.getElementById('ahToday').hidden = !(isHost || isCohost);
+    {
+      var hostPages = isHost || isCohost, both = hostPages && guest.hasBookings === true;
+      var set = function(id, on){ var el = document.getElementById(id); if(el) el.hidden = !on; };
+      set('ahManage', both); set('ahManageBookingsM', both); set('ahManageCollectionM', both);
+      set('ahCollection', hostPages && !both); set('ahMyBookings', !hostPages);
+    }
     // Status for a co-host whose host allowed it, while working for that host.
     var acting = window.AervaCohost && typeof window.AervaCohost.get === 'function' ? window.AervaCohost.get() : null;
     if(acting && (acting.access === 'full' || (acting.permissions || []).indexOf('status') !== -1)){
@@ -223,6 +246,7 @@
     if(isHost || guest.accountType === 'guest_host' || guest.account_type === 'guest_host'){
       document.querySelectorAll('#ahHeader [data-ah-settings]').forEach(function(a){ a.setAttribute('href', 'host-dashboard.html?openProfile=1'); });
     }
+    document.querySelectorAll('#ahHeader .ah-currency').forEach(function(el){ el.hidden = true; });
     document.getElementById('ahLogin').hidden = true;
     document.getElementById('ahLoginMobile').hidden = true;
     document.getElementById('ahAccount').hidden = false;
@@ -283,10 +307,20 @@
     var body = document.body;
     body.insertBefore(header, body.firstChild);
     body.classList.add('ah-has-header');
-    // Edge to edge, whatever side padding the page gives its content.
-    var cs = window.getComputedStyle(body);
-    header.style.marginLeft = '-' + cs.paddingLeft;
-    header.style.marginRight = '-' + cs.paddingRight;
+    // FIXED AT THE TOP on every page (owner, 24 Nov 2026: "Headers should be
+    // fixed on all screens"). It used to be sticky, which a page's own
+    // overflow setting can quietly switch off, so on some pages it scrolled
+    // away. Now it is fixed, and a spacer of the same height keeps the
+    // page's content from sliding under it — kept in step as the header
+    // changes height (a phone's second row, a longer name).
+    var spacer = document.createElement('div');
+    spacer.className = 'ah-spacer';
+    spacer.setAttribute('aria-hidden', 'true');
+    header.insertAdjacentElement('afterend', spacer);
+    var fit = function(){ spacer.style.height = (header.offsetHeight + 34) + 'px'; };
+    fit();
+    window.addEventListener('resize', fit);
+    if(window.ResizeObserver){ try{ new ResizeObserver(fit).observe(header); }catch(e){} }
 
     wirePopover(document.getElementById('ahCurrencyBtn'), document.getElementById('ahCurrencyPop'));
     wirePopover(document.getElementById('ahBell'), document.getElementById('ahNotif'));

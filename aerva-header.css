@@ -11,12 +11,13 @@
 }
 
 .ah-header{
-  position:sticky; top:0; z-index:150;
+  /* Fixed on every page (24 Nov 2026); .ah-spacer (aerva-header.js) holds its room. */
+  position:fixed; top:0; left:0; right:0; z-index:150;
   background:rgba(255,255,255,0.97); backdrop-filter:blur(10px);
   border-bottom:1px solid var(--ah-line); box-shadow:0 1px 4px rgba(28,26,23,0.05);
   font-family:'Jost', sans-serif; color:var(--ah-ink);
-  margin-bottom:34px;
 }
+.ah-spacer{ display:block; width:100%; }
 .ah-inner{
   max-width:1180px; margin:0 auto; padding:14px 28px;
   display:flex; align-items:center; justify-content:space-between; gap:24px;

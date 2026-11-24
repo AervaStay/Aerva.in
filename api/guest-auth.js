@@ -702,6 +702,24 @@ module.exports = async (req, res) => {
       let profilePrompt = { needed: false, missing: [] };
       try {
         const n = (await sql`SELECT to_jsonb(guests)->>'first_name' AS first_name, to_jsonb(guests)->>'last_name' AS last_name FROM guests WHERE id = ${guest.id}`)[0] || {};
+        // A NAME ALREADY GIVEN IS NOT ASKED FOR AGAIN (owner, 24 Nov 2026:
+        // "pop up message on profile keep coming up even if the first name
+        // and last name are there"). Accounts made by Google sign-in or
+        // before first and last names were kept apart have the whole name
+        // in one field; the profile shows it split, but the separate fields
+        // stayed empty, so the pop-up asked at every sign-in. The split is
+        // saved once, the way the profile already shows it.
+        if (!String(n.first_name || '').trim() && !String(n.last_name || '').trim()) {
+          const parts = String(guest.name || '').trim().split(/\s+/).filter(Boolean);
+          if (parts.length >= 2) {
+            const first = parts[0].slice(0, 50), last = parts.slice(1).join(' ').slice(0, 50);
+            try {
+              await sql`UPDATE guests SET first_name = ${first}, last_name = ${last}
+                        WHERE id = ${guest.id} AND COALESCE(btrim(first_name), '') = '' AND COALESCE(btrim(last_name), '') = ''`;
+              n.first_name = first; n.last_name = last;
+            } catch (e) { /* before the name columns: the pop-up asks as before */ }
+          }
+        }
         profilePrompt = require('./_guest-verify').profilePrompt({ ...guest, first_name: n.first_name, last_name: n.last_name });
       } catch (err) { /* no pop-up */ }
       // A stay given to them and not accepted yet: it opens by itself at the
