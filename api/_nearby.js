@@ -351,4 +351,36 @@ async function recordConsent(sql, { guestId = null, ip = null, listingId, item, 
   } catch (e) { return false; }
 }
 
-module.exports = { nearbyFor, recordConsent, build, query, queryLocal, queryWide, fetchOverpass, enrich, ATTRIBUTION, DATA_VERSION, OVERPASS_URLS, wikiSummaries, getJson, plain };
+// SAVED WHEN A HOME GOES LIVE (owner, 24 Nov 2026: "As soon as listing is
+// created then only it should check if data is already there, if not then
+// only fetch"). Called once, when a listing is approved (approve-listing.js
+// applyDecision): nearbyFor answers from the saved set when one exists for
+// this spot, and only asks OpenStreetMap when there is none; the city's
+// guide for Arya likewise (_city-guide.js reads city_guides first). Not on
+// a schedule. Runs after the reply has been sent where the platform allows
+// (Vercel's waitUntil), so approving is not slower; failures are only logged.
+async function warmListing(sql, listingId) {
+  const out = { listingId: Number(listingId) };
+  try {
+    const l = (await sql`SELECT id, city, latitude, longitude, COALESCE(listing_type, 'stay') AS listing_type FROM listings WHERE id = ${Number(listingId) || 0} AND status = 'approved'`)[0];
+    if (!l || l.listing_type !== 'stay') return { ...out, skipped: true };
+    const r = await nearbyFor(sql, l.id);
+    out.places = r && !r.unavailable && !r.noLocation ? (r.stale ? 'saved before (refreshing next time)' : 'ready') : 'not fetched';
+    if (l.city && String(l.city).trim()) {
+      const g = await require('./_city-guide').cityGuide(String(l.city).trim(), sql);
+      out.cityGuide = g && (g.about || (g.things || []).length) ? 'ready' : 'nothing found';
+    }
+  } catch (e) { out.error = e.message; console.error('warmListing failed:', listingId, e.message); }
+  return out;
+}
+function warmAfterResponse(sql, listingId) {
+  const p = warmListing(sql, listingId);
+  try {
+    const ctx = globalThis[Symbol.for('@vercel/request-context')];
+    const w = ctx && ctx.get && ctx.get();
+    if (w && typeof w.waitUntil === 'function') { w.waitUntil(p); return null; }
+  } catch (e) { /* not on Vercel: it simply runs */ }
+  return p;
+}
+
+module.exports = { warmListing, warmAfterResponse, nearbyFor, recordConsent, build, query, queryLocal, queryWide, fetchOverpass, enrich, ATTRIBUTION, DATA_VERSION, OVERPASS_URLS, wikiSummaries, getJson, plain };

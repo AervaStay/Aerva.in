@@ -8,6 +8,9 @@
       "maxDuration": 60,
       "includeFiles": "{migrations/**,aerva-policies.js}"
     },
+    "api/approve-listing.js": {
+      "maxDuration": 60
+    },
     "api/blob-upload.js": {
       "maxDuration": 60
     },

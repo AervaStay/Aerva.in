@@ -319,6 +319,11 @@ async function applyDecision(listingId, action, reason = null, actor = { actorId
       targetType: listing.listing_type === 'experience' ? 'experience' : 'listing', targetId: listing.id,
       metadata: { propertyType: listing.property_type, rejectionReason: action === 'reject' ? reason : undefined }
     });
+    // Just live: save the places around it and its city's guide, unless
+    // they are already saved (_nearby.js warmListing). After the reply.
+    if (action === 'approve' && (listing.listing_type || 'stay') === 'stay') {
+      try { require('./_nearby').warmAfterResponse(sql, listing.id); } catch (e) { /* never blocks approving */ }
+    }
   }
 
   // Pre-populate a Resort's rooms from whatever named, priced bedroom

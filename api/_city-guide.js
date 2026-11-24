@@ -9,9 +9,9 @@
 //     Each entry is a {{see|name=…|content=…}} or {{do|…}} template (or
 //     {{listing|type=see|…}}), so names and one-line descriptions can be
 //     read straight from the page's text.
-// Nothing is stored in the database: the answer is cached here for a week
-// and by the CDN (get-listings.js sets s-maxage), so each city is asked of
-// Wikipedia and Wikivoyage about once a week.
+// Saved in city_guides (2026-11-24-06) for 30 days: filled when a home in
+// the city goes live (_nearby.js warmListing), or by the first guest to ask.
+// Also cached here and by the CDN (get-listings.js sets s-maxage).
 const { wikiSummaries, getJson, plain } = require('./_nearby');
 
 const TTL_MS = 7 * 86400e3;
@@ -111,12 +111,21 @@ async function wikivoyageText(city) {
 
 const cleanCity = (c) => String(c || '').replace(/[^\p{L}\p{M} .'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 
-async function cityGuide(cityRaw) {
+const DB_DAYS = 30;
+// From the database first (saved when a home in the city went live);
+// then memory; then Wikipedia and Wikivoyage, saving what came back.
+async function cityGuide(cityRaw, sql, opts = {}) {
   const city = cleanCity(cityRaw);
   if (city.length < 2) return { city, about: '', things: [] };
   const key = city.toLowerCase();
+  if (sql && !opts.refresh) {
+    try {
+      const row = (await sql`SELECT data, fetched_at FROM city_guides WHERE city_key = ${key}`)[0];
+      if (row && row.data && Date.now() - new Date(row.fetched_at).getTime() < DB_DAYS * 86400e3) return { city, ...row.data };
+    } catch (e) { /* before the database update 2026-11-24-06: memory only */ }
+  }
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
+  if (!opts.refresh && hit && Date.now() - hit.at < TTL_MS) return hit.v;
   const [wp, wv] = await Promise.allSettled([
     wikiSummaries('wikipedia.org', 'en', [city]),
     wikivoyageText(city)
@@ -131,6 +140,13 @@ async function cityGuide(cityRaw) {
   const v = { city, about: s ? s.about : '', link: s ? s.url : '', guideLink, things, attribution: ATTRIBUTION };
   // A miss is kept only briefly, so a slow moment does not stick for a week.
   cache.set(key, { at: (s || things.length) ? Date.now() : Date.now() - TTL_MS + 15 * 60e3, v });
+  if (sql && (v.about || things.length)) {
+    const { city: _c, ...data } = v;
+    try {
+      await sql`INSERT INTO city_guides (city_key, city, data, fetched_at) VALUES (${key}, ${city}, ${JSON.stringify(data)}::jsonb, now())
+                ON CONFLICT (city_key) DO UPDATE SET city = EXCLUDED.city, data = EXCLUDED.data, fetched_at = now()`;
+    } catch (e) { /* before the database update */ }
+  }
   return v;
 }
 
