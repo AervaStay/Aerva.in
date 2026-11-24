@@ -186,24 +186,34 @@ async function ledger(sql, opts = {}) {
   if (want !== 'out' && moneyInFits) await part('group payments', async () => {
     const got = await sql`
       SELECT c.id, c.amount::numeric AS amount, c.razorpay_payment_id AS pid, c.razorpay_order_id AS rz_order,
-             c.paid_at AS at, c.first_name, c.last_name, c.email, c.places, c.kind,
+             COALESCE(c.paid_at, c.created_at) AS at, c.status AS claim_status, c.first_name, c.last_name, c.email, c.places, c.kind,
              g.order_id::int AS order_id, g.token, o.confirmation_code AS code, l.property_name AS listing,
              g.organiser_guest_id, c.guest_id
         FROM group_claims c
         JOIN group_bookings g ON g.id = c.group_id
         LEFT JOIN orders o ON o.id = g.order_id
         LEFT JOIN listings l ON l.id = g.listing_id
-       WHERE c.status = 'paid' AND c.razorpay_payment_id IS NOT NULL
-         AND (${from}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
-         AND (${to}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
-         AND (${before}::timestamptz IS NULL OR c.paid_at < ${before}::timestamptz)
+       -- Owner, 24 Nov 2026: a payment that arrived but did not count (the
+       -- place had been given back) is still money in, and is refunded: it
+       -- is listed too, so it can be found by its payment id.
+       WHERE c.razorpay_payment_id IS NOT NULL AND c.status IN ('paid', 'rejected', 'failed', 'released')
+         AND (${from}::text IS NULL OR (COALESCE(c.paid_at, c.created_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+         AND (${to}::text IS NULL OR (COALESCE(c.paid_at, c.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+         AND (${before}::timestamptz IS NULL OR COALESCE(c.paid_at, c.created_at) < ${before}::timestamptz)
          AND (${like}::text IS NULL OR lower(coalesce(c.email, '')) LIKE ${like} OR lower(coalesce(l.property_name, '')) LIKE ${like}
               OR lower(c.razorpay_payment_id) LIKE ${like} OR lower(coalesce(c.razorpay_order_id, '')) LIKE ${like}
               OR lower(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')) LIKE ${like}
               OR lower(coalesce(o.confirmation_code, '')) LIKE ${like})
-       ORDER BY c.paid_at DESC
+       ORDER BY COALESCE(c.paid_at, c.created_at) DESC
        LIMIT ${take}`;
-    return got.map(r => ({
+    return got.map(r => r.claim_status !== 'paid' ? ({
+      at: r.at, direction: 'in', what: 'Group booking — a payment that did not count',
+      who: name(r.first_name, r.last_name, r.email), whoEmail: r.email || '', whoIs: 'Guest',
+      bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, r.code), listing: r.listing || '',
+      amount: inr(r.amount), status: 'Received — not counted, to be refunded',
+      why: 'It arrived after this payment attempt had been closed, so it is refunded in full — see its refund row.',
+      paymentId: r.pid || '', refundId: '', payoutId: '', rzOrder: r.rz_order || '', note: ''
+    }) : ({
       at: r.at, direction: 'in',
       what: r.kind === 'gap' ? 'Group booking — the organiser paid the rest'
         : Number(r.organiser_guest_id) === Number(r.guest_id) ? 'Group booking — the organiser’s payment'
@@ -320,23 +330,29 @@ async function ledger(sql, opts = {}) {
         FROM group_claims c
         JOIN group_bookings g ON g.id = c.group_id
         LEFT JOIN listings l ON l.id = g.listing_id
-       WHERE c.refund_amount > 0 AND c.refund_status IS NOT NULL AND c.refund_status <> 'failed'
+       -- Failed ones too (owner, 24 Nov 2026): a refund Razorpay refused
+       -- is exactly the one that has to be found here and done by hand.
+       WHERE c.refund_amount > 0 AND c.refund_status IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.razorpay_payment_id = c.razorpay_payment_id)
          AND (${from}::text IS NULL OR (COALESCE(c.refunded_at, c.refund_claimed_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
          AND (${to}::text IS NULL OR (COALESCE(c.refunded_at, c.refund_claimed_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
          AND (${before}::timestamptz IS NULL OR COALESCE(c.refunded_at, c.refund_claimed_at) < ${before}::timestamptz)
-         AND (${state}::text IS NULL OR ${state} = 'done')
+         AND (${state}::text IS NULL OR (${state} = 'failed' AND c.refund_status = 'failed')
+              OR (${state} = 'moving' AND c.refund_status IN ('creating', 'pending'))
+              OR (${state} = 'done' AND c.refund_status = 'processed'))
          AND (${like}::text IS NULL OR lower(coalesce(c.email, '')) LIKE ${like} OR lower(coalesce(l.property_name, '')) LIKE ${like}
               OR lower(coalesce(c.razorpay_refund_id, '')) LIKE ${like} OR lower(coalesce(c.razorpay_payment_id, '')) LIKE ${like})
        ORDER BY COALESCE(c.refunded_at, c.refund_claimed_at) DESC
        LIMIT ${take}`;
     return got.map(r => ({
-      at: r.at, direction: 'out', what: 'Group payment refunded',
+      at: r.at, direction: 'out', what: r.status === 'failed' ? 'Group payment — refund not made yet' : 'Group payment refunded',
+      why: r.status === 'failed' ? 'Razorpay refused it: ' + String(r.refund_reason || '').split(' — ').pop().slice(0, 120) + '. Refund it by hand in the Razorpay Dashboard (Payments → this payment id → Issue Refund).'
+        : r.status === 'creating' ? 'Decided — Razorpay is being asked now' : r.status === 'pending' ? 'With Razorpay — usually in the guest’s account in 5–7 working days' : '',
       who: name(r.first_name, r.last_name, r.email), whoEmail: r.email || '', whoIs: 'Guest',
       bookingId: Number(r.order_id) || null, booking: bookingLabel(r.order_id, null), listing: r.listing || '',
       amount: paise(r.paise), status: REFUND_STATE[r.status] || String(r.status || ''),
       paymentId: r.pid || '', refundId: r.refund_id || '', payoutId: '', rzOrder: '',
-      note: r.refund_reason ? String(r.refund_reason).slice(0, 90) : ''
+      note: r.refund_reason ? String(r.refund_reason).split(' — ')[0].slice(0, 90) : ''
     }));
   });
 
@@ -418,9 +434,9 @@ async function totals(sql, { from, to, like }) {
               OR lower(coalesce(o.confirmation_code, '')) LIKE ${like} OR lower(o.razorpay_payment_id) LIKE ${like})
       UNION ALL
       SELECT sum(c.amount)::numeric FROM group_claims c
-       WHERE c.status = 'paid' AND c.razorpay_payment_id IS NOT NULL
-         AND (${from}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
-         AND (${to}::text IS NULL OR (c.paid_at AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
+       WHERE c.razorpay_payment_id IS NOT NULL AND c.status IN ('paid', 'rejected', 'failed', 'released')
+         AND (${from}::text IS NULL OR (COALESCE(c.paid_at, c.created_at) AT TIME ZONE 'Asia/Kolkata') >= ${from}::timestamp)
+         AND (${to}::text IS NULL OR (COALESCE(c.paid_at, c.created_at) AT TIME ZONE 'Asia/Kolkata') < ${to}::timestamp)
          AND (${like}::text IS NULL OR lower(coalesce(c.email, '')) LIKE ${like} OR lower(c.razorpay_payment_id) LIKE ${like})
       UNION ALL
       SELECT sum(ch.difference)::numeric FROM booking_changes ch JOIN orders o2 ON o2.id = ch.order_id

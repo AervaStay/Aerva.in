@@ -481,7 +481,7 @@ async function refundClaim(sql, razorpay, claimId, paise, reason) {
     return { id: refund.id, amount: Math.round(Number(refund.amount)) };
   } catch (err) {
     const why = (err && err.error && err.error.description) || String((err && err.message) || err);
-    await sql`UPDATE group_claims SET refund_status = 'failed', refund_reason = ${String((c.refund_reason || '') + ' — ' + why).slice(0, 400)} WHERE id = ${c.id} AND refund_status = 'creating'`;
+    await sql`UPDATE group_claims SET refund_status = 'failed', refund_reason = ${String(String(c.refund_reason || '').split(' — ')[0] + ' — ' + why).slice(0, 400)} WHERE id = ${c.id} AND refund_status = 'creating'`;
     await logAudit(sql, { action: 'group_payment_refund_failed', success: false, actorType: 'system', targetType: 'group_booking', targetId: c.group_id, metadata: { claimId: c.id, error: why.slice(0, 200) } });
     return { failed: true, error: why };
   }
@@ -1211,6 +1211,14 @@ async function status(sql, razorpay, token, viewerGuestId = null) {
   // A confirmed booking that was cancelled afterwards (by the organiser, the host or Aerva): the page must not go on saying "Confirmed".
   if (g.status === 'confirmed' && g.order_id) {
     try { out.bookingCancelled = !(await sql`SELECT 1 FROM orders WHERE (id = ${g.order_id} OR group_booking_id = ${g.id}) AND status = 'paid' LIMIT 1`).length; } catch (e) { /* shown as confirmed */ }
+    // The confirmation code, on the page itself, for everyone who paid
+    // (owner, 24 Nov 2026: the friend who paid the last place landed here
+    // and saw "Confirmed" with no code; it was only in the email and My
+    // Bookings). Never for someone who only opened the link.
+    const paidHere = isOrg || claims.some(c => viewerGuestId != null && Number(c.guest_id) === Number(viewerGuestId) && c.status === 'paid');
+    if (paidHere && !out.bookingCancelled) {
+      try { out.confirmationCode = ((await sql`SELECT confirmation_code FROM orders WHERE id = ${g.order_id} AND status = 'paid'`)[0] || {}).confirmation_code || null; } catch (e) { /* none */ }
+    }
   }
   // Add a guest.
   out.addOn = v2;
