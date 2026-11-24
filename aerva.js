@@ -6187,7 +6187,7 @@
     // The map.
     mrState.shown = shown; mrState.origin = from; mrState.label = label;
     if(mrState.focus && !shown.some(h => String(h.l.id) === String(mrState.focus))) mrState.focus = null;
-    mrState.only = null;
+    mrState.only = null; mrState.spread = null;
     const map = mrEnsureMap();
     if(mrState.rings) mrState.rings.remove();
     if(mrState.you) mrState.you.remove();
@@ -6243,7 +6243,7 @@
       const h = (mrState.shown || []).find(x => String(x.l.id) === String(mrState.focus));
       if(h){ mrState.map.flyTo([h.lat, h.lng], Math.max(mrState.map.getZoom(), 12), { duration: 0.6 }); return; }
     }
-    mrState.only = null;
+    mrState.only = null; mrState.spread = null;
     mrShowList();
     mrFit();
   }
@@ -6262,7 +6262,13 @@
     // 34 px tall, so homes closer than that on screen share one pin.
     const z = map.getZoom();
     const groups = [];
+    // A group opened out (see the click below) is drawn as its own homes,
+    // fanned round the spot they share, while the map stays zoomed in on it.
+    const spread = mrState.spread && z >= mrState.spread.zoom - 1 ? mrState.spread : null;
+    if(mrState.spread && !spread) mrState.spread = null;
+    const spreadIds = spread ? spread.ids : [];
     (mrState.shown || []).forEach(h => {
+      if(spreadIds.includes(String(h.l.id))) return;
       const mpp = 40075016.686 * Math.cos(h.lat * Math.PI / 180) / Math.pow(2, z + 8);   // metres per screen pixel
       const g = groups.find(g => {
         const dx = Math.abs(g.lng - h.lng) * 111320 * Math.cos(h.lat * Math.PI / 180) / mpp;
@@ -6276,9 +6282,12 @@
       const lat = items.reduce((s, h) => s + h.lat, 0) / items.length, lng = items.reduce((s, h) => s + h.lng, 0) / items.length;
       const ids = items.map(h => h.l.id).join(',');
       const rates = items.map(h => Number(h.l.nightly_rate) || 0).filter(Boolean);
+      // The range, not "from" (owner, 24 Nov 2026: "there are 3 homes with
+      // Rs 5, why it says 6" — the other three cost more).
+      const lo = rates.length ? Math.min(...rates) : 0, hi = rates.length ? Math.max(...rates) : 0;
       const label = items.length === 1
         ? (items[0].l.nightly_rate ? fmtGuest(Number(items[0].l.nightly_rate)) : String(items[0].l.property_name || '').slice(0, 14))
-        : `${items.length} homes${rates.length ? ' · from ' + fmtGuest(Math.min(...rates)) : ''}`;
+        : `${items.length} homes${rates.length ? ' · ' + (lo === hi ? fmtGuest(lo) + ' each' : fmtGuest(lo) + '–' + fmtGuest(hi)) : ''}`;
       const on = mrState.focus && items.some(h => String(h.l.id) === String(mrState.focus));
       const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
         html: `<button type="button" class="mr-pin${items.length > 1 ? ' is-group' : ''}${on ? ' is-on' : ''}" data-mr-pins="${ids}" aria-label="${escapeMessageHtml(items.length === 1 ? (items[0].l.property_name || 'Home') : items.length + ' homes here')}">${escapeMessageHtml(label)}</button>` });
@@ -6290,11 +6299,42 @@
         // a kilometre, so homes in one area share a spot); otherwise zoom in
         // until they come apart (up to the map's closest zoom).
         const sameSpot = b.getNorthEast().distanceTo(b.getSouthWest()) < 60;
-        if(sameSpot || map.getZoom() >= map.getMaxZoom()){ mrState.focus = null; mrState.only = items.map(h => String(h.l.id)); mrShowList(); }
+        // Owner, 24 Nov 2026: "on clicking 6 homes, it should zoom to show
+        // all in the map". Homes that share one rounded spot never come
+        // apart by zooming, so the map zooms in on the spot and fans them
+        // out round it — each its own pin, with its name and price — and
+        // the list shows just these homes.
+        if(sameSpot || map.getZoom() >= map.getMaxZoom()){
+          mrState.focus = null; mrState.only = items.map(h => String(h.l.id)); mrShowList();
+          const zoom = Math.max(map.getZoom(), 13);
+          mrState.spread = { ids: items.map(h => String(h.l.id)), lat, lng, zoom };
+          if(map.getZoom() === zoom && map.getCenter().distanceTo([lat, lng]) < 50) mrDrawPins();
+          else { map.once('moveend', () => mrDrawPins()); map.flyTo([lat, lng], zoom, { duration: 0.6 }); }
+        }
         else map.flyToBounds(b, { padding: [80, 80], maxZoom: map.getMaxZoom(), duration: 0.6 });
       });
       return m;
     });
+    if(spread){
+      const homes = (mrState.shown || []).filter(h => spreadIds.includes(String(h.l.id)));
+      const c = map.latLngToLayerPoint([spread.lat, spread.lng]);
+      const n = homes.length, R = Math.max(78, Math.min(150, 22 * n));
+      // The shared spot itself: the area, not an address.
+      markers.push(L.circleMarker([spread.lat, spread.lng], { radius: 6, color: '#8a6c39', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }));
+      homes.forEach((h, i) => {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+        const at = map.layerPointToLatLng(L.point(c.x + R * Math.cos(a) * 1.35, c.y + R * Math.sin(a)));
+        markers.push(L.polyline([[spread.lat, spread.lng], at], { color: '#8a6c39', weight: 1, opacity: 0.6, dashArray: '3 4', interactive: false }));
+        const on = String(mrState.focus) === String(h.l.id);
+        const name = String(h.l.property_name || 'Home');
+        const label = `${name.length > 16 ? name.slice(0, 15) + '…' : name}${h.l.nightly_rate ? ' · ' + fmtGuest(Number(h.l.nightly_rate)) : ''}`;
+        const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
+          html: `<button type="button" class="mr-pin is-spread${on ? ' is-on' : ''}" data-mr-pins="${h.l.id}" aria-label="${escapeMessageHtml(name)}">${escapeMessageHtml(label)}</button>` });
+        const m = L.marker(at, { icon, riseOnHover: true, zIndexOffset: 300 });
+        m.on('click', () => mrFocus(h.l.id));
+        markers.push(m);
+      });
+    }
     mrState.pins = L.layerGroup(markers).addTo(map);
   }
 
@@ -6410,7 +6450,7 @@
       const b = e.target.closest('[data-mr-band]');
       if(b){ mrState.band = Number(b.dataset.mrBand); mrState.userBand = true; mrState.focus = null; renderMapRoom(); return; }
       if(e.target.closest('[data-mr-back]')){ mrState.focus = null; mrShowList(); mrFit(); return; }
-      if(e.target.closest('[data-mr-all]')){ mrState.only = null; mrShowList(); mrFit(); return; }
+      if(e.target.closest('[data-mr-all]')){ mrState.only = null; mrState.spread = null; mrShowList(); mrFit(); return; }
       const open = e.target.closest('[data-mr-open]');
       if(open){ openListingDetail(open.dataset.mrOpen); return; }
       const dir = e.target.closest('[data-mr-dir]');
@@ -9348,7 +9388,9 @@
       return;
     }
     container.innerHTML = messages.map(m => {
-      const isMine = m.sender_type === viewerRole;
+      // On a shared booking the server says whose each message is (m.mine)
+      // and who sent it (m.sender_name) — owner, 24 Nov 2026.
+      const isMine = typeof m.mine === 'boolean' ? m.mine : m.sender_type === viewerRole;
       if(m.sender_type === 'system') return systemNoticeHtml(m);
       if(m.unsent){
         return `<div style="align-self:${isMine ? 'flex-end' : 'flex-start'}; max-width:78%;"><div class="msg-unsent">${unsentBubbleText(isMine)}</div></div>`;
@@ -9362,6 +9404,7 @@
       // one was fixed — the two must stay on the same path.
       return `
         <div style="align-self:${isMine ? 'flex-end' : 'flex-start'}; max-width:78%;">
+          ${m.sender_name && !isMine ? `<div class="msg-sender-name">${escapeMessageHtml(m.sender_name)}</div>` : ''}
           ${m.display_text ? `<div style="background:${isMine ? 'var(--ink)' : 'var(--cream-deep)'}; color:${isMine ? 'var(--cream)' : 'var(--ink)'}; padding:10px 14px; border-radius:14px; font-size:13.5px; line-height:1.5; white-space:pre-wrap;">${renderMessageBody(m.display_text)}</div>` : ''}
           ${chatPhotosHtml(m.photos)}
           ${m.was_redacted ? '<p style="font-size:10px; opacity:0.5; margin-top:2px;">Some content was removed — contact info can\'t be shared here.</p>' : ''}
@@ -9944,6 +9987,12 @@
         chip.hidden = false;
       } else chip.hidden = true;
     }
+    // The person can close their own request at any time (owner, 24 Nov 2026).
+    const closeBtn = document.getElementById('supportCloseBtn');
+    if(closeBtn){
+      closeBtn.hidden = !(t && !t.messagingClosed);
+      if(!closeBtn.dataset.wired){ closeBtn.dataset.wired = '1'; closeBtn.addEventListener('click', openSupportCloseSheet); }
+    }
     renderSupportPinned(t);
 
     const human = document.getElementById('supportHumanBtn');
@@ -10257,6 +10306,44 @@
     fb.querySelector('[data-cb-go]').addEventListener('click', () => go('callback', fb.querySelector('#supCbPhone').value.trim()));
   }
 
+  // "Close request": why, a note if they like, and a clear word that it
+  // cannot take messages afterwards. Nothing closes until they confirm.
+  function openSupportCloseSheet(){
+    const d = supportState, fb = document.getElementById('supportFeedback');
+    if(!d || !d.ticket || d.ticket.messagingClosed) return;
+    const ref = d.ticket.ref;
+    fb.hidden = false;
+    fb.innerHTML = `<div class="sup-fb sup-sheet sup-close-sheet"><strong>Close ${escapeMessageHtml(ref)}?</strong>
+        <p class="sup-close-note">Once it is closed, no more messages can be sent on it. If you need us again, start a new request and mention ${escapeMessageHtml(ref)} — we will have the history.</p>
+        <div class="sup-close-why" role="radiogroup" aria-label="Why are you closing it?">
+          <button type="button" role="radio" aria-checked="false" data-why="sorted">It is sorted</button>
+          <button type="button" role="radio" aria-checked="false" data-why="not_needed">I no longer need help</button>
+          <button type="button" role="radio" aria-checked="false" data-why="other">Something else</button>
+        </div>
+        <textarea rows="2" maxlength="1000" placeholder="Anything to add? (optional)"></textarea>
+        <div class="sup-fb-row"><button type="button" class="btn solid" data-close-go>Close request</button><button type="button" class="filter-clear" data-close-keep>Keep it open</button></div>
+        <p class="sup-sheet-err" hidden></p></div>`;
+    let why = '';
+    const err = fb.querySelector('.sup-sheet-err');
+    fb.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', () => {
+      why = b.dataset.why;
+      fb.querySelectorAll('[data-why]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    }));
+    fb.querySelector('[data-close-keep]').addEventListener('click', () => { fb.hidden = true; fb.innerHTML = ''; renderSupportFeedback(); });
+    fb.querySelector('[data-close-go]').addEventListener('click', async (e) => {
+      if(!why){ err.textContent = 'Choose why you are closing it.'; err.hidden = false; return; }
+      err.hidden = true; e.target.disabled = true;
+      try{
+        const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
+          body: JSON.stringify({ mode: 'supportClose', ref, reason: why, comment: fb.querySelector('textarea').value.trim() }) });
+        const out = await r.json().catch(() => ({}));
+        if(!r.ok) throw new Error(out.error || 'Could not close it. Please try again.');
+        fb.hidden = true; fb.innerHTML = '';
+        await refreshSupportChat();
+      }catch(ex){ err.textContent = ex.message; err.hidden = false; e.target.disabled = false; }
+    });
+  }
+
   // Resolved by the agent: is it sorted? Then a rating.
   function renderSupportFeedback(){
     const d = supportState, fb = document.getElementById('supportFeedback');
@@ -10392,9 +10479,13 @@
       }
     }
     container.innerHTML = messages.map(m => {
-      const isMine = m.sender_type === inboxCurrentRole;
+      const isMine = typeof m.mine === 'boolean' ? m.mine : m.sender_type === inboxCurrentRole;
       if(m.sender_type === 'system') return systemNoticeHtml(m);
-      const label = isMine ? ('You · ' + (inboxCurrentRole === 'host' ? 'Host' : 'Guest')) : (inboxCurrentRole === 'host' ? 'Guest' : 'Host');
+      // The sender's name on a booking several guests share — "Tanish
+      // (group) · Guest" — and "You" only on your own (owner, 24 Nov 2026).
+      const label = isMine ? ('You · ' + (inboxCurrentRole === 'host' ? 'Host' : 'Guest'))
+        : m.sender_name ? escapeMessageHtml(m.sender_name) + ' · Guest'
+        : (inboxCurrentRole === 'host' ? 'Guest' : 'Host');
       const time = new Date(m.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
       if(m.unsent){
         return `<div class="inbox-message-row${isMine ? ' mine' : ''}"><div class="inbox-message-avatar"></div><div>

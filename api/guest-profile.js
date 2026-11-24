@@ -244,6 +244,48 @@ function forViewer(messages, viewerRole) {
   return messages.filter(m => !m.audience || m.audience === 'both' || m.audience === viewerRole)
     .map(m => { const { audience, ...rest } = m; return rest; });
 }
+// WHO SENT IT, on a booking several guests share (owner, 24 Nov 2026:
+// "Guest name should be shown who is sending the message"). A group
+// booking's friends and a gift's recipient all write on the organiser's
+// one conversation as the guest side. Each message now carries who sent it
+// (messages.sender_guest_id / sender_label), so each person sees "You" on
+// their own messages and the sender's name on everybody else's — and the
+// host sees a name on every guest message. Messages from before that are
+// read from the "Name (group): " the text used to start with.
+const SHARED_PREFIX = /^([^\n():]{1,40}) \((group|guest staying)\): /;
+async function whoSent(sql, messages, { viewerGuestId, viewerRole, ownerGuestId, orderId }) {
+  if (!orderId || !messages.length) return messages;
+  let shared = null;
+  try {
+    const o = (await sql`SELECT to_jsonb(o)->>'group_booking_id' AS gb,
+                                EXISTS (SELECT 1 FROM booking_gifts g WHERE g.order_id = o.id AND g.status = 'accepted') AS gift
+                         FROM orders o WHERE o.id = ${orderId}`)[0];
+    shared = o ? (o.gb ? 'group' : o.gift ? 'gift' : null) : null;
+  } catch (e) {
+    try { const o = (await sql`SELECT to_jsonb(o)->>'group_booking_id' AS gb FROM orders o WHERE o.id = ${orderId}`)[0]; shared = o && o.gb ? 'group' : null; } catch (e2) { shared = null; }
+  }
+  if (!shared && !messages.some(m => m.sender_type === 'guest' && SHARED_PREFIX.test(m.display_text || ''))) return messages;
+  const ids = [...new Set(messages.map(m => Number(m.sender_guest_id) || 0).filter(Boolean).concat([Number(ownerGuestId) || 0, Number(viewerGuestId) || 0]).filter(Boolean))];
+  const people = new Map();
+  try {
+    (await sql`SELECT id, name, to_jsonb(guests)->>'first_name' AS first_name FROM guests WHERE id = ANY(${ids})`)
+      .forEach(g => people.set(Number(g.id), (g.first_name || String(g.name || 'Guest').split(/\s+/)[0] || 'Guest').trim()));
+  } catch (e) { /* names from the labels only */ }
+  const cap = (n) => String(n || '').replace(/^\p{Ll}/u, c => c.toUpperCase());
+  const ownerLabel = `${cap(people.get(Number(ownerGuestId)) || 'Organiser')} (${shared === 'gift' ? 'booked it' : 'organiser'})`;
+  const viewerFirst = String(people.get(Number(viewerGuestId)) || '').toLowerCase();
+  return messages.map(m => {
+    if (m.sender_type !== 'guest') { const { sender_guest_id, sender_label, ...rest } = m; return rest; }
+    let gid = Number(m.sender_guest_id) || null, label = m.sender_label || null, text = m.display_text || '';
+    const legacy = !gid && SHARED_PREFIX.exec(text);
+    if (legacy) { label = `${cap(legacy[1])} (${legacy[2]})`; text = text.slice(legacy[0].length); }
+    if (!gid && !legacy) gid = Number(ownerGuestId) || null;          // the organiser's own messages
+    if (gid && !label) label = gid === Number(ownerGuestId) ? ownerLabel : `${cap(people.get(gid) || 'Guest')} (${shared === 'gift' ? 'guest staying' : 'group'})`;
+    const mine = viewerRole === 'guest' && (gid ? gid === Number(viewerGuestId) : (!!legacy && legacy[1].trim().toLowerCase() === viewerFirst));
+    const { sender_guest_id, sender_label, ...rest } = m;
+    return Object.assign(rest, { display_text: text, mine, sender_name: label });
+  });
+}
 function unsentView(m) {
   if (!Array.isArray(m.photos) || !m.photos.length) delete m.photos;
   if (!m.guest_reaction) delete m.guest_reaction;
@@ -672,7 +714,8 @@ module.exports = async (req, res) => {
           SELECT id, sender_type, display_text, was_redacted, created_at, to_jsonb(messages)->>'unsent_at' AS unsent_at,
                  to_jsonb(messages)->>'guest_reaction' AS guest_reaction, to_jsonb(messages)->>'host_reaction' AS host_reaction,
                  to_jsonb(messages)->'photo_urls' AS photos,
-                 COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience
+                 COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience,
+                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label
           FROM messages WHERE conversation_id = ${conversationId} ORDER BY created_at ASC
         `).map(unsentView);
         // This endpoint is only ever called from the guest-facing chat
@@ -686,7 +729,7 @@ module.exports = async (req, res) => {
         // and the host's replies, all rendered identically as "mine,"
         // making it look like nothing was ever received.
         const viewerRole = isGuest ? 'guest' : 'host';
-        const mine = forViewer(messages, viewerRole);
+        const mine = await whoSent(sql, forViewer(messages, viewerRole), { viewerGuestId: guestId, viewerRole, ownerGuestId: order.guest_id, orderId });
         if (shared) {
           // No price for a recipient or a friend: amounts in Aerva's notices are hidden,
           // and the booking's cards (cancel, change, dispute) are the organiser's or buyer's.
@@ -901,7 +944,8 @@ module.exports = async (req, res) => {
           SELECT id, sender_type, display_text, was_redacted, created_at, to_jsonb(messages)->>'unsent_at' AS unsent_at,
                  to_jsonb(messages)->>'guest_reaction' AS guest_reaction, to_jsonb(messages)->>'host_reaction' AS host_reaction,
                  to_jsonb(messages)->'photo_urls' AS photos,
-                 COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience
+                 COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience,
+                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label
           FROM messages WHERE conversation_id = ${conversationId} ORDER BY created_at ASC
         `).map(unsentView);
         // Opening a conversation marks the OTHER party's messages read.
@@ -926,7 +970,7 @@ module.exports = async (req, res) => {
           `;
         }
         const myRole = isHost ? 'host' : 'guest';
-        const mine = forViewer(messages, myRole);
+        const mine = await whoSent(sql, forViewer(messages, myRole), { viewerGuestId: guestId, viewerRole: myRole, ownerGuestId: conv.guest_id, orderId: conv.order_id });
         // A gift's recipient or a group's friend (the inbox opens threads here): as in
         // mode 'conversation' — no amounts, and the booking's cards (cancel, change,
         // dispute, review) stay with the organiser or buyer.
@@ -1490,7 +1534,7 @@ module.exports = async (req, res) => {
           if (mode === 'supportReply') return res.status(200).json({ request: await support.replyToRequest(sql, { guestId, ref: b.ref, text: b.text, attachments: b.attachments }) });
           // POST { mode: 'supportFeedback', ref, resolved, rating?, comment? } — is it resolved? (closes, or opens again)
           if (mode === 'supportFeedback') return res.status(200).json({ request: await support.submitFeedback(sql, { guestId, ref: b.ref, resolved: b.resolved !== false, rating: b.rating, comment: b.comment }) });
-          return res.status(200).json({ request: await support.closeRequest(sql, { guestId, ref: b.ref, rating: b.rating, comment: b.comment }) });
+          return res.status(200).json({ request: await support.closeRequest(sql, { guestId, ref: b.ref, rating: b.rating, comment: b.comment, reason: b.reason }) });
         } catch (err) {
           if (!err.isUserFacing) console.error(mode + ' failed:', err);
           return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Could not send this right now. Please try again in a few minutes.' });
@@ -2087,9 +2131,15 @@ module.exports = async (req, res) => {
         // recent messages (_message-guard.js). Earlier pieces lose them too.
         const guard = rawText ? await guardMessage(sql, { conversationId, senderType, text: rawText }) : { displayText: '', wasRedacted: false, rewrite: [], by: null };
         let displayText = guard.displayText; const wasRedacted = guard.wasRedacted;
-        if (sharedSender && senderType === 'guest' && displayText) {
+        // Who sent it, on the message itself (whoSent above), rather than
+        // "Name (group): " in front of the words. Before the database
+        // update the name still goes in front, as it used to.
+        let senderLabel = null, legacyPrefix = null;
+        if (sharedSender && senderType === 'guest') {
           const me = (await sql`SELECT name, to_jsonb(guests)->>'first_name' AS first_name FROM guests WHERE id = ${guestId}`)[0] || {};
-          displayText = `${me.first_name || String(me.name || 'Guest').split(/\s+/)[0]} (${sharedSender === 'recipient' ? 'guest staying' : 'group'}): ${displayText}`;
+          const first = String(me.first_name || String(me.name || 'Guest').split(/\s+/)[0]).replace(/^\p{Ll}/u, c => c.toUpperCase());
+          senderLabel = `${first} (${sharedSender === 'recipient' ? 'guest staying' : 'group'})`;
+          legacyPrefix = `${first} (${sharedSender === 'recipient' ? 'guest staying' : 'group'}): `;
         }
         for (const m of guard.rewrite) {
           await sql`UPDATE messages SET display_text = ${m.display_text}, was_redacted = true WHERE id = ${m.id} AND conversation_id = ${conversationId}`;
@@ -2098,17 +2148,36 @@ module.exports = async (req, res) => {
           await logAudit(sql, { action: 'message_contact_pieces_removed', success: true, actorType: 'guest', actorIdentifier: String(guestId),
             targetType: 'conversation', targetId: conversationId, metadata: { senderType, by: guard.by, what: guard.what, earlierMessages: guard.rewrite.map(m => m.id) } });
         }
-        const inserted = photos.length
-          ? await sql`
-            INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted, photo_urls, original_photo_urls)
-            VALUES (${conversationId}, ${senderType}, ${rawText}, ${displayText}, ${wasRedacted}, ${JSON.stringify(photos)}::jsonb, ${JSON.stringify(photos)}::jsonb)
-            RETURNING id, sender_type, display_text, was_redacted, created_at, photo_urls AS photos`
-          : await sql`
-            INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted)
-            VALUES (${conversationId}, ${senderType}, ${rawText}, ${displayText}, ${wasRedacted})
-            RETURNING id, sender_type, display_text, was_redacted, created_at
-          `;
-        return res.status(200).json({ message: inserted[0] });
+        const senderGuestId = senderType === 'guest' ? guestId : null;
+        let inserted;
+        try {
+          inserted = photos.length
+            ? await sql`
+              INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted, photo_urls, original_photo_urls, sender_guest_id, sender_label)
+              VALUES (${conversationId}, ${senderType}, ${rawText}, ${displayText}, ${wasRedacted}, ${JSON.stringify(photos)}::jsonb, ${JSON.stringify(photos)}::jsonb, ${senderGuestId}, ${senderLabel})
+              RETURNING id, sender_type, display_text, was_redacted, created_at, photo_urls AS photos`
+            : await sql`
+              INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted, sender_guest_id, sender_label)
+              VALUES (${conversationId}, ${senderType}, ${rawText}, ${displayText}, ${wasRedacted}, ${senderGuestId}, ${senderLabel})
+              RETURNING id, sender_type, display_text, was_redacted, created_at
+            `;
+        } catch (err) {
+          if (!(err && err.code === '42703')) throw err;
+          // Before 2026-11-24-03: the name in front of the words, as before.
+          const shown = legacyPrefix && displayText ? legacyPrefix + displayText : displayText;
+          inserted = photos.length
+            ? await sql`
+              INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted, photo_urls, original_photo_urls)
+              VALUES (${conversationId}, ${senderType}, ${rawText}, ${shown}, ${wasRedacted}, ${JSON.stringify(photos)}::jsonb, ${JSON.stringify(photos)}::jsonb)
+              RETURNING id, sender_type, display_text, was_redacted, created_at, photo_urls AS photos`
+            : await sql`
+              INSERT INTO messages (conversation_id, sender_type, original_text, display_text, was_redacted)
+              VALUES (${conversationId}, ${senderType}, ${rawText}, ${shown}, ${wasRedacted})
+              RETURNING id, sender_type, display_text, was_redacted, created_at
+            `;
+        }
+        const sent = Object.assign({}, inserted[0], senderLabel ? { sender_name: senderLabel, mine: true } : {});
+        return res.status(200).json({ message: sent });
       }
 
       // Unsend: the sender takes back their own message within
@@ -2134,6 +2203,13 @@ module.exports = async (req, res) => {
         }
         const m = rows[0];
         if (!m || m.sender_type !== side) return res.status(404).json({ error: 'You can only unsend your own messages.' });
+        // On a shared booking, a guest message is the sender's alone: the
+        // organiser cannot take back what a friend in the group wrote.
+        if (side === 'guest') {
+          let by = null;
+          try { by = (await sql`SELECT to_jsonb(messages)->>'sender_guest_id' AS g FROM messages WHERE id = ${m.id}`)[0]; } catch (e) { by = null; }
+          if (by && by.g && Number(by.g) !== Number(guestId)) return res.status(404).json({ error: 'You can only unsend your own messages.' });
+        }
         if (m.unsent_at) return res.status(200).json({ success: true, already: true });
         if (Date.now() - new Date(m.created_at).getTime() > UNSEND_MINUTES * 60000) {
           return res.status(409).json({ error: `Messages can only be unsent within ${UNSEND_MINUTES === 60 ? '1 hour' : UNSEND_MINUTES + ' minutes'} of sending.` });
