@@ -175,7 +175,13 @@ async function requestOptions(sql, guestId) {
   // comes back as a real id rather than something to interpret.
   const asGuest = await sql`
     SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, o.confirmation_code, o.total, o.listing_id
-    FROM orders o WHERE o.guest_id = ${guestId}
+    FROM orders o
+    -- Their own bookings, and group bookings they paid a place in (owner,
+    -- 24 Nov 2026: a friend in a group had nothing to pick, so the request
+    -- reached the team with no booking although they had typed its code).
+    WHERE o.guest_id = ${guestId}
+       OR o.id IN (SELECT g.order_id FROM group_claims c JOIN group_bookings g ON g.id = c.group_id
+                    WHERE c.guest_id = ${guestId} AND c.status = 'paid' AND g.order_id IS NOT NULL)
     ORDER BY o.arrival DESC, o.id DESC LIMIT 25`;
   let asHost = [], listings = [], held = new Map();
   if (me.host_id) {
@@ -211,7 +217,35 @@ async function bookingRole(sql, me, orderId) {
   if (!o) return null;
   if (Number(o.guest_id) === Number(me.id)) return 'guest';
   if (me.host_id && Number(o.host_id) === Number(me.host_id)) return 'host';
+  // A place they paid for in a group booking (the order is the organiser's).
+  try {
+    const inGroup = await sql`SELECT 1 FROM group_claims c JOIN group_bookings g ON g.id = c.group_id
+                               WHERE g.order_id = ${orderId} AND c.guest_id = ${me.id} AND c.status = 'paid' LIMIT 1`;
+    if (inGroup.length) return 'guest';
+  } catch (e) { /* before group bookings */ }
   return null;
+}
+
+// The person's conversation with the assistant before a request was raised
+// from it, as one transcript row (via 'chat-transcript', which the admin
+// page already folds), with every file they sent. Null when there is none.
+async function assistantConversation(sql, ticketId) {
+  let rows = [];
+  try {
+    rows = await sql`SELECT id, role, body, meta, created_at FROM support_chat_messages
+                      WHERE ticket_id = ${ticketId} AND role IN ('user', 'assistant') ORDER BY created_at, id`;
+  } catch (e) { return null; }
+  if (!rows.length) return null;
+  const t = (d) => new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+  const files = [];
+  const body = rows.map(r => {
+    const f = r.meta && Array.isArray(r.meta.files) ? r.meta.files : [];
+    f.forEach(u => files.push(u));
+    const text = String(r.body || '').replace(/\[\[HANDOFF:[^\]]*\]\]/gi, '').trim();
+    return `[${t(r.created_at)}] ${r.role === 'user' ? 'Person' : 'Assistant'}: ${text || (f.length ? '' : '…')}${f.length ? `${text ? ' ' : ''}(sent ${f.length} file${f.length === 1 ? '' : 's'} — below)` : ''}`;
+  }).join('\n');
+  return { id: 'chat-' + rows[0].id, sender: 'user', internal: false, admin_email: null, body, attachments: files,
+           created_at: new Date(new Date(rows[0].created_at).getTime() - 1).toISOString(), via: 'chat-transcript' };
 }
 
 // raisedBy: { email, name } when Aerva's support team raises the request on
@@ -876,6 +910,15 @@ async function adminGet(sql, id) {
   }
   const msgs = await sql`SELECT m.id, m.sender, m.internal, m.admin_email, m.body, m.attachments, m.created_at, to_jsonb(m)->>'via' AS via
                          FROM support_messages m WHERE m.ticket_id = ${t.id} ORDER BY m.created_at, m.id`;
+  // WHAT THEY TOLD THE ASSISTANT (owner, 24 Nov 2026: "when it reached CR,
+  // there is nothing received"). Since 22 Nov the chat messages are stamped
+  // with the request instead of being pasted into it — but this view only
+  // read support_messages, so a request raised from the chat opened with
+  // nothing in it: not what they said, not the confirmation code they
+  // typed, not the screenshots they sent. It is shown here, as one folded
+  // conversation ahead of everything else, with every file they attached.
+  const assistantTalk = await assistantConversation(sql, t.id);
+  if (assistantTalk) msgs.unshift(assistantTalk);
   // The timeline in numbers: how long until the first reply, and until resolved.
   const mins = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000)) : null);
   t.timings = { firstResponseMinutes: mins(t.created_at, t.first_response_at), resolvedMinutes: mins(t.created_at, t.resolved_at || t.closed_at),
@@ -1808,7 +1851,7 @@ module.exports = {
   AUTO_CLOSE_DAYS, AUTO_CLOSE_WARN_DAYS, IDLE_DAYS, WAITING_ON_GUEST, autoCloseWaiting,
   FIRST_RESPONSE_HOURS, MAX_NEW_PER_DAY,
   CONDUCT, FEEDBACK_HOURS,
-  requestOptions, createRequest, listRequests, getRequest, replyToRequest, closeRequest, submitFeedback, autoCloseResolved, bellNotifications,
+  requestOptions, assistantConversation, createRequest, listRequests, getRequest, replyToRequest, closeRequest, submitFeedback, autoCloseResolved, bellNotifications,
   createChatRequest, appendUserMessage, applyFeedback, ticketView, bookingRole,
   adminList, adminGet, adminReply, adminSaveCase, eraseForAccount, cleanFiles, openSystemRequest, systemUpdate,
   hostStep, setHostStep, recordHostReply, HOST_STEP_HOURS, horizon, assignRequest, STAGES, messageHost,

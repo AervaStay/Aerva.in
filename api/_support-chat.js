@@ -109,6 +109,20 @@ async function personContext(sql, guestId) {
     FROM orders o LEFT JOIN listings l ON l.id = o.listing_id
     WHERE o.guest_id = ${guestId} AND (o.departure >= current_date - 180 OR o.created_at > now() - interval '180 days')
     ORDER BY o.arrival DESC LIMIT 12`);
+  // GROUP BOOKINGS THEY PAID INTO (owner, 24 Nov 2026). A group booking's
+  // order belongs to the organiser, so a friend who paid a place had "no
+  // recent bookings" here — the assistant could not see the stay, nor a
+  // payment of theirs that did not count and is owed back. Every payment
+  // they made into a group is listed, with what became of it.
+  const groupPays = await soft(sql`
+    SELECT c.id, c.amount, c.places, c.status, c.razorpay_payment_id AS pid, COALESCE(c.paid_at, c.created_at) AS at,
+           c.refund_status, c.refund_amount, c.failed_reason, g.status AS group_status, g.order_id,
+           o.confirmation_code AS code, l.property_name, g.arrival, g.departure, og.name AS organiser
+    FROM group_claims c JOIN group_bookings g ON g.id = c.group_id
+    LEFT JOIN orders o ON o.id = g.order_id LEFT JOIN listings l ON l.id = g.listing_id
+    LEFT JOIN guests og ON og.id = g.organiser_guest_id
+    WHERE c.guest_id = ${guestId} AND c.razorpay_payment_id IS NOT NULL AND COALESCE(c.paid_at, c.created_at) > now() - interval '180 days'
+    ORDER BY c.id DESC LIMIT 12`);
   const listings = me.host_id ? await soft(sql`SELECT id, property_name, city, status, COALESCE(listing_type, 'stay') AS kind FROM listings WHERE host_id = ${me.host_id} ORDER BY id LIMIT 20`) : [];
   const hosting = me.host_id ? await soft(sql`
     SELECT o.id, o.suite_name, o.arrival, o.departure, o.status, to_jsonb(o)->>'confirmation_code' AS code, o.payout_amount
@@ -124,7 +138,17 @@ async function personContext(sql, guestId) {
       + `${Number(b.deposit) ? `, deposit ${inr(b.deposit)} (${b.deposit_status || 'held'})` : ''}, ${b.policy} policy`
       + `${b.cancel_request ? `, cancellation request ${b.cancel_request}` : ''}${b.cancelled_why ? `, cancelled: ${b.cancelled_why}` : ''}`
       + `${Number(b.refunded) ? `, refunded so far ${inr(b.refunded)}` : ''}${b.refund_states && /failed/.test(b.refund_states) ? ' (a refund attempt failed — hand over)' : ''}`).join('\n')
-      : 'They have no recent bookings as a guest.',
+      : (groupPays.length ? 'They have no bookings of their own as a guest (see their group payments below).' : 'They have no recent bookings as a guest.'),
+    groupPays.length ? 'Their payments into group bookings (a group booking belongs to its organiser; these are this person\'s own payments):\n' + groupPays.map(c => {
+      const stay = `${c.property_name || 'a stay'}${c.arrival ? `, ${day(c.arrival)} to ${day(c.departure)}` : ''}${c.organiser ? `, organised by ${c.organiser}` : ''}`;
+      const bk = c.order_id ? ` — Booking ${c.order_id}${c.code ? ' (confirmation code ' + c.code + ')' : ''}, group ${c.group_status}` : ` — group ${c.group_status}`;
+      if (c.status === 'paid') return `- ${day(c.at)}: paid ${inr(c.amount)} for ${Number(c.places) || 1} place(s) in ${stay}${bk}. Counted.`;
+      const refund = c.refund_status === 'processed' ? 'refunded in full'
+        : c.refund_status === 'pending' ? 'refund on its way (usually 5–7 working days)'
+        : c.refund_status === 'failed' ? 'the refund has NOT gone through yet — it failed at the payment provider; hand over so the team refunds it'
+        : c.refund_status === 'creating' ? 'refund being made now' : 'refund not started yet — hand over';
+      return `- ${day(c.at)}: paid ${inr(c.amount)} (payment ${c.pid}) towards ${stay}${bk}. This payment did NOT count${c.failed_reason ? ` (${String(c.failed_reason).split(' — ')[0]})` : ''}; ${refund}.`;
+    }).join('\n') : '',
     // The count and its split are stated outright, and every listing has a
     // name, so the reply cannot say "three listings" and name two (21 Nov
     // 2026: a removed listing and an unnamed draft were counted but never
@@ -357,6 +381,7 @@ async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) 
   const refOf = new Map(tickets.map(t => [t.id, t.ref]));
   const items = [
     ...chat.map(m => ({ key: 'c' + m.id, from: m.role === 'user' ? 'you' : m.role === 'assistant' ? 'assistant' : 'system', body: m.body, at: m.created_at,
+                        files: m.meta && Array.isArray(m.meta.files) ? m.meta.files : [],
                         handoff: m.meta && m.meta.handoff ? m.meta.handoff : null, ref: m.ticket_id ? refOf.get(m.ticket_id) || null : null })),
     ...tmsgs.map(m => ({ key: 's' + m.id, from: m.sender === 'user' ? 'you' : m.sender === 'support' ? 'support' : 'system', body: m.body, at: m.created_at,
                          files: Array.isArray(m.attachments) ? m.attachments : [], ref: refOf.get(m.ticket_id) || null }))
@@ -437,6 +462,8 @@ async function summary(sql, guestId) {
 // way to). Only our own uploaded files are accepted, not arbitrary links:
 // the url has to be the https address the blob upload handed back.
 const MAX_FILES = 5;
+const MAX_MODEL_PICTURES = 4;
+const isPicture = (u) => /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(String(u || ''));
 function cleanFiles(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
@@ -493,7 +520,13 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
   // must not be left with nowhere to go, so name the Resolution Center,
   // which is always reachable.
   if (hour >= PER_HOUR || dayN >= PER_DAY) throw userError('You have sent a lot of messages to the assistant. Please raise a request in the Resolution Center (Help → Raise a request) and our team will pick it up.', 429);
-  await sql`INSERT INTO support_chat_messages (guest_id, role, body) VALUES (${guestId}, 'user', ${text})`;
+  // Photos and files sent to the ASSISTANT (owner, 24 Nov 2026: a guest
+  // sent screenshots of the payment, the bubble showed empty, the assistant
+  // said "I don't see the screenshots", and the request reached the team
+  // with nothing). Only the text used to be saved. The files now go with the
+  // message (meta.files), the assistant is shown the pictures, and they
+  // reach the team with the conversation when it is handed over.
+  await sql`INSERT INTO support_chat_messages (guest_id, role, body, meta) VALUES (${guestId}, 'user', ${text}, ${JSON.stringify(files.length ? { files } : {})}::jsonb)`;
 
   let reply, handoff = null;
   try {
@@ -504,22 +537,47 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
     // NULL" is this issue and nothing else. Reading by timestamp instead
     // let a finished issue's messages sit in the context of the next one,
     // which is how the assistant came to describe the wrong booking.
-    const hist = (await sql`SELECT role, body FROM support_chat_messages WHERE guest_id = ${guestId} AND role IN ('user', 'assistant')
+    const hist = (await sql`SELECT role, body, meta FROM support_chat_messages WHERE guest_id = ${guestId} AND role IN ('user', 'assistant')
                             AND ticket_id IS NULL
                             ORDER BY created_at DESC, id DESC LIMIT ${HISTORY}`).reverse();
+    // The pictures go to the model as pictures (the newest few only), and
+    // any other file is named, so it knows something was sent.
+    let picturesLeft = MAX_MODEL_PICTURES;
+    const blocksFor = (h) => {
+      const files = h.role === 'user' && h.meta && Array.isArray(h.meta.files) ? h.meta.files : [];
+      const text = String(h.body).replace(HANDOFF_RE, '').trim();
+      if (!files.length) return [{ type: 'text', text: text || '…' }];
+      const out = [];
+      const pics = files.filter(isPicture), others = files.filter(u => !isPicture(u));
+      for (const u of pics) { if (picturesLeft > 0) { out.push({ type: 'image', source: { type: 'url', url: u } }); picturesLeft--; } }
+      const note = `[The person attached ${files.length} file${files.length === 1 ? '' : 's'}${pics.length ? ` — ${pics.length} picture${pics.length === 1 ? '' : 's'}${out.length ? ', shown above' : ''}` : ''}${others.length ? `; ${others.length} other file${others.length === 1 ? '' : 's'} the team can open` : ''}.]`;
+      out.push({ type: 'text', text: (text ? text + '\n\n' : '') + note });
+      return out;
+    };
+    const blocks = [];
+    for (let i = hist.length - 1; i >= 0; i--) blocks[i] = blocksFor(hist[i]);   // newest first, so the newest pictures are the ones sent
     const messages = [];
-    for (const h of hist) {
-      const content = String(h.body).replace(HANDOFF_RE, '').trim() || '…';
-      if (messages.length && messages[messages.length - 1].role === h.role) messages[messages.length - 1].content += '\n\n' + content;
-      else messages.push({ role: h.role, content });
-    }
+    hist.forEach((h, i) => {
+      if (messages.length && messages[messages.length - 1].role === h.role) messages[messages.length - 1].content.push(...blocks[i]);
+      else messages.push({ role: h.role, content: blocks[i].slice() });
+    });
     while (messages.length && messages[0].role !== 'user') messages.shift();
     const system = [
       policyBlock(),
       { type: 'text', text: RULES() },
       { type: 'text', text: 'THE PERSON YOU ARE HELPING (their own data — never reveal anyone else\'s):\n\n' + ctx.text }
     ];
-    const raw = await askModel(system, messages, { sql, kind: 'chat' });
+    let raw;
+    try { raw = await askModel(system, messages, { sql, kind: 'chat' }); }
+    catch (err) {
+      // A picture the model could not open must not cost the person their
+      // answer: asked again with the pictures left out (the note says they
+      // were sent, and the team still gets them).
+      if (!err.unavailable || !messages.some(x => x.content.some(c => c.type === 'image'))) throw err;
+      const plain = messages.map(x => ({ role: x.role, content: x.content.filter(c => c.type !== 'image') }))
+                            .map(x => x.content.length ? x : { role: x.role, content: [{ type: 'text', text: '…' }] });
+      raw = await askModel(system, plain, { sql, kind: 'chat' });
+    }
     const m = HANDOFF_RE.exec(raw);
     if (m) handoff = { category: support.CATEGORIES[m[1]] ? m[1] : 'other', orderId: Number(m[2]) || null };
     reply = raw.replace(HANDOFF_RE, '').trim() || 'A member of Aerva’s support team can take this from here — tap “Speak to an agent”.';
@@ -675,6 +733,9 @@ async function suggestReplies(sql, ticketId, by = null) {
   if (!t) throw userError('Request not found.', 404);
   const msgs = await sql`SELECT sender, internal, body, created_at, to_jsonb(m)->>'via' AS via
                          FROM support_messages m WHERE ticket_id = ${t.id} ORDER BY created_at DESC, id DESC LIMIT 40`;
+  // What they told the assistant first (it is no longer pasted into the request).
+  const talk = await support.assistantConversation(sql, t.id).catch(() => null);
+  if (talk) msgs.push({ sender: 'user', internal: false, body: 'Before the request was raised, with the assistant:\n' + talk.body, created_at: talk.created_at });
   const lines = msgs.reverse().filter(m => m.body).map(m => {
     const who = m.sender === 'user' ? 'Customer' : m.sender === 'system' ? 'System' : (m.internal ? 'Internal note (team only)' : 'Aerva Support');
     return `${who}: ${String(m.body).slice(0, 3000)}`;
