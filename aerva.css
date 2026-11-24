@@ -5062,3 +5062,20 @@ body.hero-solid #heroSplit{ margin-top:calc(var(--rr-h, 0px) + var(--site-hdr-h,
 body.hero-solid .hero-split > #mapRoom .mr-inner{ padding-top:16px; }
 body.hero-solid .hero-split > #spotlight, body.hero-solid .hero-split > #mapRoom{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h, 76px) / 2), 560px); }
 body.hero-solid .hero-split{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h, 76px) / 2), 560px); }
+/* Arya on the booking-confirmed screen */
+.bs-arya{ display:flex; align-items:flex-end; gap:10px; margin:14px 0 18px; text-align:left; }
+.bs-arya-pic{ flex:0 0 auto; animation:bs-arya-in .5s ease both .2s; }
+.bs-arya-say{ position:relative; flex:1; background:#fbf4e6; border:1px solid #ead9b8; border-radius:16px 16px 16px 4px; padding:12px 16px; animation:bs-arya-in .5s ease both .45s; }
+.bs-arya-say p{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-size:16px; line-height:1.45; color:#1c1a17; }
+.bs-arya-say p + p{ margin-top:4px; font-size:14.5px; color:#4a4136; }
+.bs-arya-say span{ display:block; margin-top:6px; font-size:11.5px; letter-spacing:.12em; text-transform:uppercase; color:#8a6c39; }
+@keyframes bs-arya-in{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce){ .bs-arya-pic, .bs-arya-say{ animation:none; } }
+/* The photos and map stay still; the rest of the page scrolls up over them
+   (owner, 24 Nov 2026). Computers only: on a phone the top is taller than
+   the screen, so it scrolls as before. */
+@media (min-width:901px){
+  body.hero-solid #heroSplit{ position:sticky; top:calc(var(--rr-h, 0px) + var(--site-hdr-h, 76px)); z-index:0; }
+  body.hero-solid #belowHero{ position:relative; z-index:2; background:var(--band, #fff); box-shadow:0 -14px 30px rgba(28,26,23,0.10); border-radius:22px 22px 0 0; padding-top:1px; }
+  body.hero-solid #heroSplit > #filterBgWrap{ position:relative; z-index:3; }
+}
