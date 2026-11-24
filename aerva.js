@@ -1,3 +1,31 @@
+// UPI first on every Aerva payment, and the signed-in guest's details
+// filled in (owner, 25 Nov 2026: fewer steps to pay). Payments that set
+// their own order or details keep them; this fills only what is missing.
+(function razorpayDefaults(){
+  function wrap(){
+    const R = window.Razorpay;
+    if(!R || R.__aerva) return;
+    const W = function(opts){
+      opts = Object.assign({}, opts || {});
+      if(!opts.config && (!opts.currency || opts.currency === 'INR')){
+        opts.config = { display: { sequence: ['upi', 'card', 'netbanking', 'wallet'], preferences: { show_default_blocks: true } } };
+      }
+      const pre = Object.assign({}, opts.prefill || {});
+      try{
+        if(!pre.email){ const em = localStorage.getItem('aerva_guest_email'); if(em) pre.email = em; }
+        if(!pre.name){ const nm = localStorage.getItem('aerva_guest_name'); if(nm && !nm.includes('@')) pre.name = nm; }
+      }catch(e){}
+      opts.prefill = pre;
+      return new R(opts);
+    };
+    W.prototype = R.prototype; Object.keys(R).forEach(k => { try{ W[k] = R[k]; }catch(e){} });
+    W.__aerva = true;
+    window.Razorpay = W;
+  }
+  wrap();
+  window.addEventListener('load', wrap);
+})();
+
 // ---- What guests do (owner, 25 Nov 2026: Admin → Guest behaviour) ----
 // Searches, homes opened, compare, wishlist, map, checkout and paid, each
 // with the clicks so far this visit (so Admin sees how many clicks a
@@ -4790,6 +4818,30 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     return card;
   }
 
+  // The whole price for the searched dates, on the card (owner, 25 Nov
+  // 2026: fewer clicks — guests should not have to open a home to see what
+  // it costs). The same sums as the booking box (updateListingPriceSummary):
+  // nights, extra guests, the best offer, Aerva's service fee and GST. The
+  // refundable deposit is not in it (it comes back).
+  function cardTotalFor(listing){
+    try{
+      if(!searchArrivalDate || !searchDepartureDate || !listing || !listing.nightly_rate) return null;
+      if((listing.listing_type || 'stay') === 'experience' || listing.property_type === 'Resort') return null;
+      const nights = Math.round((new Date(searchDepartureDate) - new Date(searchArrivalDate)) / 864e5);
+      if(!(nights > 0)) return null;
+      const g = Number((document.getElementById('searchGuests') || {}).value) || 0;
+      const eg = extraGuestTermsOf(listing);
+      const room = Number(listing.nightly_rate) * nights;
+      const extra = Math.max(g - eg.included, 0) * eg.fee * nights;
+      const before = room + extra;
+      const disc = calculateDiscount(listing, nights, searchArrivalDate, before).amount || 0;
+      const sub = before - disc;
+      const fee = Math.round(sub * (guestFeeRateOf(listing) / 100));
+      const gst = stayGstFor(sub, nights, 0).gst;
+      return { total: Math.round(sub + fee + gst), nights };
+    }catch(e){ return null; }
+  }
+
   // Host tier badge. Every rung is shown, Rising Host upward: the top two
   // in their own metals (gold, diamond), the rest in the same stone as the
   // other card badges. No badge at all means the host has not reached the
@@ -6088,6 +6140,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
             : '<span class="suite-price-unit">Price on request</span>'}
           ${ratingBit(listing)}
         </div>
+        ${(() => { const q = cardTotalFor(listing); return q ? `<div class="suite-total" data-inr-total="${q.total}"><b>${fmtGuest(q.total)}</b> total for ${q.nights} night${q.nights === 1 ? '' : 's'} · taxes &amp; fees included</div>` : ''; })()}
         ${listing.nightly_rate && (listing.listing_type || 'stay') !== 'experience' && listing.property_type !== 'Resort' && parseInt(listing.max_guests, 10) > extraGuestTermsOf(listing).included && extraGuestTermsOf(listing).fee > 0
           ? `<div class="suite-near" data-extra-guest-note>Price for ${extraGuestTermsOf(listing).included} guest${extraGuestTermsOf(listing).included === 1 ? '' : 's'} · extra guest charges apply</div>` : ''}
         ${distanceHtml ? `<div class="suite-near">${distanceHtml}</div>` : ''}
@@ -6959,12 +7012,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const all = e.target.closest('.dest-all[data-dest]');
     if(all){ e.stopPropagation(); fySearchPlace(all.dataset.dest); return; }
     const c = e.target.closest('.dest-card[data-dest-home]'); if(!c) return;
+    weekendDefaults();
+    openListingDetail.from = 'destination';
     openListingDetail(c.dataset.destHome);
   });
   document.addEventListener('keydown', (e) => {
     if(e.key !== 'Enter' && e.key !== ' ') return;
     const c = e.target.closest && e.target.closest('.dest-card[data-dest-home]'); if(!c || e.target.closest('.dest-all')) return;
-    e.preventDefault(); openListingDetail(c.dataset.destHome);
+    e.preventDefault(); weekendDefaults(); openListingDetail(c.dataset.destHome);
   });
   function spShowText(){
     const l = spState.homes[spState.idx];
@@ -7862,8 +7917,27 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     });
   })();
   (function(){ const m = document.getElementById('mapRoom'); if(m) m.addEventListener('click', () => guideMark('map')); })();
+  // "Where to this weekend?", Arya's places and city facts open homes with
+  // this weekend's dates and two guests already set when the guest has not
+  // chosen any (owner, 25 Nov 2026: fewer clicks to a booking). Anything the
+  // guest picked is kept.
+  function weekendDefaults(){
+    try{
+      if(!searchArrivalDate && !searchDepartureDate){
+        const t = new Date(); t.setHours(0, 0, 0, 0);
+        const dow = t.getDay();                       // 0 Sun … 6 Sat
+        const from = new Date(t); from.setDate(t.getDate() + (dow === 6 ? 0 : dow === 0 ? 5 : 5 - dow));
+        const to = new Date(from); to.setDate(from.getDate() + (dow === 6 ? 1 : 2));
+        searchArrivalDate = toLocalDateStr(from); searchDepartureDate = toLocalDateStr(to);
+        try{ updateDateRangeBtn(); }catch(e){}
+        try{ renderCalendar(); }catch(e){}
+      }
+      if(!(guestCounts.adults + guestCounts.children)){ guestCounts.adults = 2; updateGuestsTrigger(); }
+    }catch(e){}
+  }
   function fySearchPlace(name){
     const inp = document.getElementById('searchCity'); if(!inp) return;
+    weekendDefaults();
     inp.value = name;
     performSearch();
     const bar = document.getElementById('searchBar'); if(bar) bar.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -11043,7 +11117,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
               ${codeHtml}
               ${b.status === 'paid' ? `<p class="bk-id-line">Booking ID <strong>${Number(b.id)}</strong></p>` : ''}
               ${aervaOwnBookingExtrasHtml(b)}
-              <div class="booking-actions">${chatBtnHtml}${dirHtml}${b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : ''}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
+              <div class="booking-actions">${completed && b.listing_id && (b.listing_type || 'stay') === 'stay' ? `<a class="btn solid" href="index.html?listing=${Number(b.listing_id)}" onclick="event.stopPropagation()" style="min-height:40px; padding:9px 16px;">Book again</a>` : ''}${chatBtnHtml}${dirHtml}${b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : ''}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
               ${promiseHtml}
               ${upcoming && b.status === 'paid' ? aervaBookingGlance(b) : ''}
               ${upcoming && b.status === 'paid' && b.listing_id ? `<div class="sx-slot sx-compact" data-suggest-exp-for="${Number(b.listing_id)}" onclick="event.stopPropagation()"></div>` : ''}
@@ -13672,6 +13746,10 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       return;
     }
 
+    // The last search, for "Continue your search" on the next visit
+    // (signed in only: a logged-out visitor always starts fresh).
+    try{ if(storageOwner !== 'anon' && (city || arrival)) safeStorage.set(accountKey('aerva_last_search'), JSON.stringify({ city, arrival: arrival || '', departure: departure || '', adults: guestCounts.adults, children: guestCounts.children, at: Date.now() })); }catch(e){}
+    { const ch = document.getElementById('continueSearch'); if(ch) ch.remove(); }
     const container = document.getElementById('suitesContainer');
     container.innerHTML = '<div class="suites-loading">Searching…</div>';
     statusEl.style.display = 'none';
@@ -19310,7 +19388,37 @@ function aervaAmenityGridHtml(list, opts = {}){
     }, 6500);
   }
 
+  // "Continue your search" (owner, 25 Nov 2026: remember the last search):
+  // one tap puts the place, dates and party back and searches again.
+  function offerContinueSearch(){
+    try{
+      if(storageOwner === 'anon' || document.getElementById('continueSearch')) return;
+      const q = new URLSearchParams(location.search);
+      if(q.get('where') || q.get('arrival') || q.get('listing') || (q.get('view') && !['suites', 'home'].includes(q.get('view')))) return;
+      if((document.getElementById('searchCity').value || '').trim() || searchArrivalDate) return;
+      const ls = JSON.parse(safeStorage.get(accountKey('aerva_last_search')) || 'null');
+      if(!ls || (!ls.city && !ls.arrival)) return;
+      const today = toLocalDateStr(new Date());
+      const datesOk = ls.arrival && ls.arrival >= today;
+      if(!ls.city && !datesOk) return;
+      const f = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      const who = (Number(ls.adults) || 0) + (Number(ls.children) || 0);
+      const label = [ls.city ? ls.city.split(',')[0] : 'Anywhere', datesOk ? `${f(ls.arrival)} – ${f(ls.departure)}` : '', who ? `${who} guest${who === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      const status = document.getElementById('searchStatus'); if(!status) return;
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'continueSearch'; b.className = 'continue-search';
+      b.innerHTML = `<span>Continue your search</span><b>${escapeMessageHtml(label)}</b><i aria-hidden="true">→</i>`;
+      b.addEventListener('click', () => {
+        document.getElementById('searchCity').value = ls.city || '';
+        if(datesOk){ searchArrivalDate = ls.arrival; searchDepartureDate = ls.departure; try{ updateDateRangeBtn(); renderCalendar(); }catch(e){} }
+        if(who){ guestCounts.adults = Number(ls.adults) || 0; guestCounts.children = Number(ls.children) || 0; updateGuestsTrigger(); }
+        b.remove(); performSearch();
+      });
+      status.parentNode.insertBefore(b, status);
+    }catch(e){}
+  }
   async function initSite(){
+    setTimeout(offerContinueSearch, 1200);
     try{
       await hiddenListingsReady;
       const res = await fetch(SUITES_API_BASE + '/api/get-listings');

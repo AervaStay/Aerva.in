@@ -85,12 +85,24 @@
   }
   .photo-remove-btn:hover{background:#a3402f;}
   .photo-cover-btn{
-    position:absolute; bottom:4px; left:4px; width:22px; height:22px; border-radius:50%;
+    position:absolute; bottom:4px; left:4px; width:auto; height:22px; padding:0 8px; border-radius:999px; font-family:'Jost', sans-serif; font-size:11px !important; white-space:nowrap;
     background:rgba(28,26,23,0.85); color:#f5c451; border:none; cursor:pointer;
     font-size:13px; line-height:1; display:flex; align-items:center; justify-content:center;
   }
   .photo-cover-btn:hover{background:rgba(28,26,23,1);}
-  .photo-reorder-btns{position:absolute; bottom:4px; right:4px; display:flex; gap:2px;}
+  .photo-cover-btn.is-on{ background:#c9a46a; color:#1c1a17; font-weight:600; }
+  .cover-picker{ border:1px solid #e3d6c0; border-radius:12px; padding:12px 14px; margin:0 0 16px; background:#fff; }
+  .cover-now{ display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  .cover-now img, .cover-now .cover-none{ width:180px; height:120px; object-fit:cover; border-radius:10px; background:#f4ede2; display:flex; align-items:center; justify-content:center; font-size:13px; color:#6b5a3a; }
+  .cover-now b{ display:block; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:17px; margin-bottom:4px; }
+  .cover-now p{ margin:0 0 8px; font-size:13.5px; color:#5e5347; }
+  .cover-change{ border:1px solid #1c1a17; background:#fff; border-radius:999px; padding:7px 14px; font:500 13px 'Jost', sans-serif; cursor:pointer; }
+  .cover-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:8px; margin-top:12px; }
+  .cover-grid button{ position:relative; padding:0; border:2px solid transparent; border-radius:10px; overflow:hidden; cursor:pointer; background:#f4ede2; aspect-ratio:4/3; }
+  .cover-grid button img{ width:100%; height:100%; object-fit:cover; display:block; }
+  .cover-grid button.on{ border-color:#c9a46a; }
+  .cover-grid button.on::after{ content:'★ Cover'; position:absolute; left:6px; bottom:6px; background:#c9a46a; color:#1c1a17; font:600 11px 'Jost', sans-serif; padding:2px 7px; border-radius:999px; }
+  .photo-reorder-btns{position:absolute; top:4px; right:30px; display:flex; gap:2px;}
   .photo-reorder-btns button{
     width:20px; height:22px; border-radius:2px; background:rgba(28,26,23,0.85); color:#f4ebe3;
     border:none; cursor:pointer; font-size:13px; line-height:1;
@@ -549,9 +561,10 @@
           <li>Hold the phone level and straight, at chest height, in landscape.</li>
           <li>One clear photo of every room, the bathroom and the view.</li>
           <li>Tidy first: beds made, counters clear, no bags or wires.</li>
-          <li>Set your best photo as the cover with ☆: it is the first thing guests see.</li>
+          <li>Choose your best photo as the cover below: it is the first thing guests see.</li>
         </ul>
       </div>
+      <div class="cover-picker" id="coverPicker"></div>
       <div class="field">
         <p class="photo-rule" style="font-size:14px; line-height:1.5; color:#7c3a2d; background:#fbf1ee; border:1px solid #ecd2cb; border-radius:8px; padding:10px 12px; margin:0 0 12px;"><strong>Important:</strong> photos must not show phone numbers, email addresses, websites, social media handles or QR codes. Any such photo is removed.</p>
         <label>Exterior <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(up to 20)</span></label>
@@ -1123,7 +1136,28 @@
 
   function refreshAllPhotoPreviews(){
     allPhotoManagers.forEach(m => m.renderPreviews());
+    renderCoverPicker();
   }
+  // The cover photo, picked from the photos already on the home (owner,
+  // 25 Nov 2026: "user can select existing photos and make it cover").
+  let coverPickerOpen = false;
+  function renderCoverPicker(){
+    const box = document.getElementById('coverPicker'); if(!box) return;
+    const all = []; allPhotoManagers.forEach(m => { if(m.items) all.push(...m.items()); });
+    if(!all.length){ box.innerHTML = '<div class="cover-now"><span class="cover-none">No photos yet</span><div><b>Cover photo</b><p>Add photos below, then pick the best one as your cover.</p></div></div>'; return; }
+    const cur = all.find(p => p.key === coverPhotoKey);
+    box.innerHTML = `<div class="cover-now">${cur ? `<img src="${escM(cur.url)}" alt="Cover photo">` : '<span class="cover-none">No cover chosen</span>'}
+        <div><b>Cover photo</b><p>${cur ? 'Guests see this first, on every card and at the top of your page.' : 'Guests see whichever photo comes first. Pick your best one.'}</p>
+        <button type="button" class="cover-change" data-cover-toggle>${coverPickerOpen ? 'Done' : cur ? 'Change cover' : 'Choose a cover'}</button></div></div>
+      ${coverPickerOpen ? `<div class="cover-grid">${all.map(p => `<button type="button" class="${p.key === coverPhotoKey ? 'on' : ''}" data-cover-key="${escM(p.key)}" aria-label="Make this the cover photo"><img src="${escM(p.url)}" alt=""></button>`).join('')}</div>` : ''}`;
+  }
+  document.addEventListener('click', (e) => {
+    if(e.target.closest('[data-cover-toggle]')){ coverPickerOpen = !coverPickerOpen; renderCoverPicker(); return; }
+    const b = e.target.closest('[data-cover-key]'); if(!b) return;
+    coverPhotoKey = b.dataset.coverKey;
+    allPhotoManagers.forEach(m => m.renderPreviews());
+    renderCoverPicker();
+  });
 
   // Each item is either { key: url, type: 'existing', url } for a photo
   // already saved on the listing, or { key: tempId, type: 'new', file }
@@ -1195,7 +1229,7 @@
           <img src="${escM(url)}" alt="">
           <span class="photo-order-badge">${idx + 1}</span>
           <button type="button" data-action="remove" class="photo-remove-btn" aria-label="Remove">×</button>
-          <button type="button" data-action="cover" class="photo-cover-btn" aria-label="Set as cover" title="Set as cover photo">${isCover ? '★' : '☆'}</button>
+          <button type="button" data-action="cover" class="photo-cover-btn${isCover ? ' is-on' : ''}" aria-label="${isCover ? 'Cover photo' : 'Make this the cover photo'}" title="${isCover ? 'This is the cover photo' : 'Make this the cover photo'}">${isCover ? '★ Cover' : '☆ Make cover'}</button>
           <div class="photo-reorder-btns">
             <button type="button" data-action="left" ${idx === 0 ? 'disabled' : ''}>‹</button>
             <button type="button" data-action="right" ${idx === items.length - 1 ? 'disabled' : ''}>›</button>
@@ -1215,6 +1249,7 @@
         el.querySelector('[data-action="right"]').addEventListener('click', () => move(idx, idx + 1));
         previewGrid.appendChild(el);
       });
+      try{ renderCoverPicker(); }catch(e){}
     }
 
     addBtn.addEventListener('click', () => fileInput.click());
@@ -1261,7 +1296,8 @@
         }
         return urls;
       },
-      renderPreviews
+      renderPreviews,
+      items: () => items.map(i => ({ key: i.key, url: i.type === 'existing' ? i.url : mlPreview(i.file) }))
     };
     allPhotoManagers.push(manager);
     return manager;
