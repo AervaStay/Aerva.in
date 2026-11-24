@@ -253,8 +253,8 @@ function forViewer(messages, viewerRole) {
 // host sees a name on every guest message. Messages from before that are
 // read from the "Name (group): " the text used to start with.
 const SHARED_PREFIX = /^([^\n():]{1,40}) \((group|guest staying)\): /;
-async function whoSent(sql, messages, { viewerGuestId, viewerRole, ownerGuestId, orderId }) {
-  if (!orderId || !messages.length) return messages;
+async function whoSent(sql, messages, { viewerGuestId, viewerRole, ownerGuestId, orderId, hostId = null }) {
+  if (!messages.length) return messages;
   let shared = null;
   try {
     const o = (await sql`SELECT to_jsonb(o)->>'group_booking_id' AS gb,
@@ -264,7 +264,12 @@ async function whoSent(sql, messages, { viewerGuestId, viewerRole, ownerGuestId,
   } catch (e) {
     try { const o = (await sql`SELECT to_jsonb(o)->>'group_booking_id' AS gb FROM orders o WHERE o.id = ${orderId}`)[0]; shared = o && o.gb ? 'group' : null; } catch (e2) { shared = null; }
   }
-  if (!shared && !messages.some(m => m.sender_type === 'guest' && SHARED_PREFIX.test(m.display_text || ''))) return messages;
+  // Every booking chat shows who wrote each message (owner, 24 Nov 2026:
+  // "No names shown"): the host by name too, not just "Host".
+  let hostName = null;
+  try {
+    if (hostId) hostName = ((await sql`SELECT name FROM hosts WHERE id = ${Number(hostId)}`)[0] || {}).name || null;
+  } catch (e) { hostName = null; }
   const ids = [...new Set(messages.map(m => Number(m.sender_guest_id) || 0).filter(Boolean).concat([Number(ownerGuestId) || 0, Number(viewerGuestId) || 0]).filter(Boolean))];
   const people = new Map();
   try {
@@ -272,10 +277,14 @@ async function whoSent(sql, messages, { viewerGuestId, viewerRole, ownerGuestId,
       .forEach(g => people.set(Number(g.id), (g.first_name || String(g.name || 'Guest').split(/\s+/)[0] || 'Guest').trim()));
   } catch (e) { /* names from the labels only */ }
   const cap = (n) => String(n || '').replace(/^\p{Ll}/u, c => c.toUpperCase());
-  const ownerLabel = `${cap(people.get(Number(ownerGuestId)) || 'Organiser')} (${shared === 'gift' ? 'booked it' : 'organiser'})`;
+  const ownerLabel = shared ? `${cap(people.get(Number(ownerGuestId)) || 'Organiser')} (${shared === 'gift' ? 'booked it' : 'organiser'})`
+                            : cap(people.get(Number(ownerGuestId)) || 'Guest');
   const viewerFirst = String(people.get(Number(viewerGuestId)) || '').toLowerCase();
   return messages.map(m => {
-    if (m.sender_type !== 'guest') { const { sender_guest_id, sender_label, ...rest } = m; return rest; }
+    if (m.sender_type !== 'guest') {
+      const { sender_guest_id, sender_label, ...rest } = m;
+      return m.sender_type === 'host' && hostName ? Object.assign(rest, { sender_name: String(hostName).trim() }) : rest;
+    }
     let gid = Number(m.sender_guest_id) || null, label = m.sender_label || null, text = m.display_text || '';
     const legacy = !gid && SHARED_PREFIX.exec(text);
     if (legacy) { label = `${cap(legacy[1])} (${legacy[2]})`; text = text.slice(legacy[0].length); }
@@ -729,7 +738,7 @@ module.exports = async (req, res) => {
         // and the host's replies, all rendered identically as "mine,"
         // making it look like nothing was ever received.
         const viewerRole = isGuest ? 'guest' : 'host';
-        const mine = await whoSent(sql, forViewer(messages, viewerRole), { viewerGuestId: guestId, viewerRole, ownerGuestId: order.guest_id, orderId });
+        const mine = await whoSent(sql, forViewer(messages, viewerRole), { viewerGuestId: guestId, viewerRole, ownerGuestId: order.guest_id, orderId, hostId: order.host_id });
         if (shared) {
           // No price for a recipient or a friend: amounts in Aerva's notices are hidden,
           // and the booking's cards (cancel, change, dispute) are the organiser's or buyer's.
@@ -970,7 +979,7 @@ module.exports = async (req, res) => {
           `;
         }
         const myRole = isHost ? 'host' : 'guest';
-        const mine = await whoSent(sql, forViewer(messages, myRole), { viewerGuestId: guestId, viewerRole: myRole, ownerGuestId: conv.guest_id, orderId: conv.order_id });
+        const mine = await whoSent(sql, forViewer(messages, myRole), { viewerGuestId: guestId, viewerRole: myRole, ownerGuestId: conv.guest_id, orderId: conv.order_id, hostId: conv.host_id });
         // A gift's recipient or a group's friend (the inbox opens threads here): as in
         // mode 'conversation' — no amounts, and the booking's cards (cancel, change,
         // dispute, review) stay with the organiser or buyer.

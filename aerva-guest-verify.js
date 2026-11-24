@@ -237,7 +237,9 @@
       if(done && typeof window.aervaRefreshIdentity === 'function'){ try{ window.aervaRefreshIdentity(); }catch(e){} }
       if(typeof opts.then === 'function') opts.then(!!done);
     }
-    function later(){ finish(false); }
+    // "Do it later" is honoured for a week at sign-in (owner, 24 Nov 2026:
+    // the pop-up kept coming back). A booking still asks, because it needs it.
+    function later(){ if(!opts.required) store('aerva_profile_prompt_later', String(Date.now())); finish(false); }
     d.el.querySelector('[data-agv-later]').addEventListener('click', later);
     form.addEventListener('submit', async function(e){
       e.preventDefault();
@@ -301,6 +303,10 @@
     });
     return true;
   }
+  function laterStillOn(){
+    var t = Number(store('aerva_profile_prompt_later') || 0);
+    return t > 0 && Date.now() - t < 7 * 86400000;
+  }
   // After the session check: at a new sign-in, the pop-up comes first.
   function sessionSeen(guest, tok, freshSignIn){
     lastPrompt = guest && guest.profilePrompt ? JSON.parse(JSON.stringify(guest.profilePrompt)) : null;
@@ -308,6 +314,7 @@
     var mark = String(tok || '').slice(-24);
     var seen = store('aerva_profile_prompt_seen') === mark;
     if(!freshSignIn && seen) return false;
+    if(laterStillOn()) return false;
     store('aerva_profile_prompt_seen', mark);
     return openProfilePrompt(lastPrompt);
   }
@@ -326,6 +333,7 @@
       }
       if(!lastPrompt || !lastPrompt.needed){ then(false); return; }
       if(opts.reason === 'login'){
+        if(laterStillOn()){ then(false); return; }
         var mark = String(tok).slice(-24);
         if(store('aerva_profile_prompt_seen') === mark){ then(false); return; }
         store('aerva_profile_prompt_seen', mark);

@@ -4535,3 +4535,22 @@ body{ background: var(--page); transition: background-color .6s ease; }
 .map-open-btn{ display:inline-flex; align-items:center; gap:8px; margin-top:4px; padding:10px 18px; border-radius:999px;
   background:var(--ink); color:var(--cream, #fff) !important; font-size:13px; font-weight:500; letter-spacing:0.06em; text-transform:uppercase; text-decoration:none; }
 .map-open-btn:hover{ background:var(--gold-deep, #8a6c39); }
+
+/* Messages: Bookings and Issues tabs, with what is waiting (owner, 24 Nov 2026). */
+.inbox-tabs{ display:flex; align-items:center; gap:4px; padding:4px 22px 0; border-bottom:1px solid var(--line-dark, #e3ddd2); }
+.inbox-tab{ display:inline-flex; align-items:center; gap:7px; background:none; border:none; border-bottom:2px solid transparent; margin-bottom:-1px;
+  padding:10px 10px 11px; font:inherit; font-size:14px; letter-spacing:0.02em; color:var(--ink); opacity:0.6; cursor:pointer; }
+.inbox-tab.is-on{ opacity:1; font-weight:600; border-bottom-color:var(--ink); }
+.inbox-tab-count{ min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:#c0392b; color:#fff; font-size:11.5px; font-weight:600;
+  display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; }
+.inbox-tab-count[hidden]{ display:none; }
+.inbox-unread-toggle{ margin-left:auto; }
+.inbox-recent-tag{ display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:var(--ink); color:var(--cream, #fff);
+  font-size:10.5px; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; }
+/* Account Settings → Currency (24 Nov 2026). */
+.settings-currency{ display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:8px; margin-top:8px; }
+.settings-cur{ display:flex; justify-content:space-between; align-items:center; gap:6px; padding:10px 12px; border:1px solid #d8cfc0; border-radius:10px;
+  background:#fff; color:var(--ink); font:inherit; font-size:13.5px; cursor:pointer; }
+.settings-cur span{ opacity:0.6; }
+.settings-cur.is-on{ background:var(--ink); color:var(--cream, #fff); border-color:var(--ink); }
+.settings-cur.is-on span{ opacity:0.8; }
