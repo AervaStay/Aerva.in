@@ -5342,3 +5342,15 @@ body:has(.payout-overlay) .guide-btn, body:has(.payout-overlay) #guidesPocketHin
 .continue-search{ position:relative; z-index:5; display:inline-flex; align-items:center; gap:10px; margin:10px 0 0; padding:8px 14px; border:1px solid #d9cfc2; border-radius:999px; background:#fff; color:#1c1a17; font:400 13.5px 'Jost', sans-serif; cursor:pointer; box-shadow:0 4px 14px rgba(28,26,23,0.08); }
 .continue-search span{ color:#6b5a3a; } .continue-search b{ font-weight:600; } .continue-search i{ font-style:normal; color:#8a6c39; }
 .continue-search:hover{ border-color:#8a6c39; }
+/* Laptops (owner, 25 Nov 2026: "this one supposed to be at left side?"):
+   the side cards need an empty margin beside the page, which only very wide
+   screens have. Between 901px and that, Ollie and Arya open from the guide
+   button as a card docked on the LEFT, not a full-width bottom sheet, with
+   no dimming of the page. Phones keep the bottom sheet. */
+@media (min-width:901px){
+  body.guides-pocket .guide-pop{ left:20px; right:auto; bottom:20px; width:min(400px, calc(100vw - 40px)); max-height:min(70vh, 620px);
+    border-radius:18px; border:1px solid #e6dccd; box-shadow:0 18px 50px rgba(28,26,23,0.22); animation:gp-left .24s cubic-bezier(.2,.8,.2,1); }
+  body.guides-pocket .gp-handle{ display:none; }
+  body.guides-pocket .gp-scrim{ background:transparent; }
+}
+@keyframes gp-left{ from{ transform:translateX(-24px); opacity:.4; } to{ transform:none; opacity:1; } }
