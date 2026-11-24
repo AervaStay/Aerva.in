@@ -26,7 +26,7 @@ const OVERPASS_URL = OVERPASS_URLS[0];
 const CACHE_DAYS = 30;
 // After a failure, asked again this soon (was 60 minutes: one busy moment
 // left a listing with no Nearby for an hour).
-const RETRY_MINUTES = 10;
+const RETRY_MINUTES = 3;
 const THINGS_RADIUS_M = 8000, TRANSPORT_RADIUS_M = 6000, LOCAL_RADIUS_M = 3000, AIRPORT_RADIUS_M = 80000;
 // Owner, 24 Nov 2026: "Map should show nearby restaurants, Train, bus stop".
 const FOOD_RADIUS_M = 1500, BUS_STOP_RADIUS_M = 800, MAX_FOOD = 10;
@@ -50,22 +50,34 @@ function km(aLat, aLng, bLat, bLng) {
 }
 const httpUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : null; };
 
-function query(lat, lng) {
+// Two asks, not one (owner, 24 Nov 2026: "No restaurants shown"). The
+// close-by one — food, bus stops, stations, taxis — is small and quick; the
+// wide one — things to do within 8 km and airports within 80 km — is what
+// times out on a busy public server. Asked separately, a slow wide ask no
+// longer takes the restaurants and bus stops down with it.
+function queryLocal(lat, lng) {
   const at = (r) => `(around:${r},${lat},${lng})`;
-  return `[out:json][timeout:20];(
+  return `[out:json][timeout:15];(
+  nwr${at(FOOD_RADIUS_M)}["amenity"~"^(restaurant|cafe|fast_food)$"]["name"];
+  node${at(BUS_STOP_RADIUS_M)}["highway"="bus_stop"];
+  nwr${at(TRANSPORT_RADIUS_M)}["railway"~"^(station|halt)$"]["name"];
+  nwr${at(TRANSPORT_RADIUS_M)}["station"~"^(subway|light_rail)$"]["name"];
+  nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(bus_station|taxi)$"];
+);out center tags 300;`;
+}
+function queryWide(lat, lng) {
+  const at = (r) => `(around:${r},${lat},${lng})`;
+  return `[out:json][timeout:25];(
   nwr${at(THINGS_RADIUS_M)}["tourism"~"^(attraction|museum|viewpoint|zoo|theme_park|gallery|aquarium)$"]["name"];
   nwr${at(THINGS_RADIUS_M)}["historic"~"^(monument|fort|castle|ruins|memorial|archaeological_site|palace)$"]["name"];
   nwr${at(THINGS_RADIUS_M)}["leisure"~"^(park|nature_reserve|water_park|garden)$"]["name"];
   nwr${at(THINGS_RADIUS_M)}["natural"~"^(beach|peak|waterfall)$"]["name"];
   nwr${at(THINGS_RADIUS_M)}["amenity"="place_of_worship"]["wikipedia"]["name"];
-  nwr${at(TRANSPORT_RADIUS_M)}["railway"~"^(station|halt)$"]["name"];
-  nwr${at(TRANSPORT_RADIUS_M)}["station"~"^(subway|light_rail)$"]["name"];
-  nwr${at(LOCAL_RADIUS_M)}["amenity"~"^(bus_station|taxi)$"];
-  nwr${at(FOOD_RADIUS_M)}["amenity"~"^(restaurant|cafe|fast_food)$"]["name"];
-  node${at(BUS_STOP_RADIUS_M)}["highway"="bus_stop"];
-  nwr${at(AIRPORT_RADIUS_M)}["aeroway"="aerodrome"]["iata"]["name"];
-);out center tags 400;`;
+  nw${at(AIRPORT_RADIUS_M)}["aeroway"="aerodrome"]["iata"]["name"];
+);out center tags 300;`;
 }
+// Kept for anything that still asks for the one query.
+function query(lat, lng) { return queryLocal(lat, lng); }
 
 const THING_LABEL = {
   attraction: 'Attraction', museum: 'Museum', viewpoint: 'Viewpoint', zoo: 'Zoo', theme_park: 'Theme park', gallery: 'Art gallery', aquarium: 'Aquarium',
@@ -151,17 +163,30 @@ async function fetchOverpassFrom(url, body, ms) {
     return j.elements;
   } finally { clearTimeout(timer); }
 }
-// Each server in turn, within about 25 seconds in all.
-async function fetchOverpass(lat, lng) {
-  const body = 'data=' + encodeURIComponent(query(lat, lng));
+// One ask, each server in turn, within the time given.
+async function askServers(q, budgetMs, perServerMs) {
+  const body = 'data=' + encodeURIComponent(q);
   const started = Date.now(), errors = [];
   for (const url of OVERPASS_URLS) {
-    const left = 25000 - (Date.now() - started);
-    if (left < 3000) break;
-    try { return await fetchOverpassFrom(url, body, Math.min(12000, left)); }
+    const left = budgetMs - (Date.now() - started);
+    if (left < 2500) break;
+    try { return await fetchOverpassFrom(url, body, Math.min(perServerMs, left)); }
     catch (err) { errors.push(err.name === 'AbortError' ? `timed out at ${new URL(url).hostname}` : err.message); }
   }
-  throw new Error('No Overpass server answered: ' + errors.join('; '));
+  throw Object.assign(new Error('No map server answered: ' + errors.join('; ')), { tried: errors });
+}
+// Both asks at once. Succeeds when either answers; says which did not.
+async function fetchOverpass(lat, lng) {
+  const [local, wide] = await Promise.allSettled([
+    askServers(queryLocal(lat, lng), 24000, 9000),
+    askServers(queryWide(lat, lng), 26000, 13000)
+  ]);
+  if (local.status === 'rejected' && wide.status === 'rejected') {
+    throw Object.assign(new Error(local.reason.message), { tried: [].concat(local.reason.tried || [], wide.reason.tried || []) });
+  }
+  const elements = [].concat(local.status === 'fulfilled' ? local.value : [], wide.status === 'fulfilled' ? wide.value : []);
+  elements._partial = local.status === 'rejected' ? 'local' : wide.status === 'rejected' ? 'wide' : null;
+  return elements;
 }
 
 // ---- Richer details from Wikipedia and Wikivoyage (free, no key) ----
@@ -275,14 +300,20 @@ async function nearbyFor(sql, listingId) {
   const sameSpot = cached && Math.abs(Number(cached.lat) - lat) < 1e-4 && Math.abs(Number(cached.lng) - lng) < 1e-4;
   const fresh = sameSpot && cached.data && cached.data.v === DATA_VERSION && cached.fetched_at && Date.now() - new Date(cached.fetched_at).getTime() < CACHE_DAYS * 86400e3;
   const waiting = cached && cached.failed_at && Date.now() - new Date(cached.failed_at).getTime() < RETRY_MINUTES * 60e3;
+  let why = null;
   if (!fresh && !waiting) {
     try {
-      const data = await enrich(build(lat, lng, await fetchOverpass(lat, lng)), l.city);
-      await sql`INSERT INTO nearby_places (listing_id, lat, lng, data, fetched_at, failed_at) VALUES (${l.id}, ${lat}, ${lng}, ${JSON.stringify(data)}::jsonb, now(), NULL)
-                ON CONFLICT (listing_id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, data = EXCLUDED.data, fetched_at = now(), failed_at = NULL`;
+      const els = await fetchOverpass(lat, lng);
+      const data = await enrich(build(lat, lng, els), l.city);
+      // Half an answer is kept for a day only, so the other half is asked again soon.
+      if (els._partial) data.partial = els._partial;
+      const at = data.partial ? new Date(Date.now() - (CACHE_DAYS - 1) * 86400e3).toISOString() : new Date().toISOString();
+      await sql`INSERT INTO nearby_places (listing_id, lat, lng, data, fetched_at, failed_at) VALUES (${l.id}, ${lat}, ${lng}, ${JSON.stringify(data)}::jsonb, ${at}, NULL)
+                ON CONFLICT (listing_id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at, failed_at = NULL`;
       return { listingId: l.id, city: l.city || null, ...data };
     } catch (err) {
       console.error('nearby places not fetched:', l.id, err.message);
+      why = String(err.message || err).slice(0, 400);
       try {
         await sql`INSERT INTO nearby_places (listing_id, lat, lng, failed_at) VALUES (${l.id}, ${lat}, ${lng}, now())
                   ON CONFLICT (listing_id) DO UPDATE SET failed_at = now()`;
@@ -290,7 +321,9 @@ async function nearbyFor(sql, listingId) {
     }
   }
   if (cached && cached.data) return { listingId: l.id, city: l.city || null, ...cached.data, stale: !fresh };
-  return { listingId: l.id, city: l.city || null, things: [], transport: {}, taxiApps: build(lat, lng, []).taxiApps, attribution: ATTRIBUTION, unavailable: true };
+  // What the map servers said, so a failure can be looked into (no secrets in it).
+  return { listingId: l.id, city: l.city || null, things: [], transport: {}, taxiApps: build(lat, lng, []).taxiApps, attribution: ATTRIBUTION, unavailable: true,
+           why: why || (waiting ? `The map servers did not answer at ${new Date(cached.failed_at).toISOString()}; asked again after ${RETRY_MINUTES} minutes.` : null) };
 }
 
 // The guest agreed to the third-party notice before a link opened. Never throws.
@@ -304,4 +337,4 @@ async function recordConsent(sql, { guestId = null, ip = null, listingId, item, 
   } catch (e) { return false; }
 }
 
-module.exports = { nearbyFor, recordConsent, build, query, enrich, ATTRIBUTION, DATA_VERSION };
+module.exports = { nearbyFor, recordConsent, build, query, queryLocal, queryWide, fetchOverpass, enrich, ATTRIBUTION, DATA_VERSION, OVERPASS_URLS };

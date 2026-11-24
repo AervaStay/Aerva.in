@@ -19158,6 +19158,8 @@ async function aervaLoadNearby(root){
     d = await r.json();
     if(!r.ok) throw new Error(d.error || 'unavailable');
   }catch(e){ box.innerHTML = ''; return; }
+  // Why the map servers did not answer, for whoever is looking into it.
+  if(d.why) try{ console.info('Nearby places for listing ' + id + ': ' + d.why); }catch(e){}
   const T = d.transport || {};
   const transportRows = [].concat(T.metro || [], T.train || [], T.bus || [], T.taxi || [], T.airport || []);
   const food = d.food || [];
