@@ -1570,7 +1570,7 @@ module.exports = async (req, res) => {
     // do there, for Arya (_city-guide.js: Wikipedia and Wikivoyage, free).
     if (req.query.cityGuide !== undefined) {
       try {
-        const out = await require('./_city-guide').cityGuide(String(req.query.cityGuide || ''));
+        const out = await require('./_city-guide').cityGuide(String(req.query.cityGuide || ''), sql);
         res.setHeader('Cache-Control', (out.about || out.things.length) ? 'public, max-age=3600, s-maxage=604800, stale-while-revalidate=604800' : 'public, max-age=0, s-maxage=600');
         return res.status(200).json(out);
       } catch (err) {
