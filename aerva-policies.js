@@ -448,6 +448,11 @@ window.AERVA_POLICIES = {
   // its own (…&doc=<id>). Minimal and protective: rules and Aerva’s rights,
   // no timelines or outcomes Aerva would be held to. Every point matches
   // what Aerva actually does (fees, windows and cut-offs checked in code).
+  // audience: 'hosts' — hosting policies (owner, 24 Nov 2026: "hosting
+  // policies should be revealed only to those who are hosts or cohost. For
+  // guests, it should remain hidden. always."). A document or a section
+  // marked so is shown only to hosts and co-hosts, and the assistant only
+  // uses it for them. aerva.js policyDocs / api/_support-chat.js.
   documents: [
     { id: 'payments', title: 'Payments Terms of Service', summary: 'How payments, refunds and payouts are handled on Aerva.', sections: [
       { title: 'Payments', points: [
@@ -480,7 +485,7 @@ window.AERVA_POLICIES = {
         'If your payment does not go through, nothing is booked and your coupon stays valid to use again.',
         'If the host cancels a booking you paid for partly by coupon, that part comes back as a new coupon valid for 1 month. If the host cancelled within 48 hours of check-in, you also receive the usual 10% coupon, also valid for 1 month. If you cancel for a change of plans, the part paid by coupon is not returned.'
       ]},
-      { title: 'Payouts to hosts and co-hosts', points: [
+      { title: 'Payouts to hosts and co-hosts', audience: 'hosts', points: [
         'Payouts are made automatically to a verified bank account at 5 PM (the property’s time) on the day after check-in (for an experience, the day after its date), after Aerva’s commission and TDS.',
         'If a booking changes after its payout has been sent, an amount the host or co-host is no longer owed is deducted from their next payout, and an amount added is paid separately.',
         'Payouts go only to a verified bank account held by the person or business named in the payout details (the host or someone else), alone or jointly. When a PAN is given, it must be in that same name, and TDS is deducted against it. A company, LLP or partnership firm is paid only to its own account, against its own PAN.',
@@ -494,7 +499,7 @@ window.AERVA_POLICIES = {
       { title: 'Guests', points: [
         'A guest service fee, a percentage of the booking price, is added to your total and shown before you pay.'
       ]},
-      { title: 'Hosts', points: [
+      { title: 'Hosts', audience: 'hosts', points: [
         'Aerva’s commission is a percentage of the stay price, paid amenities and pet fees, at the commission rate shown in your dashboard. It is deducted from your payout.',
         'A revised commission is announced to hosts in advance, by email and in their dashboard, and applies to bookings made from the date given. There is nothing to confirm: a host who prefers not to continue may deactivate their listings before that date.'
       ]},
@@ -527,7 +532,7 @@ window.AERVA_POLICIES = {
         'Aerva’s service fee is a percentage of the booking price (the stay or experience, with paid amenities and pet fees). No GST is charged on Aerva’s service fee or on a security deposit.',
         'Other local taxes may apply to your stay under the law where the property is.'
       ]},
-      { title: 'Hosts and co-hosts', points: [
+      { title: 'Hosts and co-hosts', audience: 'hosts', points: [
         'Tax deducted at source (TDS) is deducted from every payment Aerva makes to a host or co-host, including security deposit compensation: 0.1% when a valid PAN is provided, 5% when it is not or the PAN is inoperative (not linked to Aadhaar).',
         'TDS is worked out on the amount due to you: for a host, the booking amount after Aerva’s commission and any co-host share; for a co-host, their share. GST and Aerva’s guest service fee are never part of it. A cancellation coupon is paid by the host (or the co-host who cancels) before the booking is cancelled and is never deducted from a payout by Aerva on its own; any amount you owe Aerva is deducted after TDS and does not reduce it.',
         'As Aerva’s policy, TDS is deducted on every payment from the first rupee, including for individuals and HUFs earning under ₹5,00,000 a year through Aerva. Any TDS deducted counts towards your income tax and can be claimed in your return.',
@@ -535,14 +540,14 @@ window.AERVA_POLICIES = {
         'You are responsible for your own income tax, GST registration and any other taxes on your earnings.'
       ]}
     ]},
-    { id: 'host-privacy', title: 'Host Privacy Standards', summary: 'How hosts and co-hosts must handle guests’ personal information.', sections: [
+    { id: 'host-privacy', audience: 'hosts', title: 'Host Privacy Standards', summary: 'How hosts and co-hosts must handle guests’ personal information.', sections: [
       { title: 'Rules', points: [
         'Use a guest’s information only for their booking and to meet legal duties, such as reporting foreign guests.',
         'Do not share, sell or publish it. Keep ID copies secure and only as long as the law requires.',
         'Do not place cameras or recording devices in bedrooms, bathrooms or any private space. Disclose every device elsewhere on the property.'
       ]}
     ]},
-    { id: 'experience-host-terms', title: 'Additional Terms for Experience Hosts', summary: 'Extra terms for hosts who offer experiences.', sections: [
+    { id: 'experience-host-terms', audience: 'hosts', title: 'Additional Terms for Experience Hosts', summary: 'Extra terms for hosts who offer experiences.', sections: [
       { title: 'Rules', points: [
         'Hold every licence, permit and insurance your experience requires.',
         'Describe the experience accurately, including its duration, group size, age limits, skill or fitness needs, and any risks.',
@@ -591,7 +596,7 @@ window.AERVA_POLICIES = {
         'If Aerva approves a cancellation for a natural disaster or government order, or the host cancels, each person who paid gets their own share as Aerva credit in their own account — usable for new dates, or refunded to their own payment at any time. If Aerva’s check-in promise is not kept, each person is refunded in full to their own payment.',
         'A group that never becomes a booking — the place got booked by someone else first, or the organiser did not pay the rest within 30 minutes of the 2-hour mark — is refunded to everyone in full, service fee included, automatically.'
       ]},
-      { title: 'Co-hosts', points: [
+      { title: 'Co-hosts', audience: 'hosts', points: [
         'The same rules apply when a co-host acts for the host. Within 48 hours of check-in, a co-host pays for the coupon from their own account before cancelling.',
         'Any money between a host and a co-host — this coupon included — is for them to settle between themselves, outside Aerva.'
       ]}
@@ -810,15 +815,15 @@ window.AERVA_POLICIES = {
       ]}
     ]},
     { id: 'accounts', title: 'Deactivating, Removing and Deleting', summary: 'Deactivating listings or hosting, removing co-hosts, and deleting an account.', sections: [
-      { title: 'Deactivating a listing', points: [
+      { title: 'Deactivating a listing', audience: 'hosts', points: [
         'A host can deactivate a listing at any time. It is hidden from search and takes no new bookings. Confirmed bookings go ahead.',
         'A host can reactivate it at any time. Nothing is deleted.'
       ]},
-      { title: 'Deactivating hosting', points: [
+      { title: 'Deactivating hosting', audience: 'hosts', points: [
         'A host can deactivate all hosting at once. Every live listing is deactivated; confirmed bookings go ahead. The account can still be used to book.',
         'Reactivating hosting restores those listings.'
       ]},
-      { title: 'Removing a co-host', points: [
+      { title: 'Removing a co-host', audience: 'hosts', points: [
         'A host can remove a co-host, and a co-host can leave, at any time. Access ends at once. Shares already earned are still paid.'
       ]},
       { title: 'Deleting an account', points: [
@@ -847,7 +852,7 @@ window.AERVA_POLICIES = {
         'Describe accessibility accurately. Do not refuse a guest because of a disability.'
       ]}
     ]},
-    { id: 'experience-standards', title: 'Experience Standards and Requirements', summary: 'The standards every experience on Aerva must meet.', sections: [
+    { id: 'experience-standards', audience: 'hosts', title: 'Experience Standards and Requirements', summary: 'The standards every experience on Aerva must meet.', sections: [
       { title: 'Standards', points: [
         'The host has real knowledge or skill in what the experience offers.',
         'The experience offers something guests could not easily do on their own.',

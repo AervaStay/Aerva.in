@@ -1040,6 +1040,19 @@ module.exports = async (req, res) => {
     }
   }
 
+  // ---- "Did you know?" on the main page (_travel-facts.js) ----
+  // GET ?travelFacts=1 — public: the built-in facts with Admin's edits.
+  if (req.method === 'GET' && req.query.travelFacts === '1') {
+    try {
+      const facts = await require('./_travel-facts').publicList(sql);
+      res.setHeader('Cache-Control', 'public, max-age=900');
+      return res.status(200).json({ facts });
+    } catch (err) {
+      console.error('travel facts failed:', err && err.message);
+      return res.status(200).json({ facts: [] });   // a side section must never break the page
+    }
+  }
+
   // ---- Pages for search engines (_seo.js) ----
   // GET ?seo=stay&slug=… · ?seo=city&city=… · ?seo=sitemap — reached through
   // the clean addresses in vercel.json (/stays/…, /stays-in/…, /sitemap.xml).

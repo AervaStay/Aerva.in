@@ -42,35 +42,44 @@ const MAX_OPEN_REQUESTS = 5;
 
 // ---------------------------------------------------------------- what the assistant knows
 
-let policiesText = null;
-function loadPolicies() {
-  if (policiesText !== null) return policiesText;
+// Two versions: everything (hosts and co-hosts, and the team), and the guest
+// one without hosting policies — documents and sections marked audience
+// 'hosts', and the hosting help topics (owner, 24 Nov 2026: hosting policies
+// "should remain hidden" from guests, "always").
+const policiesTextFor = {};
+function loadPolicies(forHosts = true) {
+  const k = forHosts ? 'hosts' : 'guests';
+  if (policiesTextFor[k] !== undefined) return policiesTextFor[k];
+  let policiesText = '';
   const tries = [path.join(process.cwd(), 'aerva-policies.js'), path.join(__dirname, '..', 'aerva-policies.js')];
   const file = tries.find(f => { try { return fs.statSync(f).isFile(); } catch (e) { return false; } });
-  if (!file) { policiesText = ''; return policiesText; }
+  if (!file) { policiesTextFor[k] = ''; return ''; }
   try {
     const box = { window: {} };
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), box, { timeout: 1000 });
     const P = box.window.AERVA_POLICIES || {};
     const out = [];
     const sec = (s) => `### ${s.title}\n` + (s.points || []).map(p => `- ${p}`).join('\n');
-    (P.documents || []).forEach(d => {
-      out.push(`## Policy: ${d.title} (link: ${SITE}/index.html?view=policies&doc=${d.id})\n${d.summary || ''}\n` + (d.sections || []).map(sec).join('\n'));
+    const shown = (x) => forHosts || !x || x.audience !== 'hosts';
+    (P.documents || []).filter(shown).forEach(d => {
+      out.push(`## Policy: ${d.title} (link: ${SITE}/index.html?view=policies&doc=${d.id})\n${d.summary || ''}\n` + (d.sections || []).filter(shown).map(sec).join('\n'));
     });
     const S = P.support || {};
     if (S.intro) out.push(`## Resolution Center\n${S.intro}`);
     if (S.emergency) out.push(`Emergency: ${S.emergency}`);
     (S.commitments || []).forEach(c => out.push(`Commitment — ${c.title}: ${c.text}`));
     (S.process || []).forEach(p => out.push(`How a request works — ${p.title}: ${p.text}`));
-    (S.topics || []).forEach(t => {
+    (S.topics || []).filter(t => forHosts || t.group !== 'host').forEach(t => {
       out.push(`## Help topic: ${t.title} (for ${t.group}; link: ${SITE}/index.html?view=help&topic=${t.id})\n${t.summary || ''}\n` + (t.sections || []).map(sec).join('\n'));
     });
     if (S.badges) out.push('## Badges\n' + JSON.stringify(S.badges).slice(0, 4000));
     policiesText = out.join('\n\n');
+    if (!forHosts) policiesText += '\n\n(This person is not a host or co-host. Hosting policies are not shown to them: do not describe the Host Agreement or rules that apply only to hosts and co-hosts — commission, payouts, TDS, hosting limits. If they ask, say those are shown to hosts in their account.)';
   } catch (err) {
     console.error('policies not loaded for the assistant:', err.message);
     policiesText = '';
   }
+  policiesTextFor[k] = policiesText;
   return policiesText;
 }
 
@@ -165,7 +174,9 @@ async function personContext(sql, guestId) {
     hosting.length ? 'Upcoming and recent bookings at their listings:\n' + hosting.map(b => `- Booking ${b.id}${b.code ? ' (' + b.code + ')' : ''}: ${b.suite_name}, ${day(b.arrival)} to ${day(b.departure)}, ${b.status}, host payout ${inr(b.payout_amount)}`).join('\n') : '',
     requests.length ? 'Their support requests:\n' + requests.map(r => `- ${r.ref}: ${r.subject} — ${support.STATUS_LABELS[r.status] || r.status}`).join('\n') : ''
   ].filter(Boolean);
-  return { me, text: lines.join('\n\n') };
+  let isCohost = false;
+  try { isCohost = (await sql`SELECT 1 FROM cohosts WHERE cohost_guest_id = ${guestId} AND status = 'active' LIMIT 1`).length > 0; } catch (e) { isCohost = false; }
+  return { me, text: lines.join('\n\n'), seesHostPolicies: !!me.host_id || isCohost };
 }
 
 // ---------------------------------------------------------------- the model
@@ -182,8 +193,8 @@ async function personContext(sql, guestId) {
 // can be rejected — so the marker is only set when there is something worth
 // caching.
 const CACHE_MIN_CHARS = 8000;
-const policyBlock = () => {
-  const text = 'AERVA POLICIES AND HELP TOPICS (the only rules you may state):\n\n' + loadPolicies();
+const policyBlock = (forHosts = true) => {
+  const text = 'AERVA POLICIES AND HELP TOPICS (the only rules you may state):\n\n' + loadPolicies(forHosts);
   return text.length >= CACHE_MIN_CHARS
     ? { type: 'text', text, cache_control: { type: 'ephemeral' } }
     : { type: 'text', text };
@@ -563,7 +574,7 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
     });
     while (messages.length && messages[0].role !== 'user') messages.shift();
     const system = [
-      policyBlock(),
+      policyBlock(ctx.seesHostPolicies),
       { type: 'text', text: RULES() },
       { type: 'text', text: 'THE PERSON YOU ARE HELPING (their own data — never reveal anyone else\'s):\n\n' + ctx.text }
     ];
@@ -740,13 +751,14 @@ async function suggestReplies(sql, ticketId, by = null) {
     const who = m.sender === 'user' ? 'Customer' : m.sender === 'system' ? 'System' : (m.internal ? 'Internal note (team only)' : 'Aerva Support');
     return `${who}: ${String(m.body).slice(0, 3000)}`;
   });
-  let person = '';
-  try { if (t.guest_id) person = (await personContext(sql, t.guest_id)).text; } catch (e) { person = ''; }
+  let person = '', personHost = false;
+  try { if (t.guest_id) { const pc = await personContext(sql, t.guest_id); person = pc.text; personHost = pc.seesHostPolicies; } } catch (e) { person = ''; }
   // Cached policy block first, so this shares the cache entry the guest
   // assistant warms. It used to send a 60,000-character slice of the
   // policies fresh on every click, which was the whole cost of a suggestion.
   const system = [
-    policyBlock(),
+    // Replies the team sends a guest must not quote hosting policies either.
+    policyBlock(personHost || !t.guest_id),
     { type: 'text', text: SUGGEST_RULES() + '\n\n# The customer\n' + (person || 'Account details unavailable.') }
   ];
   const user = `Request ${t.ref} — ${t.subject} (category: ${t.category}, status: ${t.status}).\n\nConversation so far, oldest first:\n${lines.join('\n\n') || '(no messages yet)'}\n\nWrite the three suggested replies now.`;

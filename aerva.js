@@ -4455,6 +4455,7 @@
     let favs = getFavoriteIds();
     const isFav = favs.includes(id);
     favs = isFav ? favs.filter(f => f !== id) : [...favs, id];
+    if(!isFav){ try{ guideMark('save'); }catch(e){} }
     safeStorage.set(accountKey(FAVORITES_KEY), JSON.stringify(favs));
     paintFavHearts(id, !isFav);
     saveFavoriteToAccount(id, !isFav);
@@ -5941,6 +5942,7 @@
           ? `<div class="suite-near" data-extra-guest-note>Price for ${extraGuestTermsOf(listing).included} guest${extraGuestTermsOf(listing).included === 1 ? '' : 's'} · extra guest charges apply</div>` : ''}
         ${distanceHtml ? `<div class="suite-near">${distanceHtml}</div>` : ''}
         ${cancelRateCardHtml(listing)}
+        ${(listing.listing_type || 'stay') !== 'experience' ? cmpTickHtml(listing) : ''}
       </div>
     `;
     const favBtn = card.querySelector('.fav-heart');
@@ -6003,6 +6005,7 @@
     const next = owner ? String(owner) : 'anon';
     if(next === storageOwner) return;
     storageOwner = next;
+    try{ cmpReload(); }catch(e){}
     // Everything on screen at this moment belongs to the previous
     // identity — the viewed row, the saved hearts, the search history.
     try{ renderRecentlyViewedRow(); }catch(e){}
@@ -6727,6 +6730,572 @@
     });
   })();
 
+  // =====================================================================
+  // COMPARE STAYS (owner, 24 Nov 2026: "Guest can select max 3 listings and
+  // then can compare"; design A, the side-by-side table). A "Compare" tick
+  // on every home card, a tray at the bottom that holds 3, and a full page
+  // where the rows line up. Kept for this visit only (per account), like
+  // the rest of what a person does on the site.
+  // =====================================================================
+  const CMP_MAX = 3;
+  let cmpIds = [];
+  const cmpKey = () => 'aerva_compare:' + storageOwner;
+  try{ cmpIds = JSON.parse(sessionStorage.getItem(cmpKey()) || '[]').map(String).slice(0, CMP_MAX); }catch(e){ cmpIds = []; }
+  function cmpReload(){ try{ cmpIds = JSON.parse(sessionStorage.getItem(cmpKey()) || '[]').map(String).slice(0, CMP_MAX); }catch(e){ cmpIds = []; } cmpPaint(); cmpDrawTray(); }
+  function cmpSave(){ try{ sessionStorage.setItem(cmpKey(), JSON.stringify(cmpIds)); }catch(e){} }
+  const cmpListing = (id) => approvedListings.find(l => String(l.id) === String(id));
+  function cmpTickHtml(listing){
+    const on = cmpIds.includes(String(listing.id));
+    return `<button type="button" class="cmp-tick${on ? ' is-on' : ''}" data-cmp="${listing.id}" aria-pressed="${on}"><span class="cmp-box" aria-hidden="true"></span>Compare</button>`;
+  }
+  function cmpToggle(id){
+    id = String(id);
+    if(cmpIds.includes(id)) cmpIds = cmpIds.filter(x => x !== id);
+    else if(cmpIds.length >= CMP_MAX){ cmpDrawTray(`You can compare ${CMP_MAX} homes at a time. Remove one to add this.`); return; }
+    else cmpIds.push(id);
+    cmpSave(); cmpPaint(); cmpDrawTray();
+  }
+  function cmpPaint(){
+    document.querySelectorAll('.cmp-tick[data-cmp]').forEach(b => {
+      const on = cmpIds.includes(String(b.dataset.cmp));
+      b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  function cmpDrawTray(note){
+    cmpIds = cmpIds.filter(id => !approvedListings.length || cmpListing(id));
+    let tray = document.getElementById('cmpTray');
+    if(!cmpIds.length){ if(tray) tray.remove(); document.body.classList.remove('has-cmp-tray'); return; }
+    if(!tray){
+      tray = document.createElement('div'); tray.id = 'cmpTray'; tray.className = 'cmp-tray'; tray.setAttribute('role', 'region'); tray.setAttribute('aria-label', 'Homes to compare');
+      document.body.appendChild(tray);
+      tray.addEventListener('click', (e) => {
+        const rm = e.target.closest('[data-cmp-rm]'); if(rm){ cmpToggle(rm.dataset.cmpRm); return; }
+        if(e.target.closest('[data-cmp-clear]')){ cmpIds = []; cmpSave(); cmpPaint(); cmpDrawTray(); return; }
+        if(e.target.closest('[data-cmp-go]')) openCompare();
+      });
+    }
+    document.body.classList.add('has-cmp-tray');
+    const slots = [];
+    for(let i = 0; i < CMP_MAX; i++){
+      const l = cmpListing(cmpIds[i]);
+      const ph = l && spPhoto(l);
+      slots.push(l ? `<button type="button" class="cmp-slot" data-cmp-rm="${l.id}" title="Remove ${escapeMessageHtml(l.property_name || '')}" aria-label="Remove ${escapeMessageHtml(l.property_name || 'home')}">
+          ${ph ? `<img src="${escapeMessageHtml(ph)}" alt="" onerror="this.remove()">` : ''}<span class="cmp-slot-l">${escapeMessageHtml((l.property_name || '?').charAt(0))}</span><i aria-hidden="true">×</i></button>`
+        : '<span class="cmp-slot is-empty" aria-hidden="true">+</span>');
+    }
+    const n = cmpIds.length;
+    tray.innerHTML = `<div class="cmp-tray-in">
+        <div class="cmp-slots">${slots.join('')}</div>
+        <div class="cmp-tray-text">${note ? `<span class="cmp-note">${escapeMessageHtml(note)}</span>` : `<strong>${n} of ${CMP_MAX}</strong> <span>${n < 2 ? 'Pick one more to compare' : 'ready to compare'}</span>`}</div>
+        <button type="button" class="cmp-clear" data-cmp-clear>Clear</button>
+        <button type="button" class="cmp-go" data-cmp-go ${n < 2 ? 'disabled' : ''}>Compare${n >= 2 ? ' ' + n : ''}</button>
+      </div>`;
+  }
+  // What the rows say. Everything comes from the listing as the guest
+  // would see it on its own page; nothing is worked out that is not there.
+  const cmpHas = (l, re) => (Array.isArray(l.amenities) ? l.amenities : []).concat(Array.isArray(l.services) ? l.services : []).some(a => re.test(String(a)));
+  const cmpMaxGuests = (l) => { const nums = String(l.max_guests || '').match(/\d+/g); return nums ? Math.max(...nums.map(Number)) : 0; };
+  function openCompare(){
+    const homes = cmpIds.map(cmpListing).filter(Boolean);
+    if(homes.length < 2) return;
+    guideMark('compare');
+    const nights = (searchArrivalDate && searchDepartureDate) ? Math.round((new Date(searchDepartureDate) - new Date(searchArrivalDate)) / 864e5) : 0;
+    const nice = (t) => { const v = String(t || '').trim(); if(!v) return '—'; if(/[ap]\.?m/i.test(v)) return v; const m = v.match(/^(\d{1,2}):(\d{2})/); if(!m) return v; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
+    const best = (vals, pick) => { const ok = vals.filter(v => v != null && !isNaN(v)); if(ok.length < 2) return null; const b = pick === 'min' ? Math.min(...ok) : Math.max(...ok); return ok.filter(v => v === b).length === ok.length ? null : b; };
+    const rate = homes.map(l => Number(l.nightly_rate) || null);
+    const cap = homes.map(l => cmpMaxGuests(l) || null);
+    const rat = homes.map(l => (Number(l.review_count) > 0 && l.rating != null) ? Number(l.rating) : null);
+    const bRate = best(rate, 'min'), bCap = best(cap, 'max'), bRat = best(rat, 'max');
+    const tag = (t) => ` <span class="cmp-best">${t}</span>`;
+    const yes = '<span class="cmp-yes" aria-label="Yes">✓</span>', no = '<span class="cmp-no" aria-label="No">—</span>';
+    const km = (l) => {
+      if(!(guestLocation && l.latitude && l.longitude)) return null;
+      return Math.round(haversineDistanceKm(guestLocation.lat, guestLocation.lng, Number(l.latitude), Number(l.longitude)));
+    };
+    const rows = [
+      ['Price a night', homes.map((l, i) => rate[i] ? fmtGuest(rate[i]) + (rate[i] === bRate ? tag('Lowest') : '') : 'On request')],
+      nights > 0 ? [`${nights} night${nights === 1 ? '' : 's'} at that rate`, homes.map((l, i) => rate[i] ? fmtGuest(rate[i] * nights) : '—'), 'Before taxes, fees and any extra-guest charge'] : null,
+      ['Where', homes.map(l => escapeMessageHtml([formatCityArea(l)].filter(Boolean).join(', ') || '—'))],
+      guestLocation ? ['From you', homes.map(l => { const k = km(l); return k == null ? '—' : (k < 1 ? 'Under 1 km' : k + ' km'); })] : null,
+      ['Type', homes.map(l => escapeMessageHtml(l.property_type || '—'))],
+      ['Sleeps', homes.map((l, i) => cap[i] ? String(cap[i]) + (cap[i] === bCap ? tag('Most space') : '') : '—')],
+      ['Bedrooms', homes.map(l => Number(l.bedrooms) >= 1 ? String(Number(l.bedrooms)) : '—')],
+      ['Rating', homes.map((l, i) => rat[i] != null ? `★ ${rat[i].toFixed(1)} <span class="cmp-sub">(${Number(l.review_count)})</span>` + (rat[i] === bRat ? tag('Top rated') : '') : 'New to Aerva')],
+      ['Wi-Fi', homes.map(l => cmpHas(l, /wi-?fi|internet/i) ? yes : no)],
+      ['Kitchen', homes.map(l => cmpHas(l, /kitchen/i) ? yes : no)],
+      ['Air conditioning', homes.map(l => cmpHas(l, /air ?condition|\bac\b/i) ? yes : no)],
+      ['Pool', homes.map(l => cmpHas(l, /pool/i) ? yes : no)],
+      ['Parking', homes.map(l => cmpHas(l, /parking/i) ? yes : no)],
+      ['Pets', homes.map(l => l.pet_friendly ? (Number(l.pet_fee) > 0 ? `Allowed · ${fmtGuest(Number(l.pet_fee))}` : 'Allowed') : 'Not allowed')],
+      ['Check-in / out', homes.map(l => `${nice(l.check_in_time)} / ${nice(l.check_out_time)}`)],
+      ['Refund policy', homes.map(l => String(l.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm' : 'Flexible')],
+      ['Security deposit', homes.map(l => Number(l.security_deposit) > 0 ? fmtGuest(Number(l.security_deposit)) + ' <span class="cmp-sub">refundable</span>' : 'None')],
+      ['Host cancellations', homes.map(l => l.host_cancel_rate == null ? '—' : Number(l.host_cancel_rate) + '%')]
+    ].filter(Boolean);
+    let view = document.getElementById('cmpView');
+    if(!view){
+      view = document.createElement('div'); view.id = 'cmpView'; view.className = 'cmp-view'; view.setAttribute('role', 'dialog'); view.setAttribute('aria-modal', 'true'); view.setAttribute('aria-label', 'Compare stays');
+      document.body.appendChild(view);
+      view.addEventListener('click', (e) => {
+        if(e.target.closest('[data-cmp-close]')){ closeCompare(); return; }
+        const rm = e.target.closest('[data-cmp-drop]');
+        if(rm){ cmpToggle(rm.dataset.cmpDrop); if(cmpIds.length >= 2) openCompare(); else closeCompare(); return; }
+        const open = e.target.closest('[data-cmp-open]');
+        if(open){ closeCompare(); openListingDetail(open.dataset.cmpOpen); }
+      });
+      document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && document.getElementById('cmpView') && !document.getElementById('cmpView').hidden) closeCompare(); });
+    }
+    view.innerHTML = `<div class="cmp-head"><h2>Compare stays</h2><button type="button" class="cmp-x" data-cmp-close aria-label="Close">Close ✕</button></div>
+      <div class="cmp-scroll"><table class="cmp-table" style="--cmp-n:${homes.length}">
+        <thead><tr><th scope="col"><span class="sr-only">Detail</span></th>${homes.map(l => {
+          const ph = spPhoto(l);
+          return `<th scope="col"><div class="cmp-home">
+            ${ph ? `<img src="${escapeMessageHtml(ph)}" alt="" onerror="this.outerHTML='<div class=&quot;cmp-ph&quot;>${escapeMessageHtml((l.property_name || '?').charAt(0)).replace(/'/g, '')}</div>'">` : `<div class="cmp-ph">${escapeMessageHtml((l.property_name || '?').charAt(0))}</div>`}
+            <strong>${escapeMessageHtml(l.property_name || '')}</strong>
+            <button type="button" class="cmp-drop" data-cmp-drop="${l.id}">Remove</button></div></th>`;
+        }).join('')}</tr></thead>
+        <tbody>${rows.map(([k, vals, hint]) => `<tr><th scope="row">${k}${hint ? `<span class="cmp-hint">${hint}</span>` : ''}</th>${vals.map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}
+          <tr class="cmp-actions"><th scope="row"></th>${homes.map(l => `<td><button type="button" class="cmp-book" data-cmp-open="${l.id}">${nights > 0 ? 'See dates &amp; book' : 'See this home'}</button></td>`).join('')}</tr>
+        </tbody></table></div>`;
+    view.hidden = false;
+    document.body.classList.add('cmp-open');
+    view.scrollTop = 0;
+  }
+  function closeCompare(){
+    const v = document.getElementById('cmpView'); if(v) v.hidden = true;
+    document.body.classList.remove('cmp-open');
+  }
+  // One listener for every card, wherever it is drawn.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.cmp-tick[data-cmp]');
+    if(!b) return;
+    e.preventDefault(); e.stopPropagation();
+    cmpToggle(b.dataset.cmp);
+  }, true);
+
+  // =====================================================================
+  // FIRST-VISIT TOUR + THE GUIDE (owner, 24 Nov 2026: "when the guest is
+  // visiting first time, they should be given a tour and how to perform
+  // actions"; design C). Three stops on the first visit, then a "?" button
+  // that opens a short guide: things to try (each ticks itself once done)
+  // and how-tos. Remembered on this device; "Take the tour again" in the
+  // guide replays it.
+  // =====================================================================
+  const TOUR_KEY = 'aerva_tour_done', GUIDE_KEY = 'aerva_guide_done';
+  function guideDone(){ try{ return JSON.parse(localStorage.getItem(GUIDE_KEY) || '{}') || {}; }catch(e){ return {}; } }
+  function guideMark(k){
+    const d = guideDone(); if(d[k]) return;
+    d[k] = 1; try{ localStorage.setItem(GUIDE_KEY, JSON.stringify(d)); }catch(e){}
+    const sheet = document.getElementById('guideSheet'); if(sheet && !sheet.hidden) drawGuide();
+  }
+  const GUIDE_ITEMS = [
+    { k: 'search', t: 'Search a place and dates', go: () => { closeGuide(); const c = document.getElementById('searchCity'); const bar = document.getElementById('searchBar'); if(bar) bar.scrollIntoView({ behavior: 'smooth', block: 'center' }); if(c) setTimeout(() => c.focus(), 350); } },
+    { k: 'save', t: 'Save a home to your wishlist', go: () => { closeGuide(); runTour(['card']); } },
+    { k: 'compare', t: 'Compare up to 3 homes', go: () => { closeGuide(); runTour(['compare']); } },
+    { k: 'map', t: 'Find homes on the map', go: () => { closeGuide(); const m = document.getElementById('mapRoom'); if(m && !m.hidden){ m.scrollIntoView({ behavior: 'smooth', block: 'start' }); guideMark('map'); } else { const s = document.getElementById('searchBar'); if(s) s.scrollIntoView({ behavior: 'smooth', block: 'center' }); } } },
+    { k: 'account', t: 'Sign in or create your account', go: () => { window.location.href = 'guest-login.html?next=' + encodeURIComponent(location.pathname.replace(/^\//, '') + location.search); } }
+  ];
+  const GUIDE_HOWTO = [
+    ['How booking works', 'Pick your dates on a home, check the total (taxes and fees included) and pay. Your confirmation code arrives straight away.'],
+    ['Pay as a group', 'At checkout choose “Split with friends”. Everyone pays their share from a link; the home is booked once the full amount is in.'],
+    ['Message your host', 'Once booked, open Messages from the top of the page. Your host answers there.'],
+    ['Change or cancel', 'Open My Bookings and choose the booking. Requests go to the host; refunds follow the home’s refund policy.'],
+    ['Get help', 'Help & Support answers most questions straight away, and a person takes over whenever you need one.']
+  ];
+  function ensureGuideButton(){
+    if(document.getElementById('guideBtn')) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'guideBtn'; b.className = 'guide-btn'; b.setAttribute('aria-label', 'Guide: how Aerva works'); b.textContent = '?';
+    b.addEventListener('click', () => { const s = document.getElementById('guideSheet'); if(s && !s.hidden) closeGuide(); else openGuide(); });
+    document.body.appendChild(b);
+  }
+  function drawGuide(){
+    const s = document.getElementById('guideSheet'); if(!s) return;
+    const done = guideDone();
+    if(storageOwner !== 'anon') done.account = 1;
+    const n = GUIDE_ITEMS.filter(i => done[i.k]).length;
+    s.innerHTML = `<div class="guide-head"><div><h3>Getting around Aerva</h3><span>${n} of ${GUIDE_ITEMS.length} done</span></div><button type="button" class="guide-x" data-guide-close aria-label="Close">✕</button></div>
+      <div class="guide-bar"><i style="width:${Math.round(n / GUIDE_ITEMS.length * 100)}%"></i></div>
+      <ul class="guide-list">${GUIDE_ITEMS.map((it, i) => `<li class="${done[it.k] ? 'is-done' : ''}"><span class="guide-dot" aria-hidden="true">${done[it.k] ? '✓' : i + 1}</span><span class="guide-t">${it.t}</span>
+        ${done[it.k] ? '<span class="guide-ok">Done</span>' : `<button type="button" class="guide-show" data-guide-go="${i}">Show me</button>`}</li>`).join('')}</ul>
+      <div class="guide-how">${GUIDE_HOWTO.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
+      <div class="guide-foot"><button type="button" class="guide-show" data-guide-tour>Take the tour again</button><a href="index.html?view=help">Help &amp; Support</a></div>`;
+  }
+  function openGuide(){
+    let s = document.getElementById('guideSheet');
+    if(!s){
+      s = document.createElement('div'); s.id = 'guideSheet'; s.className = 'guide-sheet'; s.setAttribute('role', 'dialog'); s.setAttribute('aria-label', 'Getting around Aerva');
+      document.body.appendChild(s);
+      s.addEventListener('click', (e) => {
+        if(e.target.closest('[data-guide-close]')){ closeGuide(); return; }
+        if(e.target.closest('[data-guide-tour]')){ closeGuide(); runTour(); return; }
+        const g = e.target.closest('[data-guide-go]'); if(g) GUIDE_ITEMS[Number(g.dataset.guideGo)].go();
+      });
+    }
+    drawGuide(); s.hidden = false;
+  }
+  function closeGuide(){ const s = document.getElementById('guideSheet'); if(s) s.hidden = true; }
+
+  // The spotlight: the page dims, one thing is lit, a short note sits by it.
+  const TOUR_STOPS = {
+    search: { el: () => document.getElementById('searchBar'), t: 'Start with a place', b: 'Type a city or area, pick your dates and how many are coming. Homes then show what your stay costs.' },
+    card: { el: () => document.querySelector('#suitesContainer .suite-card'), t: 'Open, save or check dates', b: 'Tap a home to see it all. The heart saves it to your wishlist; “Check availability” shows free dates without leaving the list.' },
+    compare: { el: () => document.querySelector('#suitesContainer .suite-card .cmp-tick') || document.querySelector('.cmp-tick'), t: 'Compare up to 3', b: 'Tick “Compare” on two or three homes, then press Compare at the bottom to see them side by side.' },
+    guide: { el: () => document.getElementById('guideBtn'), t: 'Help is always here', b: 'Tap ? any time for this guide: how to book, pay as a group, message a host or cancel.' }
+  };
+  let tourState = null;
+  function runTour(stops){
+    stops = (stops || ['search', 'card', 'guide']).filter(k => { const el = TOUR_STOPS[k].el(); return el && el.getClientRects().length; });
+    if(!stops.length) return;
+    endTour(true);
+    tourState = { stops, i: 0 };
+    const ov = document.createElement('div'); ov.id = 'tourLayer'; ov.className = 'tour-layer';
+    ov.innerHTML = '<div class="tour-hole"></div><div class="tour-tip" role="dialog" aria-live="polite"></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', (e) => {
+      if(e.target.closest('[data-tour-next]')){ tourState.i++; if(tourState.i >= tourState.stops.length) endTour(); else tourShow(); return; }
+      if(e.target.closest('[data-tour-back]')){ tourState.i = Math.max(0, tourState.i - 1); tourShow(); return; }
+      if(e.target.closest('[data-tour-skip]')) endTour();
+    });
+    window.addEventListener('resize', tourPlace); window.addEventListener('scroll', tourPlace, { passive: true });
+    tourState.timer = setInterval(tourPlace, 300);
+    tourShow();
+  }
+  function tourShow(){
+    if(!tourState) return;
+    const k = tourState.stops[tourState.i], stop = TOUR_STOPS[k], el = stop.el();
+    if(!el){ endTour(); return; }
+    const fixed = getComputedStyle(el).position === 'fixed';
+    if(!fixed){ const rr = el.getBoundingClientRect(); el.scrollIntoView({ behavior: 'instant', block: rr.height > window.innerHeight * 0.55 ? 'start' : 'center' }); if(rr.height > window.innerHeight * 0.55) window.scrollBy({ top: -110, behavior: 'instant' }); }
+    const last = tourState.i === tourState.stops.length - 1, many = tourState.stops.length > 1;
+    document.querySelector('#tourLayer .tour-tip').innerHTML = `${many ? `<span class="tour-step">${tourState.i + 1} of ${tourState.stops.length}</span>` : ''}
+      <h4>${stop.t}</h4><p>${stop.b}</p>
+      <div class="tour-foot">${tourState.i > 0 ? '<button type="button" class="tour-link" data-tour-back>Back</button>' : (last ? '<span></span>' : '<button type="button" class="tour-link" data-tour-skip>Skip tour</button>')}
+        <button type="button" class="tour-next" data-tour-next>${last ? 'Got it' : 'Next'}</button></div>`;
+    tourPlace();
+    const nb = document.querySelector('#tourLayer [data-tour-next]'); if(nb) nb.focus({ preventScroll: true });
+  }
+  function tourPlace(){
+    if(!tourState) return;
+    const el = TOUR_STOPS[tourState.stops[tourState.i]].el(); if(!el) return;
+    const r = el.getBoundingClientRect(), pad = 8, gap = 14;
+    const hole = document.querySelector('#tourLayer .tour-hole'), tip = document.querySelector('#tourLayer .tour-tip');
+    if(!hole || !tip) return;
+    Object.assign(hole.style, { left: (r.left - pad) + 'px', top: (r.top - pad) + 'px', width: (r.width + pad * 2) + 'px', height: (r.height + pad * 2) + 'px',
+      borderRadius: el.id === 'guideBtn' ? '50%' : '14px' });
+    const vw = window.innerWidth, vh = window.innerHeight, tw = Math.min(320, vw - 24);
+    tip.style.width = tw + 'px';
+    const th = tip.offsetHeight || 170;
+    // Below, above, right, left — the first place the note fits without
+    // covering what it points at; else the bottom of the screen.
+    const clampX = (x) => Math.min(Math.max(12, x), vw - tw - 12), clampY = (y) => Math.min(Math.max(12, y), vh - th - 12);
+    let top, left;
+    if(r.bottom + pad + gap + th <= vh - 12){ top = r.bottom + pad + gap; left = clampX(r.left); }
+    else if(r.top - pad - gap - th >= 12){ top = r.top - pad - gap - th; left = clampX(r.left); }
+    else if(r.right + pad + gap + tw <= vw - 12){ left = r.right + pad + gap; top = clampY(r.top); }
+    else if(r.left - pad - gap - tw >= 12){ left = r.left - pad - gap - tw; top = clampY(r.top); }
+    else { left = clampX((vw - tw) / 2); top = vh - th - 16; }
+    tip.style.top = top + 'px'; tip.style.left = left + 'px';
+  }
+  function endTour(silent){
+    const ov = document.getElementById('tourLayer'); if(ov) ov.remove();
+    if(tourState && tourState.timer) clearInterval(tourState.timer);
+    window.removeEventListener('resize', tourPlace); window.removeEventListener('scroll', tourPlace);
+    if(tourState && !silent){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} }
+    tourState = null;
+  }
+  // First visit: the plain home page, once the homes are on screen and
+  // nothing else (a sign-in prompt, a listing) is open.
+  function maybeStartTour(){
+    ensureGuideButton();
+    let seen = false; try{ seen = localStorage.getItem(TOUR_KEY) === '1'; }catch(e){ seen = true; }   // no storage: never nag
+    if(seen || maybeStartTour.started) return;
+    if(new URLSearchParams(location.search).get('view')) return;
+    maybeStartTour.started = true;
+    let tries = 0;
+    const tick = () => {
+      tries++;
+      const busy = document.body.classList.contains('cmp-open') || document.querySelector('.listing-modal.open, .listing-modal-overlay.open, #agvProfilePrompt, .agv-overlay, .modal-overlay.open')
+        || (document.getElementById('listingFullPage') && document.getElementById('listingFullPage').offsetParent);
+      const ready = document.querySelector('#suitesContainer .suite-card');
+      if(!busy && ready && window.scrollY < 400){ runTour(); return; }
+      if(tries < 20) setTimeout(tick, 1500); else maybeStartTour.started = false;
+    };
+    setTimeout(tick, 2500);
+  }
+
+  // =====================================================================
+  // PICKED FOR YOU (owner, 24 Nov 2026: "Analyse the behaviour of the guest
+  // and recommend places, experience and packages"; experiences and tour
+  // packages "listed by host or partners"). Signed in only — logged out the
+  // site is strictly fresh. Read from what this person did here: places
+  // they searched, homes and experiences they opened or saved. Each card
+  // says why it is there.
+  //   Places      — towns with Aerva homes or experiences near what they
+  //                 looked at (not the very place they searched).
+  //   Experiences — hosts' and partners' experiences near those places, or
+  //                 in a category they opened before.
+  //   Packages    — experiences listed in the "Tour Package" category.
+  // =====================================================================
+  const FY_NEAR_KM = 300;
+  let fyTab = null;
+  const fyNorm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+  const isPackage = (e) => /tour package/i.test(String(e.experience_category || ''));
+  const fyCity = (x) => String((x && (x.city || x.hosting_city)) || '').split(',')[0].trim();
+  function fyCoords(x){
+    if(!x) return null;
+    if(x.latitude && x.longitude) return { lat: Number(x.latitude), lng: Number(x.longitude) };
+    if(x.hosting_listing_id){ const h = approvedListings.find(l => String(l.id) === String(x.hosting_listing_id)); if(h && h.latitude && h.longitude) return { lat: Number(h.latitude), lng: Number(h.longitude) }; }
+    return null;
+  }
+  function fySignals(){
+    if(storageOwner === 'anon') return null;
+    const pts = [], cats = {}, seenIds = new Set();
+    getRecentSearches().forEach((s, i) => {
+      const w = Math.max(1, 3 - i * 0.4);
+      let c = (s.lat && s.lng) ? { lat: Number(s.lat), lng: Number(s.lng) } : null;
+      if(!c){ const hit = approvedListings.find(l => fyNorm(l.city) === fyNorm(s.text)) || approvedExperiences.find(e => fyNorm(fyCity(e)) === fyNorm(s.text)); c = fyCoords(hit); }
+      const label = String(s.text).split(',')[0].trim();
+      if(c) pts.push({ ...c, w, label, why: 'search' });
+    });
+    let viewed = [];
+    try{ viewed = JSON.parse(safeStorage.get(recentlyViewedKey())) || []; }catch(e){}
+    viewed.slice(0, 12).forEach((v, i) => {
+      const item = v.type === 'experience' ? experiencesById[v.id] : approvedListings.find(l => String(l.id) === String(v.id));
+      if(!item) return;
+      seenIds.add(v.type + ':' + v.id);
+      if(v.type === 'experience' && item.experience_category) cats[item.experience_category] = (cats[item.experience_category] || 0) + 1;
+      const c = fyCoords(item); if(c) pts.push({ ...c, w: Math.max(0.6, 2 - i * 0.15), label: fyCity(item) || item.property_name || '', why: 'viewed' });
+    });
+    getFavoriteIds().forEach(id => {
+      const l = approvedListings.find(x => String(x.id) === String(id));
+      const c = fyCoords(l); if(c) pts.push({ ...c, w: 1.5, label: (l.city || '').split(',')[0], why: 'saved' });
+    });
+    if(!pts.length && !Object.keys(cats).length) return null;
+    return { pts, cats, seenIds };
+  }
+  // The strongest nearby signal for something at c, and how it scores.
+  function fyNearest(sig, c, minKm){
+    let best = null;
+    for(const p of sig.pts){
+      const d = haversineDistanceKm(p.lat, p.lng, c.lat, c.lng);
+      if(d > FY_NEAR_KM || d < (minKm || 0)) continue;
+      const s = p.w * (1 - (d / FY_NEAR_KM) * 0.7);
+      if(!best || s > best.s) best = { s, d, p };
+    }
+    return best;
+  }
+  const fyWhy = (n) => {
+    if(!n) return '';
+    const what = n.p.why === 'search' ? 'you searched' : n.p.why === 'saved' ? 'a home you saved' : 'where you looked';
+    return n.d < 15 ? (n.p.why === 'search' ? `You searched ${n.p.label}` : `In ${n.p.label}, ${what}`) : `${Math.round(n.d)} km from ${n.p.label}, ${what}`;
+  };
+  function fyBuild(sig){
+    // Places: towns where Aerva has something, near — but not at — what they looked at.
+    const towns = {};
+    const add = (x, kind) => {
+      const name = fyCity(x); const c = fyCoords(x);
+      if(!name || !c) return;
+      const k = fyNorm(name); const t = towns[k] || (towns[k] = { name, lat: 0, lng: 0, n: 0, stays: 0, exps: 0, photo: null });
+      t.lat += c.lat; t.lng += c.lng; t.n++; if(kind === 'stay') t.stays++; else t.exps++;
+      if(!t.photo) t.photo = spPhoto(x);
+    };
+    approvedListings.forEach(l => add(l, 'stay')); approvedExperiences.forEach(e => add(e, 'exp'));
+    const searched = new Set(sig.pts.filter(p => p.why === 'search').map(p => fyNorm(p.label)));
+    const places = Object.values(towns).map(t => ({ ...t, lat: t.lat / t.n, lng: t.lng / t.n }))
+      .filter(t => !searched.has(fyNorm(t.name)))
+      .map(t => ({ t, n: fyNearest(sig, t, 10) })).filter(x => x.n)
+      .sort((a, b) => b.n.s - a.n.s).slice(0, 8)
+      .map(({ t, n }) => ({ kind: 'place', id: t.name, title: t.name, sub: [t.stays ? `${t.stays} stay${t.stays === 1 ? '' : 's'}` : '', t.exps ? `${t.exps} experience${t.exps === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), photo: t.photo, why: fyWhy(n) }));
+    const expCards = (pool) => pool.filter(e => !sig.seenIds.has('experience:' + e.id)).map(e => {
+      const c = fyCoords(e); const n = c ? fyNearest(sig, c) : null;
+      const catHits = sig.cats[e.experience_category] || 0;
+      const s = (n ? n.s : 0) + catHits * 0.8;
+      return { e, n, s, catHits };
+    }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8).map(({ e, n, catHits }) => {
+      const amt = Number(e.price || e.nightly_rate);
+      const price = amt ? `from ${fmtGuest(amt)}${e.experience_price_unit === 'per_person' ? ' a person' : ''}` : '';
+      const len = Number(e.experience_duration_days) > 1 ? `${Number(e.experience_duration_days)} days` : (e.experience_duration_hours ? `${Number(e.experience_duration_hours)} hr` : '');
+      return { kind: 'exp', id: e.id, title: e.property_name, sub: [fyCity(e), len, price].filter(Boolean).join(' · '),
+        photo: spPhoto(e),
+        why: n ? fyWhy(n) : `Like the ${e.experience_category} you opened` };
+    });
+    return { places, exps: expCards(approvedExperiences.filter(e => !isPackage(e))), packs: expCards(approvedExperiences.filter(isPackage)) };
+  }
+  function renderForYou(){
+    const sec = document.getElementById('forYou'); if(!sec) return;
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    const sig = searching ? null : fySignals();
+    const got = sig && approvedListings.length ? fyBuild(sig) : null;
+    const tabs = got ? [['places', 'Places', got.places], ['exps', 'Experiences', got.exps], ['packs', 'Packages', got.packs]].filter(t => t[2].length) : [];
+    sec.hidden = !tabs.length;
+    if(!tabs.length) return;
+    if(!tabs.some(t => t[0] === fyTab)) fyTab = tabs[0][0];
+    const labels = [...new Set(sig.pts.filter(p => p.why === 'search').map(p => p.label))].slice(0, 2);
+    document.getElementById('fyKicker').textContent = labels.length ? 'Because you searched ' + labels.join(' · ') : 'From what you looked at';
+    document.getElementById('fyChips').innerHTML = tabs.length > 1 ? tabs.map(([k, l, list]) => `<button type="button" class="fy-chip${k === fyTab ? ' is-on' : ''}" data-fy-tab="${k}" aria-pressed="${k === fyTab}">${l} <span>${list.length}</span></button>`).join('') : '';
+    const list = tabs.find(t => t[0] === fyTab)[2];
+    document.getElementById('fyRow').innerHTML = list.map(c => `<button type="button" class="fy-card" data-fy-kind="${c.kind}" data-fy-id="${escapeMessageHtml(String(c.id))}">
+        <span class="fy-ph">${c.photo ? `<img src="${escapeMessageHtml(c.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="fy-ph-l">${escapeMessageHtml((c.title || '?').charAt(0))}</span></span>
+        <span class="fy-t">${escapeMessageHtml(c.title || '')}</span>
+        ${c.sub ? `<span class="fy-s">${escapeMessageHtml(c.sub)}</span>` : ''}
+        ${c.why ? `<span class="fy-why">${escapeMessageHtml(c.why)}</span>` : ''}</button>`).join('');
+  }
+  (function wireForYou(){
+    const sec = document.getElementById('forYou'); if(!sec) return;
+    sec.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-fy-tab]'); if(chip){ fyTab = chip.dataset.fyTab; renderForYou(); return; }
+      const card = e.target.closest('[data-fy-kind]'); if(!card) return;
+      if(card.dataset.fyKind === 'place') fySearchPlace(card.dataset.fyId);
+      else openExperienceDetail(card.dataset.fyId);
+    });
+  })();
+  (function(){ const m = document.getElementById('mapRoom'); if(m) m.addEventListener('click', () => guideMark('map')); })();
+  function fySearchPlace(name){
+    const inp = document.getElementById('searchCity'); if(!inp) return;
+    inp.value = name;
+    performSearch();
+    const bar = document.getElementById('searchBar'); if(bar) bar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // =====================================================================
+  // DID YOU KNOW? (owner, 24 Nov 2026: "interesting facts about travel,
+  // places and weird things, haunted things"). From api/_travel-facts.js,
+  // with Admin → Travel facts' edits. The order changes each day; a fact
+  // whose city has Aerva homes offers them.
+  // =====================================================================
+  let dykFacts = null, dykCat = 'all', dykAsked = false;
+  async function loadDidYouKnow(){
+    if(dykAsked) return; dykAsked = true;
+    try{
+      const cached = sessionStorage.getItem('aerva_dyk');
+      if(cached){ dykFacts = JSON.parse(cached); renderDidYouKnow(); return; }
+    }catch(e){}
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/get-listings?travelFacts=1');
+      const d = await r.json();
+      dykFacts = Array.isArray(d.facts) ? d.facts : [];
+      try{ sessionStorage.setItem('aerva_dyk', JSON.stringify(dykFacts)); }catch(e){}
+    }catch(e){ dykFacts = []; }
+    renderDidYouKnow();
+  }
+  function dykOrder(list){
+    // Same order all day, a new one tomorrow.
+    const seed = Number(new Date().toISOString().slice(0, 10).replace(/-/g, ''));
+    const h = (s) => { let x = seed; for(const ch of String(s)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x; };
+    return list.slice().sort((a, b) => h(a.id) - h(b.id));
+  }
+  function dykHasStays(city){
+    const k = fyNorm(city); if(!k) return false;
+    return approvedListings.some(l => fyNorm(String(l.city || '').split(',')[0]) === k);
+  }
+  function renderDidYouKnow(){
+    const sec = document.getElementById('didYouKnow'); if(!sec) return;
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    if(searching){ sec.hidden = true; return; }
+    if(dykFacts === null){ sec.hidden = true; loadDidYouKnow(); return; }
+    const list = dykOrder(dykFacts.filter(f => dykCat === 'all' || f.category === dykCat));
+    sec.hidden = !dykFacts.length;
+    if(!dykFacts.length) return;
+    const CAT = { places: 'Places', weird: 'Weird', haunted: 'Haunted' };
+    document.getElementById('dykChips').innerHTML = [['all', 'All'], ['places', 'Places'], ['weird', 'Weird'], ['haunted', 'Haunted']]
+      .filter(([k]) => k === 'all' || dykFacts.some(f => f.category === k))
+      .map(([k, l]) => `<button type="button" class="fy-chip${k === dykCat ? ' is-on' : ''}" data-dyk-cat="${k}" aria-pressed="${k === dykCat}">${l}</button>`).join('');
+    dykSeen = {};
+    document.getElementById('dykRow').innerHTML = list.slice(0, 18).map(f => `<article class="dyk-card is-${f.category}" tabindex="0">
+        <div class="dyk-art" aria-hidden="true">${dykArt(f)}</div>
+        <div class="dyk-body">
+          <span class="dyk-k">${CAT[f.category] || ''}${f.region ? ' · ' + escapeMessageHtml(f.region) : ''}</span>
+          <h4>${escapeMessageHtml(f.title)}</h4><p>${escapeMessageHtml(f.body)}</p>
+          ${f.city && dykHasStays(f.city) ? `<button type="button" class="dyk-go" data-dyk-city="${escapeMessageHtml(f.city)}">Stays near ${escapeMessageHtml(f.city)} →</button>` : ''}
+        </div>
+      </article>`).join('');
+    const row = document.getElementById('dykRow'); if(row) row.scrollLeft = 0;
+    dykWatch();
+  }
+  // CARTOON CARDS (owner, 24 Nov 2026: "show facts with cartoon or special
+  // effects that makes user read them" — design A). Each kind of fact has
+  // its own little characters, drawn here (no stock art): haunted — a ghost
+  // or a moon with bats; weird — a chameleon or an owl; places — a mountain
+  // with the sun rising or a hot-air balloon. Which one a fact gets is fixed
+  // by its id. They move gently, react on hover or tap, stop moving while
+  // the section is off screen, and keep still for anyone who asks for less
+  // motion (aerva.css).
+  // The position sits on an outer group: a CSS animation's transform would
+  // replace an SVG transform attribute on the same element.
+  const BAT = (x, y, s, c) => `<g transform="translate(${x} ${y}) scale(${s})"><g class="dyk-bat" style="--d:${(x % 7) / 10}s"><path d="M17 8C13 0 6 2 0 6c6 0 7 4 9 8 2-4 5-4 8-1 3-3 6-3 8 1 2-4 3-8 9-8-6-4-13-6-17 2z" fill="${c}"/></g></g>`;
+  const DYK_ART = {
+    haunted: [
+      // a ghost
+      () => `<svg viewBox="0 0 200 140">${BAT(28, 22, 1, '#8f7fd6')}${BAT(150, 36, 0.7, '#8f7fd6')}
+        <g class="dyk-ghost"><path d="M62 78c0-40 76-40 76 0v44l-12-9-12 12-13-12-13 12-13-12-13 9z" fill="#f4f1ff"/>
+        <ellipse class="dyk-eye" cx="88" cy="76" rx="6.5" ry="8.5" fill="#1f1b2e"/><ellipse class="dyk-eye" cx="112" cy="76" rx="6.5" ry="8.5" fill="#1f1b2e"/>
+        <ellipse class="dyk-mouth" cx="100" cy="96" rx="6" ry="4.5" fill="#1f1b2e"/></g></svg>`,
+      // a full moon, a ruined tower and bats
+      () => `<svg viewBox="0 0 200 140"><circle class="dyk-moon" cx="128" cy="50" r="30" fill="#f3e9c6"/><circle cx="118" cy="44" r="5" fill="#e3d6a8"/><circle cx="136" cy="60" r="3.5" fill="#e3d6a8"/>
+        <path d="M40 140V78l8-8 8 8v-6h10v6l8-8 8 8v62z" fill="#2a2440"/><rect x="58" y="96" width="8" height="12" rx="4" fill="#f3d36b" class="dyk-window"/>
+        <path d="M0 140c40-16 80-16 120-6s60 8 80 0v6z" fill="#2a2440"/>
+        ${BAT(92, 28, 1, '#8f7fd6')}${BAT(150, 92, 0.75, '#8f7fd6')}${BAT(20, 50, 0.6, '#8f7fd6')}</svg>`
+    ],
+    weird: [
+      // a chameleon
+      () => `<svg viewBox="0 0 200 140"><g class="dyk-cham"><path d="M44 92c0-34 50-44 80-24 18 12 20 30 4 37-14 6-34 2-49 6-15 4-35 0-35-19z" fill="#5fbf7a"/>
+        <path d="M58 104q-16 10-5 21 11 6 15-5" stroke="#5fbf7a" stroke-width="8" fill="none" stroke-linecap="round"/>
+        <path d="M72 106l-4 16M104 104l4 16" stroke="#3f9a5a" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="120" cy="78" r="13" fill="#fff"/><circle class="dyk-eye" cx="123" cy="78" r="6" fill="#173a24"/>
+        <path class="dyk-tongue" d="M134 92q18 0 16 10" stroke="#e0607a" stroke-width="4" fill="none" stroke-linecap="round"/></g>
+        <circle class="dyk-fly" cx="164" cy="56" r="3" fill="#173a24"/></svg>`,
+      // a curious owl
+      () => `<svg viewBox="0 0 200 140"><path d="M40 118h120" stroke="#8a6a3a" stroke-width="6" stroke-linecap="round"/>
+        <g class="dyk-owl"><ellipse cx="100" cy="82" rx="34" ry="38" fill="#a9845a"/><ellipse cx="100" cy="92" rx="20" ry="24" fill="#e9d5b4"/>
+        <path d="M70 52l8 14M130 52l-8 14" stroke="#a9845a" stroke-width="8" stroke-linecap="round"/>
+        <circle cx="86" cy="70" r="12" fill="#fff"/><circle cx="114" cy="70" r="12" fill="#fff"/>
+        <circle class="dyk-eye" cx="87" cy="71" r="6" fill="#2b2118"/><circle class="dyk-eye" cx="113" cy="71" r="6" fill="#2b2118"/>
+        <path d="M96 82l4 7 4-7z" fill="#e39a3b"/></g></svg>`
+    ],
+    places: [
+      // mountains and a rising sun
+      () => `<svg viewBox="0 0 200 140"><circle class="dyk-sun" cx="100" cy="80" r="24" fill="#ffb347"/>
+        <path d="M0 140l52-68 30 34 26-44 40 56 22-22 30 44z" fill="#a0603a"/><path d="M108 62l11 15-11-4-10 6z" fill="#fff6e8"/>
+        <path d="M0 140c50-18 120-18 200-4v4z" fill="#7f8f5a"/>
+        <g class="dyk-cloud"><ellipse cx="40" cy="36" rx="18" ry="8" fill="#fff"/><ellipse cx="54" cy="32" rx="12" ry="9" fill="#fff"/></g>
+        <path class="dyk-bird" d="M150 34q5-5 10 0q5-5 10 0" stroke="#5a3a1d" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>`,
+      // a hot-air balloon
+      () => `<svg viewBox="0 0 200 140"><g class="dyk-cloud"><ellipse cx="44" cy="96" rx="20" ry="8" fill="#fff"/><ellipse cx="160" cy="40" rx="16" ry="7" fill="#fff"/></g>
+        <g class="dyk-balloon"><path d="M100 14c-26 0-40 20-40 38 0 20 22 36 32 46h16c10-10 32-26 32-46 0-18-14-38-40-38z" fill="#e0603a"/>
+        <path d="M100 14c-10 0-16 20-16 38 0 20 8 36 10 46h12c2-10 10-26 10-46 0-18-6-38-16-38z" fill="#ffb347"/>
+        <path d="M92 98l2 14M108 98l-2 14" stroke="#5a3a1d" stroke-width="2"/><rect x="91" y="112" width="18" height="12" rx="2" fill="#8a5a2b"/></g></svg>`
+    ]
+  };
+  // Characters take turns within each kind, so two cards side by side do
+  // not show the same one.
+  let dykSeen = {};
+  function dykArt(f){
+    const k = DYK_ART[f.category] ? f.category : 'places', set = DYK_ART[k];
+    const n = dykSeen[k] = (dykSeen[k] == null ? 0 : dykSeen[k] + 1);
+    return set[n % set.length]();
+  }
+  // Move only while the section is on screen.
+  let dykObserver = null;
+  function dykWatch(){
+    const sec = document.getElementById('didYouKnow');
+    if(!sec || dykObserver || !('IntersectionObserver' in window)) { if(sec && !('IntersectionObserver' in window)) sec.classList.add('is-live'); return; }
+    dykObserver = new IntersectionObserver((es) => es.forEach(e => sec.classList.toggle('is-live', e.isIntersecting)), { threshold: 0.1 });
+    dykObserver.observe(sec);
+  }
+  (function wireDidYouKnow(){
+    const sec = document.getElementById('didYouKnow'); if(!sec) return;
+    sec.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-dyk-cat]'); if(c){ dykCat = c.dataset.dykCat; renderDidYouKnow(); return; }
+      const g = e.target.closest('[data-dyk-city]'); if(g){ fySearchPlace(g.dataset.dykCity); return; }
+      // A tap on a card makes its cartoon react, as hovering does.
+      const card = e.target.closest('.dyk-card');
+      if(card){ card.classList.remove('is-poked'); void card.offsetWidth; card.classList.add('is-poked'); setTimeout(() => card.classList.remove('is-poked'), 1000); }
+      const a = e.target.closest('[data-dyk-move]');
+      if(a){ const row = document.getElementById('dykRow'); row.scrollBy({ left: Number(a.dataset.dykMove) * Math.max(260, row.clientWidth * 0.8), behavior: 'smooth' }); }
+    });
+  })();
+
   // RECENTLY VIEWED (owner, 23 Nov 2026: "I want recently viewed like
   // this" — Airbnb's app). One row of small square cards that scrolls
   // sideways: photo with the heart, then the place, beds and rating. Up to
@@ -7126,6 +7695,9 @@
     try{ renderMapRoom(); }catch(e){ console.error('map room', e); }
     try{ renderSpotlight(); }catch(e){ console.error('spotlight', e); }
     try{ renderLongWeekends(); }catch(e){ console.error('long weekends', e); }
+    try{ renderForYou(); }catch(e){ console.error('for you', e); }
+    try{ renderDidYouKnow(); }catch(e){ console.error('did you know', e); }
+    try{ cmpDrawTray(); maybeStartTour(); }catch(e){ console.error('compare/tour', e); }
     renderRecentlyViewedRow();
     renderNearbyRow();
     renderResortsRow();
@@ -11546,6 +12118,7 @@
   })();
 
   async function performSearch(){
+    try{ guideMark('search'); }catch(e){}
     const arrival = searchArrivalDate;
     const departure = searchDepartureDate;
     const city = document.getElementById('searchCity').value.trim();
@@ -15192,14 +15765,35 @@ function aervaAmenityGridHtml(list, opts = {}){
   // The list of documents, or one document on its own. Text comes from
   // aerva-policies.js (the same file the admin tool shows).
   const POLICY_DOC_LINK = (id) => `index.html?view=policies&doc=${encodeURIComponent(id)}`;
+  // HOSTING POLICIES (owner, 24 Nov 2026: "hosting policies should be
+  // revealed only to those who are hosts or cohost. For guests, it should
+  // remain hidden. always."). Documents and sections marked audience:
+  // 'hosts' in aerva-policies.js are left out for everyone else — signed
+  // out included — in the Policies list, a document, the Terms list, the
+  // recent updates and the Resolution Center's hosting topics.
+  window.AERVA_SEES_HOST_POLICIES = false;
+  function seesHostPolicies(){ return window.AERVA_SEES_HOST_POLICIES === true; }
+  function aervaSetHostPolicies(on){
+    const was = seesHostPolicies();
+    window.AERVA_SEES_HOST_POLICIES = !!on;
+    if(was === !!on) return;
+    // Already on screen with the other audience: draw it again.
+    try{ const pv = document.getElementById('policiesView'); if(pv && pv.style.display === 'block') showPoliciesView(); }catch(e){}
+    try{ const tv = document.getElementById('termsView'); if(tv && tv.style.display === 'block') showTermsView(); }catch(e){}
+    try{ if(window.AervaHelp && typeof window.AervaHelp.refresh === 'function') window.AervaHelp.refresh(); }catch(e){}
+  }
+  const forAudience = (x) => !x || x.audience !== 'hosts' || seesHostPolicies();
   function policyDocs(){
+    return allPolicyDocs().filter(forAudience).map(d => d.sections ? Object.assign({}, d, { sections: d.sections.filter(forAudience) }) : d);
+  }
+  function allPolicyDocs(){
     const P = window.AERVA_POLICIES || {};
     const A = P.agreements || {};
     return [
       { id: 'terms', title: 'Terms of Service', summary: 'The terms that apply to everyone who uses Aerva.', href: 'index.html?view=terms' },
       { id: 'privacy', title: 'Privacy Policy', summary: 'What information Aerva collects and how it is used.', href: 'index.html?view=privacy' },
       A.guest ? { id: 'booking-agreement', title: A.guest.title, summary: 'The agreement every guest accepts before paying.', sections: [{ title: A.guest.title + ' (version ' + A.version + ')', points: A.guest.points }] } : null,
-      A.host ? { id: 'host-agreement', title: A.host.title, summary: 'The agreement every host accepts for each listing.',
+      A.host ? { id: 'host-agreement', audience: 'hosts', title: A.host.title, summary: 'The agreement every host accepts for each listing.',
         sections: A.host.clauses ? [{ title: A.host.title + ' (version ' + (A.hostVersion || A.version) + ')', points: [A.host.intro] }].concat(A.host.clauses) : [{ title: A.host.title + ' (version ' + A.version + ')', points: A.host.points }] } : null
     ].filter(Boolean).concat(P.documents || []);
   }
@@ -15211,6 +15805,13 @@ function aervaAmenityGridHtml(list, opts = {}){
     const docs = policyDocs();
     const doc = docId ? docs.find(d => d.id === docId && d.sections) : null;
     document.getElementById('policiesUpdated').textContent = 'Last updated ' + P.updated;
+    if(docId && !doc && allPolicyDocs().some(d => d.id === docId && d.audience === 'hosts')){
+      document.getElementById('policiesTitle').textContent = 'For hosts';
+      document.title = 'Policies — Aerva';
+      body.innerHTML = `<p class="policy-back"><a href="index.html?view=policies">‹ All policies</a></p>
+        <div class="policy-section"><p>This policy is for hosts and co-hosts. Log in with your host account to read it. If you are listing a home, it is shown in full in the listing form before you submit.</p></div>`;
+      return;
+    }
     if(doc){
       document.getElementById('policiesTitle').textContent = doc.title;
       document.title = doc.title + ' — Aerva';
@@ -15228,7 +15829,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // Upcoming and recent material changes (AERVA_POLICIES.updates), shown
     // above the list until 60 days after they took effect.
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' });
-    const recent = (P.updates || []).filter(u => u && u.published <= today && (new Date(today) - new Date(u.effective)) / 86400e3 <= 60)
+    const recent = (P.updates || []).filter(forAudience).filter(u => u && u.published <= today && (new Date(today) - new Date(u.effective)) / 86400e3 <= 60)
       .sort((a, b) => String(b.published).localeCompare(String(a.published)));
     const fmt = (d) => new Date(d + 'T00:00:00+05:30').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
     const updatesHtml = recent.length ? `<div class="policy-section" id="policyUpdates"><h2>Recent updates</h2>` + recent.map(u => `
@@ -16130,6 +16731,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // completely normally, not trigger the card's own click action.
     if(e.target.closest('a[target="_blank"]')) return;
 
+    if(e.target.closest('.cmp-tick')) return;
     const card = e.target.closest('.suite-card');
     if(!card) return;
     e.preventDefault();
@@ -17511,6 +18113,8 @@ function aervaAmenityGridHtml(list, opts = {}){
           }
           // Account Settings: a host's settings (payouts, verification) live
           // on the host dashboard; everyone else's account is their profile.
+          // Hosting policies: hosts and co-hosts only (owner, 24 Nov 2026).
+          aervaSetHostPolicies(data.guest.hasActiveListing === true || data.guest.isCohost === true || data.guest.accountType === 'guest_host');
           if(data.guest.hasActiveListing === true || data.guest.accountType === 'guest_host'){
             document.querySelectorAll('.account-settings-link').forEach(a => { a.href = 'host-dashboard.html?openProfile=1'; });
             const pointer = document.getElementById('settingsHostPointer');

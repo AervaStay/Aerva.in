@@ -52,7 +52,15 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function S(){ return (window.AERVA_POLICIES && window.AERVA_POLICIES.support) || {}; }
+  // Hosting help is for hosts and co-hosts only (owner, 24 Nov 2026:
+  // "hosting policies should be revealed only to those who are hosts or
+  // cohost"). aerva.js sets AERVA_SEES_HOST_POLICIES from the session.
+  function seesHost(){ return window.AERVA_SEES_HOST_POLICIES === true; }
+  function S(){
+    var s = (window.AERVA_POLICIES && window.AERVA_POLICIES.support) || {};
+    if(seesHost()) return s;
+    return Object.assign({}, s, { topics: (s.topics || []).filter(function(t){ return t.group !== 'host'; }) });
+  }
   function params(){ return new URLSearchParams(window.location.search); }
   function helpUrl(qs){ return 'index.html?view=help' + (qs ? '&' + qs : ''); }
   function policyUrl(id){
@@ -64,6 +72,8 @@
     if(id === 'terms') return 'Terms of Service';
     if(id === 'privacy') return 'Privacy Policy';
     var d = ((window.AERVA_POLICIES || {}).documents || []).filter(function(x){ return x.id === id; })[0];
+    if(d && d.audience === 'hosts' && !seesHost()) return null;
+    if(id === 'host-agreement' && !seesHost()) return null;
     return d ? d.title : null;
   }
   function topicFor(category){
@@ -1140,5 +1150,7 @@
     window.scrollTo(0, 0);
   }
 
-  window.AervaHelp = { show: show };
+  // Signed in as a host after the page was drawn: draw it again.
+  function refresh(){ var v = document.getElementById('helpView'); if(v && v.style.display === 'block' && root) render(); }
+  window.AervaHelp = { show: show, refresh: refresh };
 })();
