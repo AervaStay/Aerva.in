@@ -6756,6 +6756,9 @@ window.addEventListener('error', function(e){
     // whenever that moves (spotlight shown or hidden, band slim or not).
     if((show !== wasShown || show !== wasCompact) && window.AervaOccasionFx && window.AERVA_OCCASION){ try{ window.AervaOccasionFx.draw(window.AERVA_OCCASION); }catch(e){} }
     if(!show){ clearInterval(spState.timer); spState.timer = null; return; }
+    // Option C (owner, 24 Nov 2026): three destination cards instead of the
+    // slideshow, when there are at least two places to show.
+    if(renderDestinations()){ clearInterval(spState.timer); spState.timer = null; return; }
     if(spState.idx >= homes.length) spState.idx = 0;
     const ids = homes.map(l => l.id).join(',');
     if(ids !== spState.ids){
@@ -6772,6 +6775,72 @@ window.addEventListener('error', function(e){
     spShowText();
     if(!spState.timer) spStartTimer();     // re-drawing the page does not restart the clock
   }
+  // ---- "Where to this weekend?" — option C ----
+  // Three places with Aerva homes, nearest first from where the guest is
+  // (the searched place, their location, or the city most homes are near),
+  // each with its best photo, the drive time, how many homes and the lowest
+  // price. One tap searches that place. Arya says a line about one of them.
+  const destFmtMin = (m) => m < 60 ? `${Math.max(10, Math.round(m / 5) * 5)} min` : `${Math.floor(m / 60)} h${m % 60 >= 10 ? ' ' + Math.round(m % 60 / 5) * 5 : ''}`;
+  function destPlaces(){
+    const stays = approvedListings.filter(l => (l.listing_type || 'stay') !== 'experience' && passesStayFilters(l) && fyCity(l) && spPhoto(l));
+    const by = {};
+    stays.forEach(l => {
+      const k = fyNorm(fyCity(l)); const x = by[k] || (by[k] = { name: fyCity(l), homes: [], lat: 0, lng: 0, n: 0 });
+      x.homes.push(l);
+      if(l.latitude && l.longitude){ x.lat += +l.latitude; x.lng += +l.longitude; x.n++; }
+    });
+    let origin = null;
+    try{ origin = mrSearchPlace() || (guestLocation ? { name: 'you', lat: +guestLocation.lat, lng: +guestLocation.lng } : null) || (mrOrigins()[0] || null); }catch(e){}
+    const list = Object.values(by).map(x => {
+      const lat = x.n ? x.lat / x.n : null, lng = x.n ? x.lng / x.n : null;
+      const min = origin && lat != null ? mrMinutes(haversineDistanceKm(origin.lat, origin.lng, lat, lng)) : null;
+      const best = x.homes.slice().sort((a, b) => ((Number(b.rating) || 0) * Math.min(Number(b.review_count) || 0, 20)) - ((Number(a.rating) || 0) * Math.min(Number(a.review_count) || 0, 20)) || (Number(b.like_count) || 0) - (Number(a.like_count) || 0))[0];
+      const rates = x.homes.map(l => Number(l.nightly_rate) || 0).filter(Boolean);
+      return { name: x.name, homes: x.homes.length, min, photo: spPhoto(best), from: rates.length ? Math.min(...rates) : 0 };
+    });
+    list.sort((a, b) => (a.min == null ? 1e9 : a.min) - (b.min == null ? 1e9 : b.min) || b.homes - a.homes);
+    return { origin, list: list.slice(0, 3) };
+  }
+  function destAryaLine(city){
+    const m = new Date().getMonth(), month = new Date().toLocaleDateString('en-IN', { month: 'long' });
+    const base = m >= 5 && m <= 8 ? `${city} is lovely this month: misty and green!`
+      : m >= 2 && m <= 4 ? `${city} is a lovely escape from the heat in ${month}.`
+      : `${city} is lovely in ${month}: cool mornings and clear skies.`;
+    let tip = '';
+    try{ const g = foxGuideNow(city); const t = g && (g.things || [])[0]; if(t) tip = ` Don't miss ${t.name}.`; }catch(e){}
+    return base + tip;
+  }
+  function renderDestinations(){
+    const sec = document.getElementById('spotlight'), box = document.getElementById('destBoard');
+    if(!sec || !box) return false;
+    const { origin, list } = destPlaces();
+    if(list.length < 2){ box.hidden = true; sec.classList.remove('is-dest'); return false; }
+    const near = origin && origin.name !== 'you' ? origin.name : '';
+    const allNear = list.every(d => d.min != null && d.min <= 300);
+    const sub = origin && allNear ? (near ? `Getaways within a short drive of ${escapeMessageHtml(near)}` : 'Getaways within a short drive of you') : 'Our favourite places right now';
+    const pick = list.find(d => !near || fyNorm(d.name) !== fyNorm(near)) || list[0];
+    const key = list.map(d => d.name + d.homes + d.from + d.min).join('|') + sub;
+    if(box.dataset.key !== key){
+      box.dataset.key = key;
+      box.innerHTML = `<div class="dest-head"><div><h2>Where to this weekend?</h2><p>${sub}</p></div>
+          <div class="dest-arya"><p class="dest-say">${escapeMessageHtml(destAryaLine(pick.name))}</p><span class="dest-arya-pic" aria-hidden="true">${FOX_SVG(84)}</span></div></div>
+        <div class="dest-cards">${list.map((d, i) => {
+          const when = d.min == null ? '' : (near && fyNorm(d.name) === fyNorm(near)) || d.min < 12 ? 'In the city' : destFmtMin(d.min);
+          return `<button type="button" class="dest-card${i === 0 ? ' is-first' : ''}" data-dest="${escapeMessageHtml(d.name)}" aria-label="Homes in ${escapeMessageHtml(d.name)}">
+            <img ${aervaImgAttrs(d.photo, i === 0 ? 1080 : 640)} alt="" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>
+            <span class="dest-tag">${[when, `${d.homes} home${d.homes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span>
+            <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b>${d.from ? `<span>from ${fmtGuest(d.from)} a night</span>` : ''}</span></button>`;
+        }).join('')}</div>`;
+      // Arya's line comes alive once her guide for that city is in.
+      if(!foxGuideNow(pick.name)) foxGuide(pick.name).then(g => { if(g && box.isConnected){ const s = box.querySelector('.dest-say'); if(s) s.textContent = destAryaLine(pick.name); } }).catch(() => {});
+    }
+    box.hidden = false; sec.classList.add('is-dest');
+    return true;
+  }
+  document.addEventListener('click', (e) => {
+    const c = e.target.closest('.dest-card[data-dest]'); if(!c) return;
+    fySearchPlace(c.dataset.dest);
+  });
   function spShowText(){
     const l = spState.homes[spState.idx];
     if(!l) return;
