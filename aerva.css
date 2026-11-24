@@ -4554,3 +4554,195 @@ body{ background: var(--page); transition: background-color .6s ease; }
 .settings-cur span{ opacity:0.6; }
 .settings-cur.is-on{ background:var(--ink); color:var(--cream, #fff); border-color:var(--ink); }
 .settings-cur.is-on span{ opacity:0.8; }
+
+/* ---------- SHORTER "NOW SHOWING" (24 Nov 2026) ----------
+   Owner: "Trunc the slider". About two thirds of its old height, so the
+   search and what follows are on the first screen. */
+#spotlight{ height:min(62vh, 600px); min-height:440px; }
+#spotlight .sp-copy{ bottom:132px; gap:8px; }
+#spotlight .sp-name{ font-size:clamp(34px, 5.2vw, 64px); }
+#spotlight .sp-line{ font-size:clamp(15px, 1.6vw, 19px); }
+#spotlight .sp-thumb{ flex-basis:120px; height:72px; }
+#spotlight .sp-strip{ bottom:22px; }
+@media (max-width:760px){
+  #spotlight{ height:64vh; min-height:440px; max-height:560px; }
+  #spotlight .sp-copy{ bottom:104px; }
+  #spotlight .sp-line{ display:none; }
+  #spotlight .sp-thumb{ flex-basis:88px; height:56px; }
+  #spotlight .sp-see{ min-height:46px; padding:0 20px; }
+  #spotlight .sp-actions .fav-heart{ width:46px; height:46px; }
+}
+
+/* ---------- PICKED FOR YOU + DID YOU KNOW? (24 Nov 2026) ---------- */
+.fy, .dyk{ padding-top:44px; padding-bottom:8px; }
+.fy[hidden], .dyk[hidden]{ display:none; }
+.fy-head{ display:flex; align-items:flex-end; justify-content:space-between; gap:12px 18px; flex-wrap:wrap; margin-bottom:16px; }
+.fy-kicker{ display:block; font-size:11.5px; letter-spacing:0.18em; text-transform:uppercase; color:#8a6c39; margin-bottom:6px; }
+.fy-head h2{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:clamp(26px, 3vw, 36px); color:#1c1a17; }
+.fy-chips{ display:flex; gap:8px; flex-wrap:wrap; }
+.fy-chip{ padding:8px 14px; border-radius:999px; border:1px solid #d8cfc0; background:#fff; color:#1c1a17; font:500 13px 'Jost', sans-serif; cursor:pointer; }
+.fy-chip span{ opacity:0.55; margin-left:2px; }
+.fy-chip.is-on{ background:#1c1a17; border-color:#1c1a17; color:#fff; }
+.fy-row, .dyk-row{ display:flex; gap:14px; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; padding-bottom:6px; touch-action:pan-x pan-y; }
+.fy-row::-webkit-scrollbar, .dyk-row::-webkit-scrollbar{ display:none; }
+.fy-card{ flex:0 0 220px; scroll-snap-align:start; display:flex; flex-direction:column; gap:3px; text-align:left; padding:0 0 12px; border:1px solid #ece3d6; border-radius:14px; background:#fff; overflow:hidden; cursor:pointer; font:inherit; color:#1c1a17; transition:transform .15s ease, box-shadow .15s ease; }
+.fy-card:hover{ transform:translateY(-2px); box-shadow:0 8px 22px rgba(28,26,23,0.08); }
+.fy-ph{ position:relative; display:block; height:140px; background:linear-gradient(135deg, #efe5d6, #e2d3bd); margin-bottom:8px; }
+.fy-ph img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:1; }
+.fy-ph-l{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'Bodoni Moda', Georgia, serif; font-size:40px; color:#8a6c39; opacity:0.6; }
+.fy-t{ padding:0 12px; font-weight:500; font-size:15px; line-height:1.3; }
+.fy-s{ padding:0 12px; font-size:13px; color:#6b6257; }
+.fy-why{ padding:0 12px; margin-top:4px; font-size:12px; color:#8a6c39; line-height:1.35; }
+.dyk-arrows{ display:flex; gap:6px; }
+.dyk-arrows button{ width:38px; height:38px; border-radius:50%; border:1px solid #d8cfc0; background:#fff; color:#1c1a17; font-size:20px; line-height:1; cursor:pointer; }
+.dyk-card{ flex:0 0 250px; scroll-snap-align:start; display:flex; flex-direction:column; border-radius:18px; overflow:hidden; background:#fdf1df; color:#3a2a12; min-height:360px;
+  transition:transform .25s ease, box-shadow .25s ease; outline:none; }
+.dyk-card:hover, .dyk-card:focus-visible, .dyk-card.is-poked{ transform:translateY(-4px); box-shadow:0 14px 30px rgba(28,26,23,0.14); }
+.dyk-art{ height:150px; position:relative; }
+.dyk-art svg{ position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.dyk-body{ display:flex; flex-direction:column; gap:7px; padding:14px 16px 16px; flex:1; }
+.dyk-k{ font-size:10.5px; letter-spacing:0.16em; text-transform:uppercase; color:#a06a1d; }
+.dyk-card h4{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:18px; line-height:1.25; color:inherit; }
+.dyk-card p{ margin:0; font-size:13.5px; line-height:1.55; opacity:0.92; flex:1; }
+/* Haunted: night */
+.dyk-card.is-haunted{ background:#1f1b2e; color:#ece6ff; }
+.dyk-card.is-haunted .dyk-art{ background:radial-gradient(circle at 50% 35%, #3b3366, #1f1b2e 72%); }
+.dyk-card.is-haunted .dyk-k{ color:#b9a8ff; }
+/* Weird: green */
+.dyk-card.is-weird{ background:#e8f3ea; color:#173a24; }
+.dyk-card.is-weird .dyk-art{ background:radial-gradient(circle at 50% 45%, #c9ecd2, #e8f3ea 72%); }
+.dyk-card.is-weird .dyk-k{ color:#2f7a4a; }
+/* Places: sunrise */
+.dyk-card.is-places .dyk-art{ background:linear-gradient(#ffd9a0, #fdf1df); }
+.dyk-go{ align-self:flex-start; margin-top:4px; padding:0; border:none; background:none; color:inherit; font:500 13px 'Jost', sans-serif; text-decoration:underline; text-underline-offset:3px; cursor:pointer; opacity:0.85; }
+@media (max-width:760px){
+  .dyk-arrows{ display:none; }
+  .fy-card{ flex-basis:68%; }
+  .dyk-card{ flex-basis:80%; }
+}
+
+/* ---------- COMPARE STAYS (24 Nov 2026) ---------- */
+.cmp-tick{ display:inline-flex; align-items:center; gap:7px; margin-top:10px; padding:5px 10px 5px 8px; border:1px solid #d8cfc0; border-radius:8px; background:#fff; color:#1c1a17; font:500 12.5px 'Jost', sans-serif; cursor:pointer; }
+.cmp-box{ width:14px; height:14px; border:1.5px solid #1c1a17; border-radius:3px; display:inline-flex; align-items:center; justify-content:center; }
+.cmp-tick.is-on{ border-color:#1c1a17; background:#1c1a17; color:#fff; }
+.cmp-tick.is-on .cmp-box{ border-color:#fff; }
+.cmp-tick.is-on .cmp-box::after{ content:''; width:7px; height:4px; border:2px solid #fff; border-top:none; border-right:none; transform:rotate(-45deg) translate(1px, -1px); }
+.cmp-tray{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom, 0px)); z-index:900; width:min(620px, calc(100vw - 24px)); }
+.cmp-tray-in{ display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:16px; background:#1c1a17; color:#f3ede3; box-shadow:0 12px 34px rgba(0,0,0,0.28); }
+.cmp-slots{ display:flex; gap:8px; }
+.cmp-slot{ position:relative; width:48px; height:38px; border-radius:8px; overflow:visible; border:none; padding:0; background:#3a352e; color:#f3ede3; cursor:pointer; font:inherit; }
+.cmp-slot img{ width:100%; height:100%; object-fit:cover; border-radius:8px; display:block; }
+.cmp-slot i{ position:absolute; top:-6px; right:-6px; width:18px; height:18px; border-radius:50%; background:#f3ede3; color:#1c1a17; font-style:normal; font-size:13px; line-height:18px; text-align:center; }
+.cmp-slot.is-empty{ display:inline-flex; align-items:center; justify-content:center; background:none; border:1.5px dashed #6d655a; color:#8b8276; cursor:default; }
+.cmp-tray-text{ flex:1; font-size:13.5px; line-height:1.3; min-width:0; }
+.cmp-tray-text span{ opacity:0.7; }
+.cmp-tray-text .cmp-note{ opacity:1; color:#f0c98a; }
+.cmp-clear{ border:none; background:none; color:#f3ede3; opacity:0.7; font:inherit; font-size:13px; cursor:pointer; text-decoration:underline; }
+.cmp-go{ padding:10px 16px; border:none; border-radius:10px; background:#f3ede3; color:#1c1a17; font:500 14px 'Jost', sans-serif; cursor:pointer; white-space:nowrap; }
+.cmp-go[disabled]{ opacity:0.45; cursor:default; }
+body.has-cmp-tray .reserve-bar{ bottom:84px; }
+body.cmp-open{ overflow:hidden; }
+.cmp-view{ position:fixed; inset:0; z-index:1300; background:#fff; overflow:auto; -webkit-overflow-scrolling:touch; }
+.cmp-view[hidden]{ display:none; }
+.cmp-head{ position:sticky; top:0; z-index:3; display:flex; align-items:center; justify-content:space-between; padding:16px clamp(14px, 4vw, 40px); background:#fff; border-bottom:1px solid #eee5d8; }
+.cmp-head h2{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:24px; color:#1c1a17; }
+.cmp-x{ border:1px solid #d8cfc0; border-radius:999px; background:#fff; padding:8px 14px; font:500 13px 'Jost', sans-serif; color:#1c1a17; cursor:pointer; }
+.cmp-scroll{ overflow-x:auto; padding:0 clamp(0px, 4vw, 40px) 40px; touch-action:pan-x pan-y; }
+.cmp-table{ border-collapse:separate; border-spacing:0; width:100%; min-width:calc(130px + var(--cmp-n) * 190px); font-size:14px; color:#1c1a17; }
+.cmp-table th, .cmp-table td{ padding:12px 14px; border-bottom:1px solid #f0e8dc; text-align:left; vertical-align:top; }
+.cmp-table tbody th{ width:180px; font-weight:400; color:#6b6257; position:sticky; left:0; background:#fff; z-index:1; }
+.cmp-table thead th{ border-bottom:none; padding-top:18px; vertical-align:bottom; }
+.cmp-table thead th:first-child{ position:sticky; left:0; background:#fff; z-index:1; }
+.cmp-home{ display:flex; flex-direction:column; gap:8px; }
+.cmp-home img, .cmp-ph{ width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:12px; background:#f1e9dd; display:flex; align-items:center; justify-content:center; font-family:'Bodoni Moda', Georgia, serif; font-size:34px; color:#8a6c39; }
+.cmp-home strong{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:18px; }
+.cmp-drop{ align-self:flex-start; border:none; background:none; padding:0; color:#6b6257; font:inherit; font-size:12.5px; text-decoration:underline; cursor:pointer; }
+.cmp-best{ display:inline-block; margin-left:6px; padding:1px 8px; border-radius:999px; background:#f4ebe3; color:#8a6c39; font-size:11.5px; white-space:nowrap; }
+.cmp-sub{ color:#8b8276; font-size:12.5px; }
+.cmp-hint{ display:block; font-size:11.5px; color:#a39a8e; margin-top:3px; }
+.cmp-yes{ color:#2f6b3a; font-weight:600; }
+.cmp-no{ color:#b8ad9f; }
+.cmp-actions td, .cmp-actions th{ border-bottom:none; padding-top:18px; }
+.cmp-book{ width:100%; padding:12px 14px; border:none; border-radius:10px; background:#1c1a17; color:#fff; font:500 14px 'Jost', sans-serif; cursor:pointer; }
+@media (max-width:760px){
+  .cmp-table{ min-width:calc(110px + var(--cmp-n) * 160px); font-size:13.5px; }
+  .cmp-table tbody th{ width:110px; padding-left:12px; }
+  .cmp-tray-text span:not(.cmp-note){ display:none; }
+  .cmp-tray-text .cmp-note{ font-size:12px; }
+  .cmp-slot{ width:40px; height:34px; }
+}
+
+/* ---------- FIRST-VISIT TOUR + GUIDE (24 Nov 2026) ---------- */
+.guide-btn{ position:fixed; right:calc(16px + env(safe-area-inset-right, 0px)); bottom:calc(16px + env(safe-area-inset-bottom, 0px)); z-index:880; width:46px; height:46px; border-radius:50%; border:none; background:#1c1a17; color:#f3ede3; font:500 20px 'Jost', sans-serif; box-shadow:0 8px 22px rgba(0,0,0,0.22); cursor:pointer; }
+body.has-cmp-tray .guide-btn{ bottom:calc(86px + env(safe-area-inset-bottom, 0px)); }
+body.cmp-open .guide-btn{ display:none; }
+.guide-sheet{ position:fixed; right:calc(16px + env(safe-area-inset-right, 0px)); bottom:calc(72px + env(safe-area-inset-bottom, 0px)); z-index:1250; width:min(380px, calc(100vw - 24px)); max-height:calc(100vh - 120px); overflow:auto; background:#fff; color:#1c1a17; border-radius:18px; box-shadow:0 18px 50px rgba(0,0,0,0.25); padding:18px; }
+.guide-sheet[hidden]{ display:none; }
+.guide-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+.guide-head h3{ margin:0; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:21px; }
+.guide-head span{ font-size:12.5px; color:#6b6257; }
+.guide-x{ border:none; background:none; font-size:16px; color:#6b6257; cursor:pointer; padding:4px; }
+.guide-bar{ height:5px; border-radius:3px; background:#efe7dc; margin:12px 0 6px; overflow:hidden; }
+.guide-bar i{ display:block; height:100%; background:#1c1a17; border-radius:3px; }
+.guide-list{ list-style:none; margin:0; padding:0; }
+.guide-list li{ display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #f1eadf; font-size:14px; }
+.guide-dot{ flex:0 0 28px; height:28px; border-radius:50%; background:#f4ebe3; color:#8a6c39; display:flex; align-items:center; justify-content:center; font-size:12.5px; }
+.guide-list li.is-done .guide-dot{ background:#e3efe0; color:#2f6b3a; }
+.guide-list li.is-done .guide-t{ color:#6b6257; }
+.guide-t{ flex:1; }
+.guide-ok{ font-size:12.5px; color:#2f6b3a; }
+.guide-show{ border:1px solid #1c1a17; border-radius:8px; background:#fff; color:#1c1a17; padding:6px 11px; font:500 12.5px 'Jost', sans-serif; cursor:pointer; white-space:nowrap; }
+.guide-how{ margin-top:12px; }
+.guide-how details{ border-bottom:1px solid #f1eadf; padding:9px 0; }
+.guide-how summary{ cursor:pointer; font-size:14px; font-weight:500; }
+.guide-how p{ margin:6px 0 2px; font-size:13.5px; line-height:1.5; color:#4c463e; }
+.guide-foot{ display:flex; justify-content:space-between; align-items:center; margin-top:14px; font-size:13.5px; }
+.guide-foot a{ color:#1c1a17; }
+.tour-layer{ position:fixed; inset:0; z-index:1400; }
+.tour-hole{ position:fixed; border-radius:14px; box-shadow:0 0 0 9999px rgba(20,18,15,0.6); outline:2px solid #f3ede3; pointer-events:none; transition:all .25s ease; }
+.tour-tip{ position:fixed; background:#fff; color:#1c1a17; border-radius:14px; padding:16px; box-shadow:0 14px 40px rgba(0,0,0,0.3); }
+.tour-step{ font-size:12px; color:#8b8276; }
+.tour-tip h4{ margin:4px 0 6px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:19px; }
+.tour-tip p{ margin:0; font-size:14px; line-height:1.5; color:#3d362c; }
+.tour-foot{ display:flex; justify-content:space-between; align-items:center; margin-top:14px; }
+.tour-link{ border:none; background:none; color:#6b6257; font:inherit; font-size:13.5px; cursor:pointer; padding:0; }
+.tour-next{ border:none; border-radius:10px; background:#1c1a17; color:#fff; padding:10px 18px; font:500 14px 'Jost', sans-serif; cursor:pointer; }
+@media (prefers-reduced-motion: reduce){ .tour-hole{ transition:none; } }
+.sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.cmp-home img, .cmp-ph{ max-height:190px; }
+.cmp-slot img{ position:relative; z-index:1; }
+.cmp-slot-l{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'Bodoni Moda', Georgia, serif; }
+
+/* ---------- "Did you know?" cartoons move (24 Nov 2026, design A) ----------
+   Only while the section is on screen (.is-live), and a little more when a
+   card is hovered or tapped. Nothing moves with reduced motion. */
+@keyframes dyk-float{ 0%,100%{ transform:translateY(0); } 50%{ transform:translateY(-8px); } }
+@keyframes dyk-blink{ 0%,92%,100%{ transform:scaleY(1); } 95%{ transform:scaleY(0.1); } }
+@keyframes dyk-flap{ 0%,100%{ transform:scaleY(1); } 50%{ transform:scaleY(0.45); } }
+@keyframes dyk-drift{ 0%,100%{ transform:translateX(0); } 50%{ transform:translateX(10px); } }
+@keyframes dyk-rise{ 0%,100%{ transform:translateY(4px); } 50%{ transform:translateY(-6px); } }
+@keyframes dyk-buzz{ 0%{ transform:translate(0,0); } 25%{ transform:translate(6px,-4px); } 50%{ transform:translate(-4px,3px); } 75%{ transform:translate(4px,5px); } 100%{ transform:translate(0,0); } }
+@keyframes dyk-glow{ 0%,100%{ opacity:1; } 50%{ opacity:0.45; } }
+@keyframes dyk-boo{ 0%{ transform:scale(1); } 40%{ transform:scale(1.12) rotate(-4deg); } 100%{ transform:scale(1); } }
+@keyframes dyk-lick{ 0%,100%{ transform:scaleX(1); } 50%{ transform:scaleX(1.9); } }
+@keyframes dyk-tilt{ 0%,100%{ transform:rotate(0); } 30%{ transform:rotate(-12deg); } 70%{ transform:rotate(10deg); } }
+.dyk-art svg *{ transform-box:fill-box; transform-origin:center; }
+#didYouKnow.is-live .dyk-ghost, #didYouKnow.is-live .dyk-balloon{ animation:dyk-float 3.2s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-eye{ animation:dyk-blink 4.5s infinite; }
+#didYouKnow.is-live .dyk-bat path{ animation:dyk-flap .5s ease-in-out infinite; animation-delay:var(--d, 0s); }
+#didYouKnow.is-live .dyk-bat{ animation:dyk-drift 4s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-cloud{ animation:dyk-drift 7s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-sun{ animation:dyk-rise 5s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-fly{ animation:dyk-buzz 1.4s linear infinite; }
+#didYouKnow.is-live .dyk-window{ animation:dyk-glow 2.6s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-bird{ animation:dyk-drift 3s ease-in-out infinite; }
+#didYouKnow.is-live .dyk-moon{ animation:dyk-glow 6s ease-in-out infinite; }
+/* The reaction on hover / tap */
+.dyk-card:hover .dyk-ghost, .dyk-card.is-poked .dyk-ghost{ animation:dyk-boo .6s ease-out; }
+.dyk-card:hover .dyk-tongue, .dyk-card.is-poked .dyk-tongue{ transform-origin:left center; animation:dyk-lick .5s ease-in-out 2; }
+.dyk-card:hover .dyk-owl, .dyk-card.is-poked .dyk-owl{ animation:dyk-tilt .9s ease-in-out; }
+.dyk-card:hover .dyk-sun, .dyk-card.is-poked .dyk-sun{ transform:translateY(-14px); transition:transform .6s ease; }
+.dyk-card:hover .dyk-balloon, .dyk-card.is-poked .dyk-balloon{ transform:translateY(-12px); transition:transform .6s ease; }
+@media (prefers-reduced-motion: reduce){
+  .dyk-art svg *, .dyk-card{ animation:none !important; transition:none !important; }
+}

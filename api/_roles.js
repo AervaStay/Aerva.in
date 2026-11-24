@@ -49,7 +49,8 @@ const TABS = [
   ['traffic', 'Traffic'],
   ['audit', 'Audit Log'],
   ['policies', 'Policies'],
-  ['occasions', 'Occasions']
+  ['occasions', 'Occasions'],
+  ['facts', 'Travel facts']
 ];
 const TAB_KEYS_SET = new Set(TABS.map(t => t[0]));
 const TAB_LABEL = Object.fromEntries(TABS);
@@ -87,7 +88,9 @@ const TAB_KEYS = {
   // Admin → Occasions: the festival dates the site dresses for.
   // Changing a date changes what every visitor sees, so it is a tab
   // of its own rather than something bundled into Policies.
-  occasions: { get: ['occasions'], post: ['saveOccasion'] }
+  occasions: { get: ['occasions'], post: ['saveOccasion'] },
+  // Admin → Travel facts: "Did you know?" on the main page.
+  facts:     { get: ['travelFacts'], post: ['saveTravelFact', 'resetTravelFact'] }
 };
 // Everyone signed in may ask who they are and sign themselves out.
 const ALWAYS = { get: ['adminMe'], post: ['adminSignOutEverywhere'] };

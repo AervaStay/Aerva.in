@@ -1260,6 +1260,54 @@ module.exports = async (req, res) => {
       return res.status(200).json({ environment: AERVA_ENV, ...out });
     } catch (err) { console.error('dbSchema failed:', err); return res.status(500).json({ error: 'Could not export the database structure: ' + String(err.message || err).slice(0, 200) }); }
   }
+  // ---- Admin → Travel facts ("Did you know?" on the main page) ----
+  // GET ?travelFacts=1 — every fact, the ones switched off too.
+  // POST { saveTravelFact: { id?, category, region, city, title, body, off } }
+  //   id of a built-in fact → saves Admin's version of it; no id → a new fact.
+  // POST { resetTravelFact: id } — a built-in fact back to the file's text;
+  //   for a fact Admin added, use off instead (nothing is deleted).
+  if (req.method === 'GET' && req.query.travelFacts === '1') {
+    const TF = require('./_travel-facts');
+    let migrated = true;
+    try { await sql`SELECT 1 FROM travel_fact_edits LIMIT 1`; } catch (e) { migrated = false; }
+    return res.status(200).json({ facts: TF.merge(await TF.readRows(sql)), categories: TF.CATEGORIES, migrated });
+  }
+  if (req.method === 'POST' && req.body && req.body.saveTravelFact) {
+    const TF = require('./_travel-facts');
+    const b = req.body.saveTravelFact || {};
+    const category = String(b.category || '');
+    if (!TF.CATEGORIES.includes(category)) return res.status(400).json({ error: 'Choose Places, Weird or Haunted.' });
+    const title = TF.clean(b.title, 80), body = TF.clean(b.body, 320);
+    const region = TF.clean(b.region, 40), city = TF.clean(b.city, 40);
+    if (title.length < 3) return res.status(400).json({ error: 'Give the fact a short title.' });
+    if (body.length < 20) return res.status(400).json({ error: 'Write the fact itself (at least a sentence).' });
+    if (/[<>]/.test(title + body + region + city)) return res.status(400).json({ error: 'Facts cannot contain < or >.' });
+    let id = String(b.id || '');
+    if (id && !/^[a-z0-9-]{1,40}$/.test(id)) return res.status(400).json({ error: 'That fact is not known.' });
+    if (!id) id = 'f-' + Date.now().toString(36);
+    try {
+      await sql`
+        INSERT INTO travel_fact_edits (id, category, region, city, title, body, off, updated_by)
+        VALUES (${id}, ${category}, ${region}, ${city}, ${title}, ${body}, ${!!b.off}, ${ADMIN_AUDIT.actorIdentifier || null})
+        ON CONFLICT (id) DO UPDATE SET category = EXCLUDED.category, region = EXCLUDED.region, city = EXCLUDED.city,
+          title = EXCLUDED.title, body = EXCLUDED.body, off = EXCLUDED.off, updated_at = now(), updated_by = EXCLUDED.updated_by`;
+    } catch (e) {
+      if (e && e.code === '42P01') return res.status(503).json({ error: 'Apply the database update 2026-11-24-04-travel-facts (Admin → Database updates) to edit facts.' });
+      console.error('saveTravelFact failed:', e);
+      return res.status(500).json({ error: 'Could not save that fact.' });
+    }
+    await logAudit(sql, { action: 'travel_fact_saved', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'travel_fact', targetId: null, metadata: { id, category, title, off: !!b.off } });
+    return res.status(200).json({ saved: true, id });
+  }
+  if (req.method === 'POST' && req.body && req.body.resetTravelFact) {
+    const TF = require('./_travel-facts');
+    const id = String(req.body.resetTravelFact);
+    if (!TF.FACTS.some(f => f.id === id)) return res.status(400).json({ error: 'Only a built-in fact can go back to its original text. Switch this one off instead.' });
+    try { await sql`DELETE FROM travel_fact_edits WHERE id = ${id}`; }
+    catch (e) { if (!(e && e.code === '42P01')) throw e; }
+    await logAudit(sql, { action: 'travel_fact_reset', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'travel_fact', targetId: null, metadata: { id } });
+    return res.status(200).json({ reset: true, id });
+  }
   // POST { saveOccasion: { id, dates?, off?, accent?, wash?, before?, after? } }
   // Saves only what differs from the code. Clearing a field (sending null)
   // removes the override and the occasion goes back to following the file,
