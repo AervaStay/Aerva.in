@@ -7166,7 +7166,13 @@
     const b = document.createElement('button');
     b.type = 'button'; b.id = 'guideBtn'; b.className = 'guide-btn'; b.setAttribute('aria-label', 'Ollie, your guide: how Aerva works');
     b.innerHTML = `<svg width="38" height="38" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg><span class="guide-btn-q" aria-hidden="true">?</span>`;
-    b.addEventListener('click', () => { const s = document.getElementById('guideSheet'); if(s && !s.hidden) closeGuide(); else openGuide(); });
+    b.addEventListener('click', () => {
+      const s = document.getElementById('guideSheet');
+      if(s && !s.hidden){ closeGuide(); return; }
+      // On a phone the button opens Ollie and Arya first; "How Aerva works" is inside.
+      if(window.aervaGuidesPocketOpen && window.aervaGuidesPocketOpen()) return;
+      openGuide();
+    });
     document.body.appendChild(b);
   }
   function drawGuide(){
@@ -7910,7 +7916,7 @@
       // after someone pressed Next on it (8 seconds).
       const hovering = new Set();
       [l, r].forEach(el => { el.addEventListener('mouseenter', () => hovering.add(el)); el.addEventListener('mouseleave', () => hovering.delete(el)); el.addEventListener('focusin', () => hovering.add(el)); el.addEventListener('focusout', () => hovering.delete(el)); });
-      const showing = (el) => !el.hidden && !el.classList.contains('is-off') && !document.hidden && !hovering.has(el) && Date.now() - (el._touched || 0) > 8000;
+      const showing = (el) => !el.hidden && !el.classList.contains('is-off') && el.offsetParent !== null && !document.hidden && !hovering.has(el) && Date.now() - (el._touched || 0) > 8000;
       l.addEventListener('click', (e) => { if(e.target.closest('[data-owl-next]')) l._touched = Date.now(); });
       r.addEventListener('click', (e) => { if(e.target.closest('[data-fox-next]')) r._touched = Date.now(); });
       setInterval(() => { if(showing(l)){ owlStep(1); drawOwl(true); } }, 10000);
@@ -7930,6 +7936,7 @@
   function sidePlace(){
     const l = document.getElementById('sideOwl'), r = document.getElementById('sideFox');
     if(!l || !r || (l.hidden && r.hidden)) return;
+    if(document.body.classList.contains('guides-pocket')) return;
     const room = sideRoom(); if(!room) return;
     const sp = document.getElementById('spotlight'), bar = document.getElementById('filterBgWrap'), foot = document.querySelector('footer');
     const header = document.querySelector('header');
@@ -7966,14 +7973,19 @@
   }
   function sideGuides(){
     const { l, r } = sideEls();
-    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     const suites = document.getElementById('suites');
     // The home page and its search results alike: wherever the homes are listed.
     const onHome = suites && suites.offsetParent !== null && aervaOnListingsView();
     if(dykFacts === null) loadDidYouKnow();
+    // On a computer the guides stand in the empty sides. On a phone there
+    // are none, so they live behind the Ollie button instead (owner, 24 Nov
+    // 2026: option 2): tap it for a fact or a place; nothing else sits on
+    // the page, and the "Did you know?" row is not shown there.
+    const room = !!sideRoom(), pocket = !!(onHome && !room);
+    guidesPocket(pocket);
     // Each guide shows when it has something: Arya no longer waits for
     // Ollie's facts to load.
-    const base = !!(onHome && sideRoom());
+    const base = !!(onHome && (room || pocket));
     const showL = base && !!(dykFacts && dykFacts.length), showR = base && foxCityList().length > 0;
     const wasR = !r.hidden;
     l.hidden = !showL; r.hidden = !showR;
@@ -7981,8 +7993,57 @@
     if(!showL && !showR) return;
     if(showL) drawOwl(false);
     if(showR && (!wasR || !r.querySelector('.guide-bubble'))) drawFox();
-    sidePlace();
+    if(!pocket) sidePlace();
+    else guidePopTabs();
   }
+  // ---- The phone pocket: Ollie and Arya behind the guide button ----
+  function guidePop(){
+    let p = document.getElementById('guidePop');
+    if(p) return p;
+    p = document.createElement('div');
+    p.id = 'guidePop'; p.className = 'guide-pop'; p.hidden = true; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Ollie and Arya');
+    p.innerHTML = `<div class="gp-head"><div class="gp-tabs" role="tablist">
+        <button type="button" role="tab" data-gp-tab="owl" class="on">Did you know?</button>
+        <button type="button" role="tab" data-gp-tab="fox">Discover</button></div>
+        <button type="button" class="gp-x" data-gp-close aria-label="Close">✕</button></div>
+      <div class="gp-body" id="guidePopBody"></div>
+      <div class="gp-foot"><button type="button" data-gp-howto>How Aerva works</button></div>`;
+    document.body.appendChild(p);
+    p.addEventListener('click', (e) => {
+      if(e.target.closest('[data-gp-close]')){ guidePopOpen(false); return; }
+      if(e.target.closest('[data-gp-howto]')){ guidePopOpen(false); openGuide(); return; }
+      const t = e.target.closest('[data-gp-tab]'); if(t){ p.dataset.tab = t.dataset.gpTab; guidePopTabs(); return; }
+    });
+    document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && !p.hidden) guidePopOpen(false); });
+    return p;
+  }
+  function guidesPocket(on){
+    const { l, r } = sideEls();
+    document.body.classList.toggle('guides-pocket', on);
+    if(on){
+      const body = guidePop().querySelector('#guidePopBody');
+      if(l.parentElement !== body){ body.appendChild(l); body.appendChild(r); l.removeAttribute('style'); r.removeAttribute('style'); }
+    } else {
+      if(l.parentElement !== document.body){ document.body.appendChild(l); document.body.appendChild(r); }
+      guidePopOpen(false);
+    }
+  }
+  function guidePopTabs(){
+    const p = document.getElementById('guidePop'); if(!p) return;
+    const { l, r } = sideEls();
+    let tab = p.dataset.tab || 'owl';
+    if(tab === 'owl' && l.hidden && !r.hidden) tab = 'fox';
+    if(tab === 'fox' && r.hidden && !l.hidden) tab = 'owl';
+    p.querySelectorAll('[data-gp-tab]').forEach(b => { const on = b.dataset.gpTab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.hidden = b.dataset.gpTab === 'owl' ? l.hidden : r.hidden; });
+    l.classList.toggle('gp-shown', tab === 'owl'); r.classList.toggle('gp-shown', tab === 'fox');
+  }
+  function guidePopOpen(on){
+    const p = document.getElementById('guidePop'); if(!p) return;
+    p.hidden = !on;
+    const b = document.getElementById('guideBtn'); if(b) b.classList.toggle('is-open', on);
+    if(on) guidePopTabs();
+  }
+  window.aervaGuidesPocketOpen = () => { if(document.body.classList.contains('guides-pocket')){ const p = guidePop(); guidePopOpen(p.hidden); return true; } return false; };
   // ---- Ollie: one fact, the next one each visit ----
   function owlStep(by){
     const st = sideStore('aerva_owl') || {};

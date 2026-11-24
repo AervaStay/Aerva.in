@@ -5079,3 +5079,24 @@ body.hero-solid .hero-split{ --hero-h: clamp(420px, calc(64vh - var(--site-hdr-h
   body.hero-solid #belowHero{ position:relative; z-index:2; background:var(--band, #fff); box-shadow:0 -14px 30px rgba(28,26,23,0.10); border-radius:22px 22px 0 0; padding-top:1px; }
   body.hero-solid #heroSplit > #filterBgWrap{ position:relative; z-index:3; }
 }
+/* Phones: Ollie and Arya behind the guide button (option 2, 24 Nov 2026) */
+.guide-pop{ position:fixed; right:12px; left:12px; bottom:calc(88px + env(safe-area-inset-bottom, 0px)); z-index:870; max-height:min(72vh, 600px); display:flex; flex-direction:column;
+  background:#fff; border:1px solid #e6dccd; border-radius:20px; box-shadow:0 18px 50px rgba(28,26,23,0.25); overflow:hidden; animation:gp-in .22s ease; }
+.guide-pop[hidden]{ display:none; }
+@keyframes gp-in{ from{ opacity:0; transform:translateY(12px) scale(.98); } to{ opacity:1; transform:none; } }
+.gp-head{ display:flex; align-items:center; gap:8px; padding:10px 10px 8px 12px; border-bottom:1px solid #f0e9de; }
+.gp-tabs{ display:flex; gap:6px; flex:1; }
+.gp-tabs button{ border:1px solid #e6dccd; background:#fff; border-radius:999px; padding:7px 13px; font:inherit; font-size:13.5px; color:#3d342a; cursor:pointer; }
+.gp-tabs button.on{ background:#1c1a17; border-color:#1c1a17; color:#fff; }
+.gp-tabs button[hidden]{ display:none; }
+.gp-x{ width:34px; height:34px; border-radius:50%; border:1px solid #e6dccd; background:#fff; font-size:14px; cursor:pointer; }
+.gp-body{ overflow-y:auto; padding:12px 14px 6px; flex:1; -webkit-overflow-scrolling:touch; }
+.gp-foot{ border-top:1px solid #f0e9de; padding:8px 14px 10px; text-align:center; }
+.gp-foot button{ background:none; border:none; font:inherit; font-size:13.5px; color:#8a6c39; text-decoration:underline; cursor:pointer; }
+#guidePopBody .side-guide{ position:static !important; width:auto !important; top:auto !important; left:auto !important; right:auto !important; opacity:1 !important; pointer-events:auto !important; display:none; }
+#guidePopBody .side-guide.gp-shown:not([hidden]){ display:block; }
+#guidePopBody .side-inner{ max-width:none; }
+#guidePopBody .guide-bubble{ box-shadow:none; }
+#guidePopBody .guide-bubble::after, #guidePopBody .guide-bubble::before{ display:none; }
+.guide-btn.is-open{ box-shadow:0 0 0 3px #c9a46a, 0 10px 26px rgba(28,26,23,0.25); }
+body.guides-pocket #didYouKnow{ display:none !important; }
