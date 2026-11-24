@@ -31,17 +31,64 @@ const MARK = 'data-aerva-brand';          // already branded; do not do it twice
 function header() {
   return `<div ${MARK}="1" style="text-align:center; padding:26px 0 18px; font-family:Georgia,'Times New Roman',serif;">
     <img src="${LOGO}" width="34" height="42" alt="Aerva" style="display:inline-block; border:0; outline:none; text-decoration:none; height:42px; width:34px;">
-    <div style="font-size:13px; letter-spacing:0.3em; color:#1c1a17; margin-top:8px;">AERVA</div>
+    <div class="aerva-word" style="font-size:13px; letter-spacing:0.3em; color:#1c1a17; margin-top:8px;">AERVA</div>
     <div style="font-family:Helvetica,Arial,sans-serif; font-size:9px; letter-spacing:0.2em; color:#8a6c39; margin-top:3px;">STAY ELEGANT</div>
   </div>
   <div style="height:1px; background:#e8e0d2; max-width:520px; margin:0 auto 22px;"></div>`;
 }
 
+// ---- White text when the phone is in dark mode (owner, 24 Nov 2026) ----
+// "All emails should go in white text. Only logo remains as is."
+// Two kinds of mail app, two ways:
+//  1. Gmail and most phone apps turn a light email dark themselves: dark
+//     text becomes white, but a mid-tone (the gold #8a6c39, the grey
+//     #6e675d, the warning red) is left as it is — the gold lines in the
+//     owner's screenshot. So every text colour in the body is written as
+//     near-black: in light mode the email reads black (the site's own rule:
+//     black text in the normal theme), and in dark mode the app turns all of
+//     it white. Light text (on a dark button) is left alone.
+//  2. Apple Mail and others that honour the email's own dark styles get
+//     them: dark page, dark boxes, every word white.
+// The header with the logo is not touched.
+const INK = '#1c1a17';
+function lum(hex) {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  if (h.length !== 6) return null;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function inkText(html) {
+  // style="… color: #xxx …" (not background-color / border-color)
+  return html.replace(/(^|[;"'\s])color\s*:\s*(#[0-9a-fA-F]{3,6})\b/g, (m, pre, hex) => {
+    const L = lum(hex);
+    if (L == null || L > 0.7) return m;             // light text on a dark button: keep
+    return `${pre}color:${INK}`;
+  }).replace(/<font([^>]*)\scolor=("|')?#[0-9a-fA-F]{3,6}\2?/gi, `<font$1 color="${INK}"`)
+    // links with no colour of their own would stay blue: written as text, underlined
+    .replace(/<a\b(?![^>]*\bstyle=)/gi, `<a style="color:${INK}; text-decoration:underline;"`)
+    .replace(/<a\b([^>]*\bstyle=")(?![^"]*\bcolor\s*:)/gi, `<a$1color:${INK}; text-decoration:underline; `);
+}
+const DARK = `<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  @media (prefers-color-scheme: dark) {
+    .aerva-mail { background:#141312 !important; }
+    .aerva-mail .aerva-body, .aerva-mail .aerva-body *:not(img), .aerva-mail .aerva-word { color:#ffffff !important; border-color:#3a3631 !important; }
+    .aerva-mail .aerva-body * { opacity:1 !important; }
+    .aerva-mail .aerva-body div[style*="background"], .aerva-mail .aerva-body p[style*="background"], .aerva-mail .aerva-body td[style*="background"],
+    .aerva-mail .aerva-body table[style*="background"], .aerva-mail .aerva-body span[style*="background"] { background:#24211e !important; }
+  }
+  [data-ogsc] .aerva-body, [data-ogsc] .aerva-body *:not(img) { color:#ffffff !important; }
+</style>`;
+
 function brand(html) {
   const body = String(html == null ? '' : html);
   if (!body.trim()) return body;                    // nothing to brand
   if (body.includes(MARK)) return body;             // already has it
-  return `<div style="background:#ffffff; padding:8px 0;">${header()}${body}</div>`;
+  let inked = body;
+  try { inked = inkText(body); } catch (e) { inked = body; }
+  return `${DARK}<div class="aerva-mail" style="background:#ffffff; padding:8px 0;">${header()}<div class="aerva-body">${inked}</div></div>`;
 }
 
 // Is this the call that sends an email?
@@ -91,4 +138,4 @@ function install() {
 
 install();
 
-module.exports = { brand, header, install, LOGO, MARK };
+module.exports = { brand, header, install, inkText, LOGO, MARK };
