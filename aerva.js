@@ -5023,6 +5023,21 @@
     }).join('');
   }
 
+  // "My taste" as someone else sees it (only what they chose to show;
+  // api/_profiles.js visibleTaste), with the hobbies in common first.
+  function tasteViewHtml(p){
+    const esc = escapeMessageHtml, t = p && p.taste;
+    const common = (p && p.inCommon) || [];
+    if(!t && !common.length) return '';
+    const chip = (h) => `<span class="taste-chip">${h.icon && h.icon !== '•' ? esc(h.icon) + ' ' : ''}${esc(h.label)}</span>`;
+    return `<div class="hp-section taste-view">
+      ${common.length ? `<div class="taste-common"><div class="taste-common-t">You have in common</div><div class="taste-chips">${common.map(h => chip(h).replace('taste-chip', 'taste-chip is-on')).join('')}</div></div>` : ''}
+      ${t && t.hobbies && t.hobbies.length ? `<div class="hp-q">Hobbies</div><div class="taste-chips">${t.hobbies.map(chip).join('')}</div>` : ''}
+      ${t && t.weird ? `<div class="hp-answer"><div class="hp-q">Something weird about me</div><p>${esc(t.weird)}</p></div>` : ''}
+      ${t && t.motivation ? `<div class="hp-answer"><div class="hp-q">What motivates me</div><p>${esc(t.motivation)}</p></div>` : ''}
+      ${t && t.fear ? `<div class="hp-answer"><div class="hp-q">What I fear the most</div><p>${esc(t.fear)}</p></div>` : ''}
+    </div>`;
+  }
   function renderHostProfile(p, badgeHtml){
     const esc = escapeMessageHtml;
     const initial = esc((p.name || '?').trim().charAt(0).toUpperCase());
@@ -5049,7 +5064,7 @@
         <span class="hp-rating-stars" aria-hidden="true">${[1,2,3,4,5].map(i => `<span class="${i <= Math.round(rating.score) ? 'on' : ''}">★</span>`).join('')}</span>
         <span class="hp-rating-count">${rating.count} review${rating.count === 1 ? '' : 's'}</span>
       </div>` : '';
-    const nothingMore = !facts && !answers && !cities && !reviews;
+    const nothingMore = !facts && !answers && !cities && !reviews && !p.taste;
     return `
       <div class="hp-head">
         ${photo}
@@ -5062,6 +5077,7 @@
         </div>
       </div>
       ${facts ? `<div class="hp-section"><div class="hp-facts">${facts}</div></div>` : ''}
+      ${tasteViewHtml(p)}
       ${answers ? `<div class="hp-section"><h3 class="hp-title">Get to know ${esc((p.name || '').split(' ')[0] || 'them')}</h3>${answers}</div>` : ''}
       ${listingCards ? `<div class="hp-section"><h3 class="hp-title">${esc((p.name || '').split(' ')[0] || 'Their')}\u2019s homes & experiences</h3><div class="hp-listings">${listingCards}</div></div>` : ''}
       ${cities ? `<div class="hp-section"><h3 class="hp-title">Hosting in</h3><div class="hp-chips">${cities}</div></div>` : ''}
@@ -5932,6 +5948,7 @@
         <h3>${escapeMessageHtml(listing.property_name)}</h3>
         <div class="loc">${escapeMessageHtml([formatCityArea(listing), listing.property_type].filter(Boolean).join(', '))}${
           capacityText ? ` &middot; ${escapeMessageHtml(capacityText)}` : ''}</div>
+        ${tasteLineFor(listing)}
         <div class="suite-line">
           ${listing.nightly_rate
             ? `<span class="suite-price-amount">${fmtGuest(Number(listing.nightly_rate))}</span><span class="suite-price-unit"> per night</span>`
@@ -6737,6 +6754,10 @@
   // where the rows line up. Kept for this visit only (per account), like
   // the rest of what a person does on the site.
   // =====================================================================
+  // OLLIE THE OWL — Aerva's guide, drawn once and used everywhere: the
+  // "Did you know?" guide, the tour and its ? button, and the support
+  // assistant (owner, 24 Nov 2026: "keep it same everywhere").
+  const OLLIE_PARTS = `<path d="M14 16l7 9M56 16l-7 9" stroke="#a9845a" stroke-width="6" stroke-linecap="round"/><ellipse cx="35" cy="40" rx="24" ry="27" fill="#a9845a"/><ellipse cx="35" cy="47" rx="14" ry="17" fill="#e9d5b4"/><circle cx="26" cy="32" r="9" fill="#fff"/><circle cx="44" cy="32" r="9" fill="#fff"/><g class="owl-eyes"><circle cx="27" cy="33" r="4.5" fill="#2b2118"/><circle cx="45" cy="33" r="4.5" fill="#2b2118"/></g><path d="M32 41l3 5 3-5z" fill="#e39a3b"/>`;
   const CMP_MAX = 3;
   let cmpIds = [];
   const cmpKey = () => 'aerva_compare:' + storageOwner;
@@ -6884,6 +6905,7 @@
   const TOUR_KEY = 'aerva_tour_done', GUIDE_KEY = 'aerva_guide_done';
   function guideDone(){ try{ return JSON.parse(localStorage.getItem(GUIDE_KEY) || '{}') || {}; }catch(e){ return {}; } }
   function guideMark(k){
+    if(typeof tourDemo !== 'undefined' && tourDemo) return;      // Ollie's demo is not the guest doing it
     const d = guideDone(); if(d[k]) return;
     d[k] = 1; try{ localStorage.setItem(GUIDE_KEY, JSON.stringify(d)); }catch(e){}
     const sheet = document.getElementById('guideSheet'); if(sheet && !sheet.hidden) drawGuide();
@@ -6905,7 +6927,8 @@
   function ensureGuideButton(){
     if(document.getElementById('guideBtn')) return;
     const b = document.createElement('button');
-    b.type = 'button'; b.id = 'guideBtn'; b.className = 'guide-btn'; b.setAttribute('aria-label', 'Guide: how Aerva works'); b.textContent = '?';
+    b.type = 'button'; b.id = 'guideBtn'; b.className = 'guide-btn'; b.setAttribute('aria-label', 'Ollie, your guide: how Aerva works');
+    b.innerHTML = `<svg width="38" height="38" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg><span class="guide-btn-q" aria-hidden="true">?</span>`;
     b.addEventListener('click', () => { const s = document.getElementById('guideSheet'); if(s && !s.hidden) closeGuide(); else openGuide(); });
     document.body.appendChild(b);
   }
@@ -6914,7 +6937,7 @@
     const done = guideDone();
     if(storageOwner !== 'anon') done.account = 1;
     const n = GUIDE_ITEMS.filter(i => done[i.k]).length;
-    s.innerHTML = `<div class="guide-head"><div><h3>Getting around Aerva</h3><span>${n} of ${GUIDE_ITEMS.length} done</span></div><button type="button" class="guide-x" data-guide-close aria-label="Close">✕</button></div>
+    s.innerHTML = `<div class="guide-head"><svg class="guide-head-owl" width="44" height="44" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg><div style="flex:1"><h3>Getting around Aerva</h3><span>${n} of ${GUIDE_ITEMS.length} done</span></div><button type="button" class="guide-x" data-guide-close aria-label="Close">✕</button></div>
       <div class="guide-bar"><i style="width:${Math.round(n / GUIDE_ITEMS.length * 100)}%"></i></div>
       <ul class="guide-list">${GUIDE_ITEMS.map((it, i) => `<li class="${done[it.k] ? 'is-done' : ''}"><span class="guide-dot" aria-hidden="true">${done[it.k] ? '✓' : i + 1}</span><span class="guide-t">${it.t}</span>
         ${done[it.k] ? '<span class="guide-ok">Done</span>' : `<button type="button" class="guide-show" data-guide-go="${i}">Show me</button>`}</li>`).join('')}</ul>
@@ -6937,43 +6960,125 @@
   function closeGuide(){ const s = document.getElementById('guideSheet'); if(s) s.hidden = true; }
 
   // The spotlight: the page dims, one thing is lit, a short note sits by it.
+  // THE TOUR DOES THINGS (owner, 24 Nov 2026: "Tour guide should perform
+  // actions … like actual tour guides"; "search the place, (enter the random
+  // place name, date and all)"). Ollie types a place, picks dates and
+  // guests, presses Search, saves a home, ticks Compare — on the real page,
+  // while the guest watches. Nothing it does is kept: when the tour ends or
+  // is skipped, the search, dates, guests, compare list and search history
+  // go back exactly as they were, and nothing is ever saved to the account
+  // (the heart is only shown filling, never saved).
   const TOUR_STOPS = {
-    search: { el: () => document.getElementById('searchBar'), t: 'Start with a place', b: 'Type a city or area, pick your dates and how many are coming. Homes then show what your stay costs.' },
-    card: { el: () => document.querySelector('#suitesContainer .suite-card'), t: 'Open, save or check dates', b: 'Tap a home to see it all. The heart saves it to your wishlist; “Check availability” shows free dates without leaving the list.' },
-    compare: { el: () => document.querySelector('#suitesContainer .suite-card .cmp-tick') || document.querySelector('.cmp-tick'), t: 'Compare up to 3', b: 'Tick “Compare” on two or three homes, then press Compare at the bottom to see them side by side.' },
-    guide: { el: () => document.getElementById('guideBtn'), t: 'Help is always here', b: 'Tap ? any time for this guide: how to book, pay as a group, message a host or cancel.' }
+    search: { el: () => document.getElementById('searchBar'), t: 'Watch me search',
+      b: 'I type a place, pick the dates and how many are coming, then press Search. Prices then show what the stay costs.', act: tourActSearch },
+    card: { el: () => document.querySelector('#suitesContainer .suite-card'), t: 'Open, save or check dates',
+      b: 'Tap a home to see it all. The heart saves it to your wishlist (I am only showing you — nothing is saved). “Check availability” shows free dates without leaving the list.', act: tourActHeart },
+    compare: { el: () => document.getElementById('cmpTray') || document.querySelector('#suitesContainer .suite-card .cmp-tick'), t: 'Compare up to 3',
+      b: 'I ticked “Compare” on two homes. The tray at the bottom collects them; press Compare to see them side by side.', act: tourActCompare },
+    guide: { el: () => document.getElementById('guideBtn'), t: 'I’m always here', b: 'Tap me any time for the guide: how to book, pay as a group, message a host or cancel. I also answer in Help & Support. Everything I did just now has been put back.',
+      act: async () => { try{ tourRestore(); }catch(e){} } }
   };
-  let tourState = null;
+  let tourState = null, tourDemo = null;
+  const tourWait = (ms) => new Promise(r => setTimeout(r, ms));
+  const tourAlive = (tok) => tourState && tourState.tok === tok;
+  // Everything the demo may touch, as it was before.
+  function tourSnapshot(){
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    let recent = null; try{ recent = safeStorage.get(accountKey(RECENT_SEARCHES_KEY)); }catch(e){}
+    return { city: v('searchCity'), lat: v('searchPlaceLat'), lng: v('searchPlaceLng'), arrival: searchArrivalDate, departure: searchDepartureDate,
+      guests: Object.assign({}, guestCounts), match: specificListingMatch, matchGeo: specificListingMatchGeo, cmp: cmpIds.slice(), recent, searched: false };
+  }
+  function tourRestore(){
+    const d = tourDemo; if(!d) return;
+    document.querySelectorAll('.tour-fake-fav').forEach(b => b.classList.remove('tour-fake-fav'));
+    if(JSON.stringify(cmpIds) !== JSON.stringify(d.cmp)){ cmpIds = d.cmp; cmpSave(); cmpPaint(); cmpDrawTray(); }
+    try{ if(d.recent == null) safeStorage.remove(accountKey(RECENT_SEARCHES_KEY)); else safeStorage.set(accountKey(RECENT_SEARCHES_KEY), d.recent); }catch(e){}
+    if(d.searched){
+      const set = (id, val) => { const el = document.getElementById(id); if(el) el.value = val; };
+      set('searchCity', d.city); set('searchPlaceLat', d.lat); set('searchPlaceLng', d.lng);
+      const c = document.getElementById('searchCity'); if(c) c.dispatchEvent(new Event('input'));
+      searchArrivalDate = d.arrival; searchDepartureDate = d.departure;
+      Object.assign(guestCounts, d.guests);
+      specificListingMatch = d.match; specificListingMatchGeo = d.matchGeo;
+      try{ updateDateRangeBtn(); updateGuestsTrigger(); renderCalendar(); }catch(e){}
+      try{ performSearch(); }catch(e){}      // still under tourDemo: not counted as the guest searching
+      try{ const ac = document.querySelector('.place-suggestions, .search-suggestions'); if(ac) ac.hidden = true; }catch(e){}
+    }
+    tourDemo = null;
+  }
+  async function tourActSearch(tok){
+    const inp = document.getElementById('searchCity'); if(!inp) return;
+    // A place Aerva has homes in, picked at random.
+    const cities = [...new Set(approvedListings.map(l => fyCity(l)).filter(Boolean))];
+    const place = cities.length ? cities[Math.floor(Math.random() * cities.length)] : 'Pune';
+    tourDemo.searched = true;
+    inp.value = ''; inp.classList.add('tour-typing');
+    for(const ch of place){ if(!tourAlive(tok)) return; inp.value += ch; await tourWait(110); }
+    inp.classList.remove('tour-typing');
+    document.getElementById('searchPlaceLat').value = ''; document.getElementById('searchPlaceLng').value = '';
+    await tourWait(350); if(!tourAlive(tok)) return;
+    // Next weekend, Friday to Sunday, two guests.
+    const d = new Date(); const add = (5 - d.getDay() + 7) % 7 || 7; d.setDate(d.getDate() + add);
+    const iso = (x) => x.toLocaleDateString('sv-SE');
+    const sun = new Date(d); sun.setDate(d.getDate() + 2);
+    searchArrivalDate = iso(d); searchDepartureDate = iso(sun);
+    try{ updateDateRangeBtn(); renderCalendar(); }catch(e){}
+    await tourWait(600); if(!tourAlive(tok)) return;
+    guestCounts.adults = 2; try{ updateGuestsTrigger(); }catch(e){}
+    await tourWait(600); if(!tourAlive(tok)) return;
+    const btn = document.getElementById('searchBtn'); if(btn){ btn.classList.add('tour-press'); setTimeout(() => btn.classList.remove('tour-press'), 500); }
+    tourDemo.active = true;
+    try{ await performSearch(); }catch(e){}
+    tourDemo && (tourDemo.active = false);
+  }
+  async function tourActHeart(tok){
+    await tourWait(700); if(!tourAlive(tok)) return;
+    const h = document.querySelector('#suitesContainer .suite-card .fav-heart');
+    if(h && !h.classList.contains('is-fav')) h.classList.add('tour-fake-fav');
+  }
+  async function tourActCompare(tok){
+    const ticks = [...document.querySelectorAll('#suitesContainer .suite-card .cmp-tick')].filter(t => !cmpIds.includes(String(t.dataset.cmp))).slice(0, 2);
+    for(const t of ticks){
+      if(!tourAlive(tok)) return;
+      t.scrollIntoView({ behavior: 'instant', block: 'center' });
+      await tourWait(500); if(!tourAlive(tok)) return;
+      if(cmpIds.length < CMP_MAX){ cmpIds.push(String(t.dataset.cmp)); cmpSave(); cmpPaint(); cmpDrawTray(); }
+    }
+    await tourWait(300);
+    tourShow(true);      // point at the tray now that it is there
+  }
   function runTour(stops){
-    stops = (stops || ['search', 'card', 'guide']).filter(k => { const el = TOUR_STOPS[k].el(); return el && el.getClientRects().length; });
+    stops = (stops || ['search', 'card', 'compare', 'guide']).filter(k => { if(k === 'compare' || k === 'guide') return true; const el = TOUR_STOPS[k].el(); return el && el.getClientRects().length; });
     if(!stops.length) return;
     endTour(true);
-    tourState = { stops, i: 0 };
+    tourState = { stops, i: 0, tok: Math.random() };
+    tourDemo = tourSnapshot();
     const ov = document.createElement('div'); ov.id = 'tourLayer'; ov.className = 'tour-layer';
     ov.innerHTML = '<div class="tour-hole"></div><div class="tour-tip" role="dialog" aria-live="polite"></div>';
     document.body.appendChild(ov);
     ov.addEventListener('click', (e) => {
-      if(e.target.closest('[data-tour-next]')){ tourState.i++; if(tourState.i >= tourState.stops.length) endTour(); else tourShow(); return; }
-      if(e.target.closest('[data-tour-back]')){ tourState.i = Math.max(0, tourState.i - 1); tourShow(); return; }
+      if(e.target.closest('[data-tour-next]')){ tourState.i++; tourState.tok = Math.random(); if(tourState.i >= tourState.stops.length) endTour(); else tourShow(); return; }
+      if(e.target.closest('[data-tour-back]')){ tourState.i = Math.max(0, tourState.i - 1); tourState.tok = Math.random(); tourShow(); return; }
       if(e.target.closest('[data-tour-skip]')) endTour();
     });
     window.addEventListener('resize', tourPlace); window.addEventListener('scroll', tourPlace, { passive: true });
     tourState.timer = setInterval(tourPlace, 300);
     tourShow();
   }
-  function tourShow(){
+  function tourShow(again){
     if(!tourState) return;
     const k = tourState.stops[tourState.i], stop = TOUR_STOPS[k], el = stop.el();
     if(!el){ endTour(); return; }
     const fixed = getComputedStyle(el).position === 'fixed';
     if(!fixed){ const rr = el.getBoundingClientRect(); el.scrollIntoView({ behavior: 'instant', block: rr.height > window.innerHeight * 0.55 ? 'start' : 'center' }); if(rr.height > window.innerHeight * 0.55) window.scrollBy({ top: -110, behavior: 'instant' }); }
     const last = tourState.i === tourState.stops.length - 1, many = tourState.stops.length > 1;
-    document.querySelector('#tourLayer .tour-tip').innerHTML = `${many ? `<span class="tour-step">${tourState.i + 1} of ${tourState.stops.length}</span>` : ''}
+    document.querySelector('#tourLayer .tour-tip').innerHTML = `<div class="tour-ollie"><svg width="40" height="40" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg><span>Ollie, your guide${many ? ` · ${tourState.i + 1} of ${tourState.stops.length}` : ''}</span></div>
       <h4>${stop.t}</h4><p>${stop.b}</p>
       <div class="tour-foot">${tourState.i > 0 ? '<button type="button" class="tour-link" data-tour-back>Back</button>' : (last ? '<span></span>' : '<button type="button" class="tour-link" data-tour-skip>Skip tour</button>')}
         <button type="button" class="tour-next" data-tour-next>${last ? 'Got it' : 'Next'}</button></div>`;
     tourPlace();
     const nb = document.querySelector('#tourLayer [data-tour-next]'); if(nb) nb.focus({ preventScroll: true });
+    if(!again && stop.act){ const tok = tourState.tok; Promise.resolve().then(() => stop.act(tok)).catch(() => {}); }
   }
   function tourPlace(){
     if(!tourState) return;
@@ -6999,6 +7104,7 @@
   }
   function endTour(silent){
     const ov = document.getElementById('tourLayer'); if(ov) ov.remove();
+    try{ tourRestore(); }catch(e){ console.error('tour restore', e); }
     if(tourState && tourState.timer) clearInterval(tourState.timer);
     window.removeEventListener('resize', tourPlace); window.removeEventListener('scroll', tourPlace);
     if(tourState && !silent){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} }
@@ -7071,8 +7177,9 @@
       const l = approvedListings.find(x => String(x.id) === String(id));
       const c = fyCoords(l); if(c) pts.push({ ...c, w: 1.5, label: (l.city || '').split(',')[0], why: 'saved' });
     });
-    if(!pts.length && !Object.keys(cats).length) return null;
-    return { pts, cats, seenIds };
+    const taste = aervaTaste();
+    if(!pts.length && !Object.keys(cats).length && !(taste && (taste.ids.length || taste.own.length))) return null;
+    return { pts, cats, seenIds, taste };
   }
   // The strongest nearby signal for something at c, and how it scores.
   function fyNearest(sig, c, minKm){
@@ -7090,6 +7197,101 @@
     const what = n.p.why === 'search' ? 'you searched' : n.p.why === 'saved' ? 'a home you saved' : 'where you looked';
     return n.d < 15 ? (n.p.why === 'search' ? `You searched ${n.p.label}` : `In ${n.p.label}, ${what}`) : `${Math.round(n.d)} km from ${n.p.label}, ${what}`;
   };
+
+  // =====================================================================
+  // THE TASTE MATCH (owner, 24 Nov 2026: "based on user filling these
+  // details - show these cards and also choice that has selected from
+  // listing - makes a match of his taste"). The person's own hobbies and
+  // fears (Profile → My taste), with the homes they opened and saved, order
+  // the fact cards, feed "Picked for you", and mark homes that suit them
+  // ("Your taste · …", always saying why). Signed in only; kept per account
+  // on this device and refreshed from the profile once a day.
+  // =====================================================================
+  const TASTE_KEYS = {
+    trekking: [/\btrek|hik(e|ing)|trail|hill/i, 'Adventure & Outdoors'], photography: [/scenic|view|sunset|sunrise/i, null],
+    food: [/food|cook|kitchen|cuisine|spice|chef|meal/i, 'Food & Drink'], history: [/heritage|haveli|fort|palace|histor|ancient|centur|stepwell|carved/i, 'Arts & Culture'],
+    ghosts: [/haunt|ghost|legend|curse/i, null], wildlife: [/wildlife|forest|jungle|tiger|safari|national park/i, 'Nature & Wildlife'],
+    beaches: [/beach|\bsea\b|coast|ocean|island/i, null], mountains: [/mountain|\bhills?\b|himalaya|valley|ladakh|spiti|\bpeak/i, null],
+    yoga: [/yoga|\bspa\b|wellness|meditat/i, 'Wellness & Spa'], music: [/music|song|melod|whistl/i, null], art: [/\bart\b|paint|craft|carved/i, 'Arts & Culture'],
+    reading: [/library|\bbooks?\b|reading|quiet/i, null], stargazing: [/\bstar|dark sky|night sky|terrace|rooftop/i, null], cricket: [/cricket/i, null],
+    roadtrips: [/\bdrive|\broad\b|route|highway/i, 'Tour Package'], festivals: [/festival|celebrat/i, null], adventure: [/adventure|raft|paraglid|zipline|kayak|trek/i, 'Adventure & Outdoors'],
+    spirituality: [/temple|spiritual|monaster|saint|deity|ashram/i, null], birdwatching: [/\bbirds?\b|ornitholog/i, 'Nature & Wildlife'], cycling: [/cycl|bicycle|\bbikes?\b/i, null]
+  };
+  const TASTE_LABEL = { trekking: 'trekking', photography: 'photography', food: 'food', history: 'history & forts', ghosts: 'ghost stories', wildlife: 'wildlife', beaches: 'beaches',
+    mountains: 'mountains', yoga: 'wellness', music: 'music', art: 'art', reading: 'reading', stargazing: 'stargazing', cricket: 'cricket', roadtrips: 'road trips',
+    festivals: 'festivals', adventure: 'adventure', spirituality: 'spirituality', birdwatching: 'birdwatching', cycling: 'cycling' };
+  const TASTE_HOBBY_ID = { 'trekking': 'trekking', 'photography': 'photography', 'food & cooking': 'food', 'history & forts': 'history', 'ghost stories': 'ghosts', 'wildlife': 'wildlife',
+    'beaches': 'beaches', 'mountains': 'mountains', 'yoga & wellness': 'yoga', 'music': 'music', 'art': 'art', 'reading': 'reading', 'stargazing': 'stargazing', 'cricket': 'cricket',
+    'road trips': 'roadtrips', 'festivals': 'festivals', 'adventure sports': 'adventure', 'spirituality': 'spirituality', 'birdwatching': 'birdwatching', 'cycling': 'cycling' };
+  const FEAR_KEYS = { 'snakes': /snake|cobra/i, 'ghosts': /haunt|ghost|curse/i, 'the dark': /haunt|after dark|night/i, 'heights': /highest|height|cliff|metres/i,
+    'deep water': /\blake|\bsea\b|deep|swim/i, 'spiders': /spider/i, 'flying': /flight|flying|plane/i, 'crowds': /crowd|thousands/i };
+  const TASTE_KEY = 'aerva_taste';
+  function aervaTasteStore(t){
+    if(storageOwner === 'anon') return;
+    try{ safeStorage.set(accountKey(TASTE_KEY), JSON.stringify({ at: Date.now(), taste: t || null })); }catch(e){}
+    aervaTasteCache = null;
+    try{ applyFiltersAndRender(); }catch(e){}
+  }
+  async function aervaTasteRefresh(){
+    if(storageOwner === 'anon' || !guestAuthToken()) return;
+    let cur = null; try{ cur = JSON.parse(safeStorage.get(accountKey(TASTE_KEY)) || 'null'); }catch(e){}
+    if(cur && Date.now() - cur.at < 864e5) return;
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=profile', { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
+      const d = await r.json(); if(r.ok && d.profile) aervaTasteStore(d.profile.about && d.profile.about.taste);
+    }catch(e){}
+  }
+  let aervaTasteCache = null;
+  // { ids: [hobby ids], own: [RegExp], fears: [RegExp], homes: { type, amenities[] } } or null
+  function aervaTaste(){
+    if(storageOwner === 'anon') return null;
+    if(aervaTasteCache && aervaTasteCache.owner === storageOwner && aervaTasteCache.n === approvedListings.length) return aervaTasteCache.v;
+    let raw = null; try{ raw = (JSON.parse(safeStorage.get(accountKey(TASTE_KEY)) || 'null') || {}).taste; }catch(e){}
+    const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const ids = [], own = [];
+    ((raw && raw.hobbies) || []).forEach(h => {
+      const id = TASTE_HOBBY_ID[String(h).toLowerCase()];
+      if(id) ids.push(id);
+      else { const words = String(h).toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 4); if(words.length) own.push({ label: String(h).toLowerCase(), re: new RegExp(words.map(w => esc(w.slice(0, 6))).join('|'), 'i') }); }
+    });
+    const fears = [];
+    if(raw && raw.fear){ const f = String(raw.fear).toLowerCase(); if(FEAR_KEYS[f]) fears.push(FEAR_KEYS[f]); else { const w = f.split(/[^a-z]+/).filter(x => x.length >= 4); if(w.length) fears.push(new RegExp(w.map(esc).join('|'), 'i')); } }
+    // What their choices say: the kind of home and the features that keep
+    // coming up in the homes they saved and opened.
+    let viewed = []; try{ viewed = (JSON.parse(safeStorage.get(recentlyViewedKey())) || []).filter(v => v.type === 'stay').map(v => String(v.id)); }catch(e){}
+    const chosen = [...new Set(getFavoriteIds().map(String).concat(viewed))].map(id => approvedListings.find(l => String(l.id) === id)).filter(Boolean);
+    const homes = { type: null, amenities: [] };
+    if(chosen.length >= 2){
+      const tc = {}; chosen.forEach(l => { if(l.property_type) tc[l.property_type] = (tc[l.property_type] || 0) + 1; });
+      const top = Object.entries(tc).sort((a, b) => b[1] - a[1])[0];
+      if(top && top[1] >= 2 && top[1] / chosen.length >= 0.6) homes.type = top[0];
+      const ac = {}; chosen.forEach(l => (Array.isArray(l.amenities) ? l.amenities : []).forEach(a => { const k = String(a).trim(); if(k) ac[k] = (ac[k] || 0) + 1; }));
+      const common = ['Pool', 'Swimming pool', 'Hot tub', 'Jacuzzi', 'Garden', 'Balcony', 'Terrace', 'Fireplace', 'Barbecue', 'Sea view', 'Mountain view', 'Lake view'];
+      homes.amenities = Object.entries(ac).filter(([k, n]) => n >= 2 && n / chosen.length >= 0.6 && common.some(c => c.toLowerCase() === k.toLowerCase())).map(([k]) => k).slice(0, 2);
+    }
+    const v = (ids.length || own.length || fears.length || homes.type || homes.amenities.length) ? { ids, own, fears, homes } : null;
+    aervaTasteCache = { owner: storageOwner, n: approvedListings.length, v };
+    return v;
+  }
+  // Which of their hobbies a piece of text speaks to.
+  function tasteHits(t, text, category){
+    if(!t) return [];
+    const out = [];
+    t.ids.forEach(id => { const k = TASTE_KEYS[id]; if(k && (k[0].test(text) || (category && k[1] && k[1] === category))) out.push(TASTE_LABEL[id]); });
+    t.own.forEach(o => { if(o.re.test(text)) out.push(o.label); });
+    return [...new Set(out)];
+  }
+  const tasteFeared = (t, text) => !!(t && t.fears.some(re => re.test(text)));
+  // "Your taste · mountains, pool" on a home card: only with a real reason.
+  function tasteLineFor(listing){
+    const t = aervaTaste(); if(!t) return '';
+    const text = [listing.property_name, listing.description, listing.property_type, listing.city, listing.area, (listing.amenities || []).join(' ')].join(' ');
+    const why = tasteHits(t, text).slice(0, 2);
+    if(t.homes.amenities.length){ const am = (listing.amenities || []).map(a => String(a).toLowerCase()); t.homes.amenities.forEach(a => { if(why.length < 2 && am.includes(a.toLowerCase())) why.push(a.toLowerCase()); }); }
+    if(!why.length && t.homes.type && listing.property_type === t.homes.type) why.push('like the ' + String(t.homes.type).toLowerCase() + 's you saved');
+    if(!why.length) return '';
+    return `<div class="taste-line"><i aria-hidden="true"></i>Your taste · ${escapeMessageHtml(why.join(', '))}</div>`;
+  }
   function fyBuild(sig){
     // Places: towns where Aerva has something, near — but not at — what they looked at.
     const towns = {};
@@ -7102,23 +7304,29 @@
     };
     approvedListings.forEach(l => add(l, 'stay')); approvedExperiences.forEach(e => add(e, 'exp'));
     const searched = new Set(sig.pts.filter(p => p.why === 'search').map(p => fyNorm(p.label)));
+    // A town's homes and experiences, as one text to match their hobbies against.
+    const townText = {};
+    approvedListings.concat(approvedExperiences).forEach(x => { const k = fyNorm(fyCity(x)); if(k) townText[k] = (townText[k] || '') + ' ' + [x.property_name, x.description, x.property_type, x.experience_category, (x.amenities || []).join(' ')].join(' '); });
     const places = Object.values(towns).map(t => ({ ...t, lat: t.lat / t.n, lng: t.lng / t.n }))
       .filter(t => !searched.has(fyNorm(t.name)))
-      .map(t => ({ t, n: fyNearest(sig, t, 10) })).filter(x => x.n)
-      .sort((a, b) => b.n.s - a.n.s).slice(0, 8)
-      .map(({ t, n }) => ({ kind: 'place', id: t.name, title: t.name, sub: [t.stays ? `${t.stays} stay${t.stays === 1 ? '' : 's'}` : '', t.exps ? `${t.exps} experience${t.exps === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), photo: t.photo, why: fyWhy(n) }));
+      .map(t => { const n = fyNearest(sig, t, 10); const hits = tasteHits(sig.taste, townText[fyNorm(t.name)] || ''); return { t, n, hits, s: (n ? n.s : 0) + hits.length * 0.9 }; })
+      .filter(x => x.s > 0)
+      .sort((a, b) => b.s - a.s).slice(0, 8)
+      .map(({ t, n, hits }) => ({ kind: 'place', id: t.name, title: t.name, sub: [t.stays ? `${t.stays} stay${t.stays === 1 ? '' : 's'}` : '', t.exps ? `${t.exps} experience${t.exps === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), photo: t.photo,
+        why: n ? fyWhy(n) : `For your love of ${hits.slice(0, 2).join(' & ')}` }));
     const expCards = (pool) => pool.filter(e => !sig.seenIds.has('experience:' + e.id)).map(e => {
       const c = fyCoords(e); const n = c ? fyNearest(sig, c) : null;
       const catHits = sig.cats[e.experience_category] || 0;
-      const s = (n ? n.s : 0) + catHits * 0.8;
-      return { e, n, s, catHits };
-    }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8).map(({ e, n, catHits }) => {
+      const hits = tasteHits(sig.taste, [e.property_name, e.description].join(' '), e.experience_category);
+      const s = (n ? n.s : 0) + catHits * 0.8 + hits.length * 0.9;
+      return { e, n, s, catHits, hits };
+    }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8).map(({ e, n, catHits, hits }) => {
       const amt = Number(e.price || e.nightly_rate);
       const price = amt ? `from ${fmtGuest(amt)}${e.experience_price_unit === 'per_person' ? ' a person' : ''}` : '';
       const len = Number(e.experience_duration_days) > 1 ? `${Number(e.experience_duration_days)} days` : (e.experience_duration_hours ? `${Number(e.experience_duration_hours)} hr` : '');
       return { kind: 'exp', id: e.id, title: e.property_name, sub: [fyCity(e), len, price].filter(Boolean).join(' · '),
         photo: spPhoto(e),
-        why: n ? fyWhy(n) : `Like the ${e.experience_category} you opened` };
+        why: hits.length && !n ? `You love ${hits.slice(0, 2).join(' & ')}` : n ? fyWhy(n) + (hits.length ? ` · you love ${hits[0]}` : '') : `Like the ${e.experience_category} you opened` };
     });
     return { places, exps: expCards(approvedExperiences.filter(e => !isPackage(e))), packs: expCards(approvedExperiences.filter(isPackage)) };
   }
@@ -7132,7 +7340,8 @@
     if(!tabs.length) return;
     if(!tabs.some(t => t[0] === fyTab)) fyTab = tabs[0][0];
     const labels = [...new Set(sig.pts.filter(p => p.why === 'search').map(p => p.label))].slice(0, 2);
-    document.getElementById('fyKicker').textContent = labels.length ? 'Because you searched ' + labels.join(' · ') : 'From what you looked at';
+    const loves = sig.taste ? sig.taste.ids.slice(0, 2).map(id => TASTE_LABEL[id]) : [];
+    document.getElementById('fyKicker').textContent = labels.length ? 'Because you searched ' + labels.join(' · ') : loves.length ? 'Because you love ' + loves.join(' & ') : 'From what you looked at';
     document.getElementById('fyChips').innerHTML = tabs.length > 1 ? tabs.map(([k, l, list]) => `<button type="button" class="fy-chip${k === fyTab ? ' is-on' : ''}" data-fy-tab="${k}" aria-pressed="${k === fyTab}">${l} <span>${list.length}</span></button>`).join('') : '';
     const list = tabs.find(t => t[0] === fyTab)[2];
     document.getElementById('fyRow').innerHTML = list.map(c => `<button type="button" class="fy-card" data-fy-kind="${c.kind}" data-fy-id="${escapeMessageHtml(String(c.id))}">
@@ -7168,22 +7377,39 @@
   async function loadDidYouKnow(){
     if(dykAsked) return; dykAsked = true;
     try{
-      const cached = sessionStorage.getItem('aerva_dyk');
+      // The set changes every Monday (India time): the cache is per week.
+      const cached = sessionStorage.getItem('aerva_dyk:' + dykWeek());
       if(cached){ dykFacts = JSON.parse(cached); renderDidYouKnow(); return; }
     }catch(e){}
     try{
       const r = await fetch(SUITES_API_BASE + '/api/get-listings?travelFacts=1');
       const d = await r.json();
       dykFacts = Array.isArray(d.facts) ? d.facts : [];
-      try{ sessionStorage.setItem('aerva_dyk', JSON.stringify(dykFacts)); }catch(e){}
+      try{ sessionStorage.setItem('aerva_dyk:' + (d.week || dykWeek()), JSON.stringify(dykFacts)); }catch(e){}
     }catch(e){ dykFacts = []; }
     renderDidYouKnow();
+  }
+  function dykWeek(){
+    const ist = new Date(Date.now() + 5.5 * 3600e3), day = (ist.getUTCDay() + 6) % 7;
+    return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - day)).toISOString().slice(0, 10);
   }
   function dykOrder(list){
     // Same order all day, a new one tomorrow.
     const seed = Number(new Date().toISOString().slice(0, 10).replace(/-/g, ''));
     const h = (s) => { let x = seed; for(const ch of String(s)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x; };
     return list.slice().sort((a, b) => h(a.id) - h(b.id));
+  }
+  // Their taste first (hobbies up, fears down), then the day's order.
+  function dykScored(cat){
+    const taste = aervaTaste();
+    const scored = dykOrder((dykFacts || []).filter(f => !cat || cat === 'all' || f.category === cat)).map((f, i) => {
+      const text = f.title + ' ' + f.body + ' ' + f.region;
+      const hits = tasteHits(taste, text + (f.category === 'haunted' ? ' haunted ghost' : ''));
+      return { f, i, hits, s: hits.length * 2 - (tasteFeared(taste, text + (f.category === 'haunted' ? ' haunted' : '')) ? 3 : 0) };
+    });
+    scored.sort((a, b) => b.s - a.s || a.i - b.i);
+    const why = {}; scored.forEach(x => { if(x.hits.length) why[x.f.id] = x.hits.slice(0, 2).join(' & '); });
+    return { list: scored.map(x => x.f), why };
   }
   function dykHasStays(city){
     const k = fyNorm(city); if(!k) return false;
@@ -7194,7 +7420,7 @@
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     if(searching){ sec.hidden = true; return; }
     if(dykFacts === null){ sec.hidden = true; loadDidYouKnow(); return; }
-    const list = dykOrder(dykFacts.filter(f => dykCat === 'all' || f.category === dykCat));
+    const { list, why } = dykScored(dykCat);
     sec.hidden = !dykFacts.length;
     if(!dykFacts.length) return;
     const CAT = { places: 'Places', weird: 'Weird', haunted: 'Haunted' };
@@ -7207,11 +7433,13 @@
         <div class="dyk-body">
           <span class="dyk-k">${CAT[f.category] || ''}${f.region ? ' · ' + escapeMessageHtml(f.region) : ''}</span>
           <h4>${escapeMessageHtml(f.title)}</h4><p>${escapeMessageHtml(f.body)}</p>
+          ${why[f.id] ? `<span class="dyk-why">You like ${escapeMessageHtml(why[f.id])}</span>` : ''}
           ${f.city && dykHasStays(f.city) ? `<button type="button" class="dyk-go" data-dyk-city="${escapeMessageHtml(f.city)}">Stays near ${escapeMessageHtml(f.city)} →</button>` : ''}
         </div>
       </article>`).join('');
     const row = document.getElementById('dykRow'); if(row) row.scrollLeft = 0;
     dykWatch();
+    try{ sideGuides(); }catch(e){ console.error('side guides', e); }
   }
   // CARTOON CARDS (owner, 24 Nov 2026: "show facts with cartoon or special
   // effects that makes user read them" — design A). Each kind of fact has
@@ -7245,13 +7473,9 @@
         <circle cx="120" cy="78" r="13" fill="#fff"/><circle class="dyk-eye" cx="123" cy="78" r="6" fill="#173a24"/>
         <path class="dyk-tongue" d="M134 92q18 0 16 10" stroke="#e0607a" stroke-width="4" fill="none" stroke-linecap="round"/></g>
         <circle class="dyk-fly" cx="164" cy="56" r="3" fill="#173a24"/></svg>`,
-      // a curious owl
-      () => `<svg viewBox="0 0 200 140"><path d="M40 118h120" stroke="#8a6a3a" stroke-width="6" stroke-linecap="round"/>
-        <g class="dyk-owl"><ellipse cx="100" cy="82" rx="34" ry="38" fill="#a9845a"/><ellipse cx="100" cy="92" rx="20" ry="24" fill="#e9d5b4"/>
-        <path d="M70 52l8 14M130 52l-8 14" stroke="#a9845a" stroke-width="8" stroke-linecap="round"/>
-        <circle cx="86" cy="70" r="12" fill="#fff"/><circle cx="114" cy="70" r="12" fill="#fff"/>
-        <circle class="dyk-eye" cx="87" cy="71" r="6" fill="#2b2118"/><circle class="dyk-eye" cx="113" cy="71" r="6" fill="#2b2118"/>
-        <path d="M96 82l4 7 4-7z" fill="#e39a3b"/></g></svg>`
+      // Ollie the owl, the same everywhere on Aerva (owner, 24 Nov 2026)
+      () => `<svg viewBox="0 0 200 140"><path d="M40 122h120" stroke="#8a6a3a" stroke-width="6" stroke-linecap="round"/>
+        <g class="dyk-owl"><svg x="58" y="30" width="84" height="84" viewBox="0 0 70 70">${OLLIE_PARTS}</svg></g></svg>`
     ],
     places: [
       // mountains and a rising sun
@@ -7282,6 +7506,182 @@
     if(!sec || dykObserver || !('IntersectionObserver' in window)) { if(sec && !('IntersectionObserver' in window)) sec.classList.add('is-live'); return; }
     dykObserver = new IntersectionObserver((es) => es.forEach(e => sec.classList.toggle('is-live', e.isIntersecting)), { threshold: 0.1 });
     dykObserver.observe(sec);
+  }
+
+  // =====================================================================
+  // THE TWO GUIDES IN THE EMPTY SIDES (owner, 24 Nov 2026: design C, "a
+  // little guide who talks"; "just reveal 1 card at a time on each side.
+  // Don't clutter the website. if it is refreshed, skip that fact and moved
+  // to next"). Only where the page has empty sides (wide screens) and only
+  // on the plain home page; there the inline "Did you know?" row is hidden.
+  //   Left  — Ollie the owl tells one fact of the week. Each visit moves to
+  //           the next one; one already seen is skipped.
+  //   Right — Tara, a local guide: "Discover <city>", one place to see. Each visit
+  //           moves to the next place; after a city's last, the next city.
+  //           Cities: nearest to the guest first when their location is
+  //           known; otherwise in A→Z order of home name (BellaVista →
+  //           Pune), a city already shown skipped.
+  // The places come from the listing pages' "Location & nearby" (OpenStreet-
+  // Map, with Wikipedia's one-line summary where it has one).
+  // =====================================================================
+  const OWL_SVG = (size, cls) => `<svg class="${cls || ''}" width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true">${OLLIE_PARTS}</svg>`;
+  // Tara, a local tour guide (owner, 24 Nov 2026: "use a guide kind of
+  // image not fox"): explorer hat, a little flag to follow, a bag.
+  const FOX_SVG = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 70 70" aria-hidden="true"><g class="guide-flag"><path d="M58 12v40" stroke="#5a3a1d" stroke-width="2.5" stroke-linecap="round"/><path d="M58 12l12 4-12 5z" fill="#c0392b"/></g><path d="M22 70v-8c0-8 6-13 13-13s13 5 13 13v8z" fill="#2f6b7a"/><path d="M30 50l5 7 5-7" fill="#f4ebe3"/><rect x="45" y="54" width="9" height="12" rx="2" fill="#8a5a2b"/><circle cx="35" cy="35" r="13" fill="#e9b48a"/><g class="fox-eyes"><circle cx="30.5" cy="35" r="1.8" fill="#2b2118"/><circle cx="39.5" cy="35" r="1.8" fill="#2b2118"/></g><path d="M31 41q4 3 8 0" stroke="#2b2118" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M20 27q15-6 30 0l-2 3q-13-4-26 0z" fill="#c9a26b"/><path d="M25 27q1-11 10-11t10 11z" fill="#d8b47c"/><path d="M25.5 24.5h19" stroke="#8a5a2b" stroke-width="2.5"/><path d="M53 52l5-8" stroke="#e9b48a" stroke-width="4" stroke-linecap="round"/></svg>`;
+  window.AERVA_OWL_SVG = OWL_SVG;
+  const SIDE_MIN = 300;
+  let sideMoved = { owl: false, fox: false }, foxCities = null;
+  const sideStore = (k, v) => { try{ if(v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); }catch(e){ return null; } };
+  function sideEls(){
+    let l = document.getElementById('sideOwl'), r = document.getElementById('sideFox');
+    if(!l){
+      const mk = (id, cls) => { const a = document.createElement('aside'); a.id = id; a.className = 'side-guide ' + cls; a.hidden = true; a.innerHTML = '<div class="side-inner"></div>'; document.body.appendChild(a); return a; };
+      l = mk('sideOwl', 'is-left'); r = mk('sideFox', 'is-right');
+      l.setAttribute('aria-label', 'Did you know?'); r.setAttribute('aria-label', 'Discover');
+      l.addEventListener('click', (e) => {
+        if(e.target.closest('[data-owl-next]')){ owlStep(1); drawOwl(true); return; }
+        const g = e.target.closest('[data-dyk-city]'); if(g) fySearchPlace(g.dataset.dykCity);
+      });
+      r.addEventListener('click', (e) => {
+        if(e.target.closest('[data-fox-next]')){ foxStep(); return; }
+        const g = e.target.closest('[data-fox-city]'); if(g) fySearchPlace(g.dataset.foxCity);
+      });
+      window.addEventListener('resize', () => { try{ sideGuides(); }catch(e){} });
+      window.addEventListener('scroll', sidePlace, { passive: true });
+    }
+    return { l, r };
+  }
+  // Where the empty sides are, and from where to where the guides may sit:
+  // below the big photo, above the footer.
+  function sideRoom(){
+    const wrap = document.querySelector('#availableSectionWrap') || document.querySelector('#suites .wrap');
+    if(!wrap) return null;
+    const w = wrap.getBoundingClientRect().width;
+    const side = (window.innerWidth - w) / 2;
+    return side >= SIDE_MIN + 20 ? { side, width: Math.min(320, side - 40) } : null;
+  }
+  function sidePlace(){
+    const l = document.getElementById('sideOwl'), r = document.getElementById('sideFox');
+    if(!l || l.hidden) return;
+    const room = sideRoom(); if(!room) return;
+    const sp = document.getElementById('spotlight'), bar = document.getElementById('filterBgWrap'), foot = document.querySelector('footer');
+    const header = document.querySelector('header');
+    const topLimit = Math.max((header ? header.getBoundingClientRect().bottom : 0) + 24,
+      (sp && !sp.hidden ? sp.getBoundingClientRect().bottom : bar ? bar.getBoundingClientRect().top : 0) + 24);
+    [l, r].forEach(el => {
+      const h = el.offsetHeight;
+      const bottomLimit = (foot ? foot.getBoundingClientRect().top : window.innerHeight + 9999) - 24;
+      let top = Math.max(topLimit, 0);
+      if(top + h > bottomLimit) top = bottomLimit - h;
+      el.style.top = Math.round(top) + 'px';
+      el.style.width = room.width + 'px';
+      el.style.left = el === l ? Math.round((room.side - room.width) / 2) + 'px' : '';
+      el.style.right = el === r ? Math.round((room.side - room.width) / 2 + (window.innerWidth - document.documentElement.clientWidth)) + 'px' : '';
+      el.classList.toggle('is-off', top + h < 60);
+    });
+  }
+  function sideGuides(){
+    const { l, r } = sideEls();
+    const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
+    const suites = document.getElementById('suites');
+    const onHome = suites && suites.offsetParent !== null && !searching && !new URLSearchParams(location.search).get('view');
+    const show = !!(onHome && sideRoom() && dykFacts && dykFacts.length);
+    l.hidden = !show; r.hidden = !show || !foxCityList().length;
+    document.body.classList.toggle('has-side-guides', show);
+    if(!show) return;
+    drawOwl(false);
+    if(!r.hidden) drawFox();
+    sidePlace();
+  }
+  // ---- Ollie: one fact, the next one each visit ----
+  function owlStep(by){
+    const st = sideStore('aerva_owl') || {};
+    const wk = dykWeek();
+    const seen = st.week === wk ? (st.seen || []) : [];
+    const { list } = dykScored('all');
+    if(!list.length) return;
+    let next = list.find(f => !seen.includes(f.id) && f.id !== st.id);
+    if(!next){ const i = Math.max(0, list.findIndex(f => f.id === st.id)); next = list[(i + 1) % list.length]; }   // all seen: carry on in turn
+    sideStore('aerva_owl', { week: wk, id: next.id, seen: [...new Set(seen.concat([next.id]))].slice(-60) });
+  }
+  function drawOwl(animate){
+    const el = document.getElementById('sideOwl'); if(!el) return;
+    if(!sideMoved.owl){ sideMoved.owl = true; owlStep(1); }      // a visit moves on once
+    const st = sideStore('aerva_owl') || {};
+    const { list, why } = dykScored('all');
+    const f = list.find(x => x.id === st.id) || list[0]; if(!f) return;
+    const CAT = { places: 'Places', weird: 'Weird', haunted: 'Haunted' };
+    el.querySelector('.side-inner').innerHTML = `
+      <div class="guide-bubble is-${f.category}${animate ? ' is-new' : ''}">
+        <span class="dyk-k">Did you know? · ${CAT[f.category] || ''}${f.region ? ' · ' + escapeMessageHtml(f.region) : ''}</span>
+        <h4>${escapeMessageHtml(f.title)}</h4>
+        <p>${escapeMessageHtml(f.body)}</p>
+        ${why[f.id] ? `<span class="dyk-why">You like ${escapeMessageHtml(why[f.id])}</span>` : ''}
+        ${f.city && dykHasStays(f.city) ? `<button type="button" class="guide-link" data-dyk-city="${escapeMessageHtml(f.city)}">Stays near ${escapeMessageHtml(f.city)} →</button>` : ''}
+      </div>
+      <div class="guide-who">${OWL_SVG(64, 'guide-owl')}<span>Ollie the owl</span><button type="button" class="guide-next" data-owl-next>Next fact ›</button></div>`;
+    sidePlace();
+  }
+  // ---- Faro: Discover <city>, one place at a time ----
+  function foxCityList(){
+    if(foxCities && foxCities.n === approvedListings.length && foxCities.loc === !!guestLocation) return foxCities.list;
+    const homes = approvedListings.filter(l => (l.listing_type || 'stay') !== 'experience' && l.latitude && l.longitude && fyCity(l));
+    let ordered;
+    if(guestLocation){
+      ordered = homes.slice().sort((a, b) => haversineDistanceKm(guestLocation.lat, guestLocation.lng, +a.latitude, +a.longitude) - haversineDistanceKm(guestLocation.lat, guestLocation.lng, +b.latitude, +b.longitude));
+    } else {
+      ordered = homes.slice().sort((a, b) => String(a.property_name || '').localeCompare(String(b.property_name || ''), 'en', { sensitivity: 'base' }));
+    }
+    const seen = new Set(), list = [];
+    ordered.forEach(l => { const c = fyCity(l), k = fyNorm(c); if(!seen.has(k)){ seen.add(k); list.push({ city: c, home: l }); } });
+    foxCities = { n: approvedListings.length, loc: !!guestLocation, list };
+    return list;
+  }
+  async function foxThings(home){
+    const key = 'aerva_fox_things:' + home.id;
+    try{ const c = JSON.parse(sessionStorage.getItem(key) || 'null'); if(c) return c; }catch(e){}
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/get-listings?nearby=' + encodeURIComponent(home.id));
+      const d = await r.json();
+      const list = (d.things || []).filter(x => x && x.name).slice(0, 12).map(x => ({ name: x.name, label: x.label || 'Place', km: Number(x.km) || 0, about: x.about || x.blurb || '', link: x.linkKind === 'Wikipedia' ? x.link : '' }));
+      if(!d.unavailable) try{ sessionStorage.setItem(key, JSON.stringify(list)); }catch(e){}
+      return list;
+    }catch(e){ return []; }
+  }
+  // Moves to the next place, or the next city once a city is done.
+  async function foxStep(){
+    const cities = foxCityList(); if(!cities.length) return;
+    let st = sideStore('aerva_fox') || {};
+    let ci = Math.max(0, cities.findIndex(c => fyNorm(c.city) === fyNorm(st.city || '')));
+    let idx = st.city ? (st.idx || 0) + 1 : 0;
+    for(let tries = 0; tries < Math.min(cities.length, 6); tries++){
+      const things = await foxThings(cities[ci].home);
+      if(idx < things.length){ sideStore('aerva_fox', { city: cities[ci].city, idx }); drawFox(true); return; }
+      ci = (ci + 1) % cities.length; idx = 0;
+    }
+    sideStore('aerva_fox', { city: cities[ci].city, idx: 0 }); drawFox(true);
+  }
+  async function drawFox(animate){
+    const el = document.getElementById('sideFox'); if(!el) return;
+    if(!sideMoved.fox){ sideMoved.fox = true; await foxStep(); return; }      // a visit moves on once
+    const cities = foxCityList();
+    const st = sideStore('aerva_fox') || {};
+    const c = cities.find(x => fyNorm(x.city) === fyNorm(st.city || '')) || cities[0]; if(!c) return;
+    const things = await foxThings(c.home);
+    const t = things[st.idx || 0];
+    const about = t && t.about ? (t.about.length > 150 ? t.about.slice(0, 147).replace(/\s+\S*$/, '') + '…' : t.about) : '';
+    el.querySelector('.side-inner').innerHTML = `
+      <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">
+        <span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span>
+        ${t ? `<h4>${escapeMessageHtml(t.name)}</h4>
+          <p class="guide-meta">${escapeMessageHtml(t.label)} · ${t.km < 1 ? 'under 1 km' : (Math.round(t.km * 10) / 10) + ' km'} from ${escapeMessageHtml(c.home.property_name || 'our home')}</p>
+          ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
+          ${t.link ? `<a class="guide-credit" href="${escapeMessageHtml(t.link)}" target="_blank" rel="noopener">From Wikipedia</a>` : ''}`
+        : `<h4>${escapeMessageHtml(c.city)}</h4><p>Homes on Aerva in ${escapeMessageHtml(c.city)}. Places to see nearby are on each home's page.</p>`}
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">Homes in ${escapeMessageHtml(c.city)} →</button>
+      </div>
+      <div class="guide-who">${FOX_SVG(64)}<span>Tara, your local guide</span><button type="button" class="guide-next" data-fox-next>Next place ›</button></div>`;
+    sidePlace();
   }
   (function wireDidYouKnow(){
     const sec = document.getElementById('didYouKnow'); if(!sec) return;
@@ -10444,7 +10844,7 @@
     const top = [c.ref ? '#' + c.ref : 'Draft', when].filter(Boolean).join(' · ');
     return `
       <div class="inbox-conv-card${String(c.chatId) === String(supportChatId) ? ' active' : ''}" data-chat-id="${escapeMessageHtml(String(c.chatId))}" role="button" tabindex="0">
-        <span class="inbox-conv-thumb support-avatar" aria-hidden="true">Æ</span>
+        <span class="inbox-conv-thumb support-avatar is-owl" aria-hidden="true">${window.AERVA_OWL_SVG ? window.AERVA_OWL_SVG(40) : 'Æ'}</span>
         <div class="inbox-conv-info">
           <div class="inbox-conv-ref">${escapeMessageHtml(top)}</div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
@@ -10630,7 +11030,8 @@
     // The welcome belongs to a conversation that has not become a request
     // yet. On an open request it is somebody else's greeting at the top of
     // the wrong thread.
-    const welcome = t ? '' : `<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
+    const owlWho = `<div class="sup-who is-owl">${window.AERVA_OWL_SVG ? window.AERVA_OWL_SVG(22) : ''}Aerva Assistant</div>`;
+    const welcome = t ? '' : `<div class="sup-row">${owlWho}<div class="sup-bubble sup-ai">Hi${supportFirstName() ? ' ' + escapeMessageHtml(supportFirstName()) : ''} 👋 I’m Aerva’s assistant. Tell me what you need help with — a booking, a payment or refund, a change, your deposit, or hosting. I know Aerva’s policies and can see your own bookings. If I can’t sort it out, you can speak to an agent.</div></div>`;
     const html = d.messages.map((m, i) => {
       if(m.from === 'system') return `<div class="msg-system"><span class="msg-system-who">Aerva Support${m.at ? ' · ' + escapeMessageHtml(when(m.at)) : ''}</span>${escapeMessageHtml(m.body)}</div>`;
       // Their pictures, as pictures (owner, 24 Nov 2026: screenshots sent to
@@ -10638,12 +11039,12 @@
       if(m.from === 'you') return `<div class="sup-row mine"><div class="sup-bubble sup-you">${m.body ? renderMessageBody(m.body) : ''}${supFilesHtml(m.files)}</div><div class="sup-time">${when(m.at)}</div></div>`;
       const isAgent = m.from === 'support';
       const last = i === d.messages.length - 1;
-      return `<div class="sup-row"><div class="sup-who">${isAgent ? 'Aerva Support agent' : 'Aerva Assistant'}</div>
+      return `<div class="sup-row">${isAgent ? '<div class="sup-who">Aerva Support agent</div>' : owlWho}
         <div class="sup-bubble ${isAgent ? 'sup-agent' : 'sup-ai'}">${renderMessageBody(m.body)}${supFilesHtml(m.files)}</div>
         <div class="sup-time">${when(m.at)}</div>
         ${last && d.mode === 'ai' && d.canAskAgent && (m.handoff || d.suggestHandoff) ? '<button type="button" class="sup-agent-cta" data-agent-open="1">Speak to an agent</button>' : ''}</div>`;
     }).join('');
-    box.innerHTML = welcome + html + (supportBusy ? '<div class="sup-row"><div class="sup-who">Aerva Assistant</div><div class="sup-bubble sup-ai sup-typing"><span></span><span></span><span></span></div></div>' : '');
+    box.innerHTML = welcome + html + (supportBusy ? '<div class="sup-row">' + owlWho + '<div class="sup-bubble sup-ai sup-typing"><span></span><span></span><span></span></div></div>' : '');
     box.querySelectorAll('[data-agent-open]').forEach(b => b.addEventListener('click', openAgentSheet));
     box.scrollTop = box.scrollHeight;
 
@@ -11419,6 +11820,7 @@
         <p style="font-size:15px; margin:0 0 10px;">${escapeMessageHtml(data.guest && data.guest.name || 'Guest')}${data.profile && data.profile.idVerified
           ? ` <span class="id-ok" style="font-size:12.5px; margin-left:6px;">\u2713 ID verified (${escapeMessageHtml(data.profile.idVerified.document)})</span>`
           : ' <span style="font-size:12.5px; margin-left:6px; opacity:0.6;">ID not verified on Aerva \u2014 check a photo ID at check-in</span>'}</p>
+        ${tasteViewHtml(data.profile)}
         ${sm.count ? `
           <div class="rv-summary">
             ${sm.score ? `<span class="rv-summary-score">${Number(sm.score).toFixed(1)} out of 5</span> &middot; ` : ''}
@@ -16059,8 +16461,11 @@ function aervaAmenityGridHtml(list, opts = {}){
       : esc((p.name || 'G').trim().charAt(0).toUpperCase());
 
     const about = p.about || {};
+    profileTaste = Object.assign({ hobbies: [], weird: '', motivation: '', fear: '', share: 'private', shareFear: false }, about.taste || {});
+    profileTasteOptions = p.tasteOptions || { hobbies: [], fears: [] };
     document.getElementById('profileFields').innerHTML =
-      `<div class="profile-field"><label for="pfWork">What I do</label>
+      `<div id="tasteEditor" class="taste-editor"></div>
+       <div class="profile-field"><label for="pfWork">What I do</label>
         <input id="pfWork" maxlength="400" value="${esc(p.work || '')}" placeholder="Architect, teacher, retired…"></div>
        <div class="profile-field"><label for="pfHobbies">What I enjoy</label>
         <input id="pfHobbies" maxlength="400" value="${esc(p.hobbies || '')}" placeholder="Trekking, film photography, cooking…"></div>`
@@ -16070,6 +16475,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           <textarea id="pf_${esc(q.id)}" maxlength="400" placeholder="${esc(q.placeholder || '')}">${esc(about[q.id] || '')}</textarea>
         </div>`).join('');
 
+    drawTasteEditor();
     // Where they have been, and where they host.
     // Your homes and experiences, as the same cards guests see on your
     // public profile — then the places you have travelled to — then, last,
@@ -16220,6 +16626,71 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(cancel) cancel.addEventListener('click', () => renderProfileNameRow(first, last, false));
   }
 
+  // ---- My taste (owner, 24 Nov 2026) ----
+  // Hobbies to tap (and their own to add), something weird about them, what
+  // they fear the most, what motivates them, and who may see it. Saved with
+  // the profile (api/_profiles.js sanitizeTaste). It also shapes what Aerva
+  // suggests to them (aervaTaste below), whoever it is shown to.
+  let profileTaste = null, profileTasteOptions = { hobbies: [], fears: [] };
+  function drawTasteEditor(){
+    const box = document.getElementById('tasteEditor'); if(!box || !profileTaste) return;
+    const esc = escapeMessageHtml, t = profileTaste, O = profileTasteOptions;
+    const has = (label) => t.hobbies.some(h => h.toLowerCase() === String(label).toLowerCase());
+    const presetLabels = O.hobbies.map(h => h.label.toLowerCase());
+    const own = t.hobbies.filter(h => !presetLabels.includes(h.toLowerCase()));
+    const fearPreset = O.fears.includes(t.fear);
+    box.innerHTML = `
+      <div class="taste-head"><div class="taste-title">My taste</div><div class="profile-hint">Helps Aerva suggest places you will love. Pick as many as you like.</div></div>
+      <div class="profile-field"><label>Hobbies</label>
+        <div class="taste-chips" role="group" aria-label="Hobbies">
+          ${O.hobbies.map(h => `<button type="button" class="taste-chip${has(h.label) ? ' is-on' : ''}" data-taste-hobby="${esc(h.label)}" aria-pressed="${has(h.label)}">${esc(h.icon)} ${esc(h.label)}</button>`).join('')}
+          ${own.map(h => `<button type="button" class="taste-chip is-on is-own" data-taste-hobby="${esc(h)}" aria-pressed="true" title="Remove">${esc(h)} <span aria-hidden="true">×</span></button>`).join('')}
+        </div>
+        <div class="taste-add"><input type="text" id="tasteOwnHobby" maxlength="40" placeholder="Add your own, e.g. Pottery"><button type="button" class="taste-add-btn" id="tasteOwnAdd">Add</button></div>
+      </div>
+      <div class="profile-field"><label for="tasteWeird">Something weird about me</label>
+        <input id="tasteWeird" maxlength="200" value="${esc(t.weird || '')}" placeholder="I can name any song from its first three notes…"></div>
+      <div class="profile-field"><label>What I fear the most</label>
+        <div class="taste-chips" role="group" aria-label="What I fear the most">
+          ${O.fears.map(f => `<button type="button" class="taste-chip is-fear${t.fear === f ? ' is-on' : ''}" data-taste-fear="${esc(f)}" aria-pressed="${t.fear === f}">${esc(f)}</button>`).join('')}
+        </div>
+        <input id="tasteFearOwn" maxlength="60" value="${esc(!fearPreset && t.fear ? t.fear : '')}" placeholder="Or in your own words" style="margin-top:8px;">
+        <label class="taste-check"><input type="checkbox" id="tasteShareFear"${t.shareFear ? ' checked' : ''}> Show my fear on my profile too</label></div>
+      <div class="profile-field"><label for="tasteMotivation">What motivates me</label>
+        <input id="tasteMotivation" maxlength="200" value="${esc(t.motivation || '')}" placeholder="Seeing a sunrise somewhere new…"></div>
+      <div class="profile-field"><label>Who sees my taste</label>
+        <div class="taste-chips" role="radiogroup" aria-label="Who sees my taste">
+          ${[['private', 'Only me (just for suggestions)'], ['booked', 'People I book with or host'], ['public', 'Anyone who opens my profile']].map(([k, l]) =>
+            `<button type="button" role="radio" class="taste-chip${t.share === k ? ' is-on' : ''}" data-taste-share="${k}" aria-checked="${t.share === k}">${l}</button>`).join('')}
+        </div>
+        <p class="profile-hint" style="margin-top:6px;">Your fear stays private unless you tick “Show my fear”.</p></div>`;
+    box.querySelectorAll('[data-taste-hobby]').forEach(b => b.addEventListener('click', () => {
+      tasteReadText(); const l = b.dataset.tasteHobby;
+      t.hobbies = has(l) ? t.hobbies.filter(h => h.toLowerCase() !== l.toLowerCase()) : t.hobbies.concat([l]).slice(0, 24);
+      drawTasteEditor();
+    }));
+    box.querySelectorAll('[data-taste-fear]').forEach(b => b.addEventListener('click', () => {
+      tasteReadText(); t.fear = t.fear === b.dataset.tasteFear ? '' : b.dataset.tasteFear; drawTasteEditor();
+    }));
+    box.querySelectorAll('[data-taste-share]').forEach(b => b.addEventListener('click', () => { tasteReadText(); t.share = b.dataset.tasteShare; drawTasteEditor(); }));
+    const addOwn = () => {
+      tasteReadText();
+      const inp = document.getElementById('tasteOwnHobby'); const v = inp.value.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if(v && !has(v)) t.hobbies = t.hobbies.concat([v]).slice(0, 24);
+      drawTasteEditor(); const again = document.getElementById('tasteOwnHobby'); if(again) again.focus();
+    };
+    document.getElementById('tasteOwnAdd').addEventListener('click', addOwn);
+    document.getElementById('tasteOwnHobby').addEventListener('keydown', (e) => { if(e.key === 'Enter'){ e.preventDefault(); addOwn(); } });
+    document.getElementById('tasteFearOwn').addEventListener('input', (e) => { if(e.target.value.trim()){ t.fear = e.target.value.trim(); box.querySelectorAll('[data-taste-fear]').forEach(x => { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); }); } });
+  }
+  // Typed answers are read before a redraw, so a tap never loses them.
+  function tasteReadText(){
+    if(!profileTaste) return;
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+    profileTaste.weird = v('tasteWeird'); profileTaste.motivation = v('tasteMotivation');
+    const ownFear = v('tasteFearOwn'); if(ownFear) profileTaste.fear = ownFear;
+    const sf = document.getElementById('tasteShareFear'); if(sf) profileTaste.shareFear = sf.checked;
+  }
   async function saveProfile(){
     const btn = document.getElementById('profileSave');
     const msg = document.getElementById('profileMsg');
@@ -16237,12 +16708,14 @@ function aervaAmenityGridHtml(list, opts = {}){
           mode: 'saveProfile',
           work: document.getElementById('pfWork').value,
           hobbies: document.getElementById('pfHobbies').value,
-          about
+          about,
+          taste: (tasteReadText(), profileTaste || undefined)
         })
       });
       const data = await res.json();
       if(!res.ok) throw new Error(data.error || 'Could not save that.');
       renderProfile(data.profile);
+      try{ aervaTasteStore(data.profile.about && data.profile.about.taste); }catch(e){}
       msg.textContent = 'Saved.';
       msg.style.color = '#2f5c2a';
     }catch(err){
@@ -18034,6 +18507,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           // with it, so a fresh login never shows the previous person's
           // browsing on this device.
           setRecentlyViewedOwner(data.guest.id);
+          try{ aervaTasteRefresh(); }catch(e){}
           loadAccountFavorites();
           renderNavTierBadge(data.guest.tier);
           showReviewReminder(Number(data.guest.pendingReviews) || 0);

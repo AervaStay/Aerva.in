@@ -4746,3 +4746,87 @@ body.cmp-open .guide-btn{ display:none; }
 @media (prefers-reduced-motion: reduce){
   .dyk-art svg *, .dyk-card{ animation:none !important; transition:none !important; }
 }
+
+/* ---------- MY TASTE (24 Nov 2026) ---------- */
+.taste-editor{ border:1px solid #ece3d6; border-radius:14px; padding:16px 16px 4px; margin:0 0 18px; background:#fffdfa; }
+.taste-head{ margin-bottom:10px; }
+.taste-title{ font-family:'Bodoni Moda', Georgia, serif; font-size:20px; color:#1c1a17; }
+.taste-chips{ display:flex; flex-wrap:wrap; gap:7px; }
+.taste-chip{ display:inline-flex; align-items:center; gap:4px; padding:7px 12px; border-radius:999px; border:1px solid #d8cfc0; background:#fff; color:#1c1a17; font:400 13px 'Jost', sans-serif; cursor:pointer; line-height:1.2; }
+.taste-chip.is-on{ background:#1c1a17; border-color:#1c1a17; color:#fff; }
+.taste-chip.is-fear.is-on{ background:#3b3366; border-color:#3b3366; }
+.taste-chip.is-own span{ opacity:0.7; margin-left:2px; }
+span.taste-chip{ cursor:default; }
+.taste-add{ display:flex; gap:8px; margin:10px 0 8px; }
+.taste-add input{ flex:1; }
+.taste-add-btn{ padding:0 16px; border-radius:10px; border:1px solid #1c1a17; background:#fff; color:#1c1a17; font:500 13px 'Jost', sans-serif; cursor:pointer; }
+.taste-check{ display:flex !important; align-items:center; gap:8px; margin-top:8px; font-size:13px; text-transform:none !important; letter-spacing:0 !important; color:#3d362c; }
+.taste-check input{ width:auto !important; }
+.taste-view .hp-q{ margin:12px 0 6px; }
+.taste-common{ background:#f4ebe3; border-radius:12px; padding:12px 14px; margin-bottom:6px; }
+.taste-common-t{ font-family:'Bodoni Moda', Georgia, serif; font-size:16px; margin-bottom:8px; color:#1c1a17; }
+.taste-line{ display:flex; align-items:center; gap:6px; margin-top:4px; font-size:12.5px; color:#2f6b3a; }
+.taste-line i{ width:7px; height:7px; border-radius:50%; background:#2f7a4a; flex:0 0 7px; }
+.dyk-why{ font-size:12px; opacity:0.85; color:#8a6c39; }
+.dyk-card.is-haunted .dyk-why{ color:#b9a8ff; }
+.dyk-card.is-weird .dyk-why{ color:#2f7a4a; }
+
+/* ---------- THE GUIDES IN THE EMPTY SIDES (24 Nov 2026, design C) ----------
+   Ollie the owl (left) tells one fact; Faro the fox (right) suggests one
+   place. Wide screens only (aerva.js sideGuides); there the inline "Did you
+   know?" row steps aside. */
+.side-guide{ position:fixed; z-index:40; transition:opacity .3s ease; }
+.side-guide[hidden]{ display:none; }
+.side-guide.is-off{ opacity:0; pointer-events:none; }
+body.has-side-guides #didYouKnow{ display:none !important; }
+.guide-bubble{ position:relative; background:#fff; border:2px solid #1c1a17; border-radius:18px; padding:14px 16px 14px; color:#1c1a17; box-shadow:0 10px 26px rgba(28,26,23,0.08); }
+.guide-bubble::after{ content:''; position:absolute; left:44px; bottom:-12px; width:20px; height:20px; background:#fff; border-right:2px solid #1c1a17; border-bottom:2px solid #1c1a17; transform:rotate(45deg); }
+.side-guide.is-right .guide-bubble::after{ left:auto; right:44px; }
+.guide-bubble .dyk-k{ display:block; margin-bottom:4px; }
+.guide-bubble.is-haunted .dyk-k{ color:#6c5fb0; }
+.guide-bubble.is-weird .dyk-k{ color:#2f7a4a; }
+.guide-bubble.is-fox .dyk-k{ color:#c0602a; }
+.guide-bubble h4{ margin:0 0 6px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:18px; line-height:1.25; }
+.guide-bubble p{ margin:0 0 6px; font-size:13.5px; line-height:1.55; color:#3d362c; }
+.guide-bubble .guide-meta{ font-size:12.5px; color:#8a6c39; }
+.guide-bubble .dyk-why{ display:block; margin-bottom:6px; }
+.guide-credit{ display:inline-block; font-size:11px; color:#8b8276; margin-bottom:6px; }
+.guide-link{ display:inline-block; padding:0; border:none; background:none; color:#1c1a17; font:500 13px 'Jost', sans-serif; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.guide-who{ display:flex; align-items:center; gap:10px; margin-top:8px; padding-left:16px; }
+.side-guide.is-right .guide-who{ flex-direction:row-reverse; padding-left:0; padding-right:16px; }
+.guide-who > span{ font-size:12px; color:#6b6257; }
+.guide-next{ margin-left:auto; border:1px solid #d8cfc0; border-radius:999px; background:#fff; color:#1c1a17; padding:6px 12px; font:500 12.5px 'Jost', sans-serif; cursor:pointer; }
+.side-guide.is-right .guide-next{ margin-left:0; margin-right:auto; }
+@keyframes guide-pop{ 0%{ transform:scale(.94) translateY(6px); opacity:0; } 100%{ transform:none; opacity:1; } }
+@keyframes guide-blink{ 0%,92%,100%{ transform:scaleY(1); } 95%{ transform:scaleY(0.1); } }
+@keyframes guide-wag{ 0%,100%{ transform:rotate(0); } 50%{ transform:rotate(-12deg); } }
+@keyframes guide-tilt{ 0%,100%{ transform:rotate(0); } 40%{ transform:rotate(-10deg); } 70%{ transform:rotate(6deg); } }
+.guide-bubble.is-new{ animation:guide-pop .35s ease-out; }
+.guide-who svg *{ transform-box:fill-box; transform-origin:center; }
+.guide-who .owl-eyes, .guide-who .fox-eyes{ animation:guide-blink 4.5s infinite; }
+.guide-who .guide-flag{ transform-origin:left bottom; animation:guide-wag 2.4s ease-in-out infinite; }
+.side-guide:hover .guide-owl{ animation:guide-tilt .9s ease-in-out; }
+@media (prefers-reduced-motion: reduce){
+  .guide-bubble.is-new, .guide-who svg *, .side-guide:hover .guide-owl{ animation:none !important; }
+}
+
+/* The assistant in support chat is Ollie the owl too (24 Nov 2026). */
+.support-avatar.is-owl{ background:#f4ebe3 !important; padding:0; overflow:hidden; }
+.support-avatar.is-owl svg{ width:86%; height:86%; }
+.sup-who.is-owl{ display:flex; align-items:center; gap:6px; }
+.sup-who.is-owl svg{ width:22px; height:22px; }
+/* Ollie on the guide button, the guide and the tour (24 Nov 2026) */
+.guide-btn{ width:56px; height:56px; background:#f4ebe3; border:2px solid #1c1a17; display:flex; align-items:center; justify-content:center; padding:0; }
+.guide-btn svg{ display:block; }
+.guide-btn-q{ position:absolute; right:-4px; top:-4px; width:20px; height:20px; border-radius:50%; background:#1c1a17; color:#fff; font:600 12px/20px 'Jost', sans-serif; text-align:center; }
+.guide-btn .owl-eyes, .tour-ollie .owl-eyes, .guide-head-owl .owl-eyes, .dyk-owl .owl-eyes{ transform-box:fill-box; transform-origin:center; animation:guide-blink 4.5s infinite; }
+.guide-head{ align-items:center; gap:10px; }
+.tour-ollie{ display:flex; align-items:center; gap:8px; font-size:12px; color:#8b8276; margin-bottom:2px; }
+@media (prefers-reduced-motion: reduce){ .guide-btn .owl-eyes, .tour-ollie .owl-eyes, .guide-head-owl .owl-eyes, .dyk-owl .owl-eyes{ animation:none; } }
+/* The tour acting (24 Nov 2026): the field being typed in, the button pressed, a heart only shown filling */
+.tour-typing{ box-shadow:0 0 0 3px rgba(169,136,79,0.45) !important; border-radius:8px; }
+.tour-press{ transform:scale(0.92); transition:transform .15s ease; }
+.fav-heart.tour-fake-fav svg path{ fill:#e0465a !important; stroke:#e0465a !important; }
+.tour-layer .tour-hole{ pointer-events:none; }
+/* Ollie's button steps aside while Messages, a listing or the profile overlay is open */
+body:has(#inboxOverlay.open) .guide-btn, body.hp-open .guide-btn, body.has-reserve-bar .guide-btn{ display:none; }

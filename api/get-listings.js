@@ -765,6 +765,11 @@ const JOBS = [
     run: (c) => refreshCurrencyRates(c.sql) },
   // A full copy of the database every day (Neon backup branch), the oldest
   // removed beyond BACKUP_KEEP (_data-safety.js). Quiet until set up.
+  // "Did you know?": a new set every week, never repeated (_travel-facts.js).
+  // The week's set is picked when first asked for; this only writes new
+  // facts with the AI when fewer than two weeks' worth are left unseen.
+  { name: 'travel_facts', label: '“Did you know?”: write new travel facts when fewer than two weeks of unseen ones are left', dailyAtHour: 5, lockMinutes: 5,
+    run: (c) => require('./_travel-facts').refill(c.sql, { deadlineMs: Math.min(20000, c.remainingMs) }) },
   { name: 'db_backup', label: 'Daily database backup (copy kept for recovery)', dailyAtHour: 2, lockMinutes: 10,
     run: () => require('./_data-safety').dailyBackup() },
 ];
@@ -1044,9 +1049,9 @@ module.exports = async (req, res) => {
   // GET ?travelFacts=1 — public: the built-in facts with Admin's edits.
   if (req.method === 'GET' && req.query.travelFacts === '1') {
     try {
-      const facts = await require('./_travel-facts').publicList(sql);
+      const wk = await require('./_travel-facts').weekList(sql);
       res.setHeader('Cache-Control', 'public, max-age=900');
-      return res.status(200).json({ facts });
+      return res.status(200).json({ facts: wk.facts, week: wk.week });
     } catch (err) {
       console.error('travel facts failed:', err && err.message);
       return res.status(200).json({ facts: [] });   // a side section must never break the page
@@ -1473,6 +1478,8 @@ module.exports = async (req, res) => {
             work: privacy.show_about ? (a.profile_work || null) : null,
             hobbies: privacy.show_about ? (a.profile_hobbies || null) : null,
             answers: privacy.show_about ? answeredQuestions(a.profile_about) : [],
+            // "My taste" only when they made it public (owner, 24 Nov 2026).
+            taste: privacy.show_about ? require('./_profiles').visibleTaste(a.profile_about, 'public') : null,
             hostingIn: privacy.show_hosting_cities ? (places.hosting || []) : [],
             listings: hostListings.filter(l => privacy.show_other_listings || Number(l.id) === listingId).map(l => ({
               id: l.id,

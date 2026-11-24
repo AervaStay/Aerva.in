@@ -34,6 +34,71 @@ const PROFILE_QUESTIONS = [
 
 const FIELD_MAX = 400;
 
+// ---- My taste (owner, 24 Nov 2026) ----
+// Hobbies to pick (and their own to add), something weird about them, what
+// they fear the most and what motivates them. Kept in profile_about.taste,
+// so no new column. Who sees it is the person's choice (share):
+//   'private' (default) — only them; Aerva still uses it for suggestions.
+//   'booked'  — the hosts they book with, and the guests who book with them.
+//   'public'  — anyone who can open their profile (a host's public profile).
+// Their fear is shown only when they also tick shareFear.
+const HOBBIES = [
+  ['trekking', '🥾', 'Trekking'], ['photography', '📷', 'Photography'], ['food', '🍛', 'Food & cooking'],
+  ['history', '🏰', 'History & forts'], ['ghosts', '👻', 'Ghost stories'], ['wildlife', '🐅', 'Wildlife'],
+  ['beaches', '🏖', 'Beaches'], ['mountains', '⛰', 'Mountains'], ['yoga', '🧘', 'Yoga & wellness'],
+  ['music', '🎵', 'Music'], ['art', '🎨', 'Art'], ['reading', '📚', 'Reading'], ['stargazing', '✨', 'Stargazing'],
+  ['cricket', '🏏', 'Cricket'], ['roadtrips', '🚗', 'Road trips'], ['festivals', '🪔', 'Festivals'],
+  ['adventure', '🪂', 'Adventure sports'], ['spirituality', '🕉', 'Spirituality'], ['birdwatching', '🐦', 'Birdwatching'],
+  ['cycling', '🚲', 'Cycling']
+].map(([id, icon, label]) => ({ id, icon, label }));
+const FEARS = ['Heights', 'Deep water', 'Snakes', 'The dark', 'Ghosts', 'Spiders', 'Flying', 'Crowds'];
+const TASTE_SHARE = ['private', 'booked', 'public'];
+const TASTE_MAX_HOBBIES = 24, OWN_HOBBY_MAX = 40, TASTE_TEXT_MAX = 200;
+
+function sanitizeTaste(t) {
+  const x = t && typeof t === 'object' ? t : {};
+  const line = (v, max) => String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const seen = new Set(); const hobbies = [];
+  (Array.isArray(x.hobbies) ? x.hobbies : []).forEach(h => {
+    const v = line(h, OWN_HOBBY_MAX); const k = v.toLowerCase();
+    if (v && !seen.has(k) && hobbies.length < TASTE_MAX_HOBBIES) { seen.add(k); hobbies.push(v); }
+  });
+  const out = {
+    hobbies,
+    weird: line(x.weird, TASTE_TEXT_MAX) || null,
+    motivation: line(x.motivation, TASTE_TEXT_MAX) || null,
+    fear: line(x.fear, 60) || null,
+    share: TASTE_SHARE.includes(x.share) ? x.share : 'private',
+    shareFear: x.shareFear === true
+  };
+  return out;
+}
+// A hobby is stored by its label (so their own words read back as typed);
+// a preset one also carries its id, for matching.
+function hobbyId(label) {
+  const h = HOBBIES.find(o => o.label.toLowerCase() === String(label).toLowerCase() || o.id === String(label).toLowerCase());
+  return h ? h.id : null;
+}
+// What a viewer may see. viewer: 'own' | 'booked' | 'public'.
+function visibleTaste(profileAbout, viewer) {
+  const raw = profileAbout && typeof profileAbout === 'object' ? profileAbout.taste : null;
+  if (!raw) return null;
+  const t = sanitizeTaste(raw);
+  if (viewer === 'own') return t;
+  const ok = viewer === 'booked' ? (t.share === 'booked' || t.share === 'public') : t.share === 'public';
+  if (!ok) return null;
+  const out = { hobbies: t.hobbies.map(l => { const h = HOBBIES.find(o => o.id === hobbyId(l)); return { label: l, icon: h ? h.icon : '•', id: h ? h.id : null }; }),
+    weird: t.weird, motivation: t.motivation, fear: t.shareFear ? t.fear : null };
+  return (out.hobbies.length || out.weird || out.motivation || out.fear) ? out : null;
+}
+// Hobbies two people share, by preset id or the same words.
+function hobbiesInCommon(aboutA, aboutB) {
+  const a = sanitizeTaste(aboutA && aboutA.taste).hobbies, b = sanitizeTaste(aboutB && aboutB.taste).hobbies;
+  const key = (l) => hobbyId(l) || String(l).toLowerCase();
+  const bk = new Set(b.map(key));
+  return a.filter(l => bk.has(key(l))).map(l => { const h = HOBBIES.find(o => o.id === hobbyId(l)); return { label: h ? h.label : l, icon: h ? h.icon : '•' }; });
+}
+
 // ---- Privacy (Account Settings → Privacy) ----
 // Each is ON unless its owner switched it off; stored as the switched-off
 // ones in guests.privacy_settings, so a profile nobody has touched looks
@@ -94,6 +159,7 @@ function sanitizeProfileInput(body) {
     const answer = text(incoming[q.id]);
     if (answer) about[q.id] = answer;
   });
+  if (body && body.taste && typeof body.taste === 'object') about.taste = sanitizeTaste(body.taste);
   return {
     work: text(body && body.work),
     hobbies: text(body && body.hobbies),
@@ -260,7 +326,7 @@ async function liveListingsForHost(sql, hostId) {
 // Assembles one profile. `own` is true when the person is looking at
 // their own — that version carries the raw fields for the edit form and
 // the unanswered questions, so they can see what else they could add.
-async function buildProfile(sql, account, { own = false } = {}) {
+async function buildProfile(sql, account, { own = false, viewerAbout = null } = {}) {
   const [places, reviews, listings, idVerified] = await Promise.all([
     placesWithAerva(sql, { guestId: account.id, hostId: account.host_id }),
     reviewsAboutPerson(sql, { guestId: account.id, hostId: account.host_id }),
@@ -276,11 +342,17 @@ async function buildProfile(sql, account, { own = false } = {}) {
     work: account.profile_work || null,
     hobbies: account.profile_hobbies || null,
     answers: answeredQuestions(account.profile_about),
+    taste: visibleTaste(account.profile_about, own ? 'own' : 'booked'),
     places,
     listings,
     reviews,
     idVerified
   };
+  if (!own && viewerAbout && profile.taste && profile.taste.hobbies.length) {
+    // Only what they chose to show can be "in common".
+    const shown = { taste: { hobbies: profile.taste.hobbies.map(h => h.label) } };
+    profile.inCommon = hobbiesInCommon(shown, viewerAbout);
+  }
   if (!own) {
     const privacy = await readPrivacy(sql, account.id);
     if (!privacy.show_travels) profile.places = Object.assign({}, places, { stayed: [] });
@@ -289,6 +361,7 @@ async function buildProfile(sql, account, { own = false } = {}) {
     // The form needs every question, answered or not, and the answers in
     // raw form to fill the fields.
     profile.questions = PROFILE_QUESTIONS;
+    profile.tasteOptions = { hobbies: HOBBIES, fears: FEARS };
     profile.about = account.profile_about && typeof account.profile_about === 'object' ? account.profile_about : {};
     profile.updatedAt = account.profile_updated_at || null;
   }
@@ -313,5 +386,6 @@ async function shareABooking(sql, { guestId, hostId }) {
 module.exports = {
   PROFILE_QUESTIONS, FIELD_MAX, PRIVACY_OPTIONS, privacyOf, sanitizePrivacy, readPrivacy,
   sanitizeProfileInput, answeredQuestions, placesWithAerva, reviewsAboutPerson,
-  buildProfile, shareABooking, liveListingsForHost
+  buildProfile, shareABooking, liveListingsForHost,
+  HOBBIES, FEARS, sanitizeTaste, visibleTaste, hobbiesInCommon, hobbyId
 };

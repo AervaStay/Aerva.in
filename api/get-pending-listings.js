@@ -1270,7 +1270,10 @@ module.exports = async (req, res) => {
     const TF = require('./_travel-facts');
     let migrated = true;
     try { await sql`SELECT 1 FROM travel_fact_edits LIMIT 1`; } catch (e) { migrated = false; }
-    return res.status(200).json({ facts: TF.merge(await TF.readRows(sql)), categories: TF.CATEGORIES, migrated });
+    let thisWeek = [], fresh = null;
+    try { thisWeek = (await TF.weekList(sql)).facts.map(f => f.id); } catch (e) {}
+    try { const fc = await TF.freshCount(sql); fresh = { unseen: fc.fresh, total: fc.total, shown: [...fc.shown] }; } catch (e) {}
+    return res.status(200).json({ facts: TF.merge(await TF.readRows(sql)), categories: TF.CATEGORIES, migrated, week: TF.weekOf(), thisWeek, fresh, perWeek: TF.PER_WEEK });
   }
   if (req.method === 'POST' && req.body && req.body.saveTravelFact) {
     const TF = require('./_travel-facts');

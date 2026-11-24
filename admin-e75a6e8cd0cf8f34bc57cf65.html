@@ -6792,18 +6792,21 @@ function factFormHtml(f){
 function renderFacts(){
   const body = document.getElementById('factsBody');
   const d = FACTS_DATA || { facts: [] };
-  const list = d.facts.filter(f => FACTS_FILTER === 'all' || (FACTS_FILTER === 'off' ? f.off : f.category === FACTS_FILTER));
+  const shownSet = new Set((d.fresh && d.fresh.shown) || []), weekSet = new Set(d.thisWeek || []);
+  const list = d.facts.filter(f => FACTS_FILTER === 'all' || (FACTS_FILTER === 'week' ? weekSet.has(f.id) : FACTS_FILTER === 'ai' ? f.source === 'ai' : FACTS_FILTER === 'off' ? f.off : f.category === FACTS_FILTER));
   const count = (k) => d.facts.filter(f => !f.off && f.category === k).length;
   body.innerHTML = (d.migrated ? '' : '<p class="error">Apply the database update 2026-11-24-04-travel-facts (Database updates) to save changes. The facts below already show on the site.</p>')
-    + '<p class="muted">Shown on the main page under “Did you know?”, a few at a time, mixed. Keep each to one or two sentences, and tell legends as legends. “City” makes the card offer stays near that city.</p>'
+    + '<p class="muted">Shown on the main page under “Did you know?”: a new set of ' + (d.perWeek || 9) + ' every week (Monday to Sunday), never one shown before. When fewer than two weeks of unseen facts are left, the daily job “travel_facts” writes new ones with the AI, marked “Written by AI” here — read them and switch off anything doubtful. Keep each to one or two sentences, and tell legends as legends. “City” makes the card offer stays near that city.</p>'
+    + (d.fresh ? '<p><strong>' + d.fresh.unseen + '</strong> of ' + d.fresh.total + ' facts not shown yet (about ' + Math.floor(d.fresh.unseen / (d.perWeek || 9)) + ' weeks).</p>' : '')
     + '<div class="tf-tools">'
-    + [['all', 'All (' + d.facts.length + ')'], ['places', 'Places (' + count('places') + ')'], ['weird', 'Weird (' + count('weird') + ')'], ['haunted', 'Haunted (' + count('haunted') + ')'], ['off', 'Switched off (' + d.facts.filter(f => f.off).length + ')']]
+    + [['week', 'This week (' + (d.thisWeek || []).length + ')'], ['all', 'All (' + d.facts.length + ')'], ['places', 'Places (' + count('places') + ')'], ['weird', 'Weird (' + count('weird') + ')'], ['haunted', 'Haunted (' + count('haunted') + ')'], ['ai', 'Written by AI (' + d.facts.filter(f => f.source === 'ai').length + ')'], ['off', 'Switched off (' + d.facts.filter(f => f.off).length + ')']]
         .map(([k, l]) => '<button type="button" class="btn-small' + (FACTS_FILTER === k ? ' is-on' : '') + '" data-tf-filter="' + k + '">' + l + '</button>').join('')
     + '<span style="flex:1"></span><button type="button" class="approve-btn" data-tf-new>Add a fact</button></div>'
     + (FACTS_EDIT === '' ? '<div class="tf-row">' + factFormHtml({ category: 'places' }) + '</div>' : '')
     + list.map(f => '<div class="tf-row' + (f.off ? ' is-off' : '') + '">'
         + '<div class="tf-top"><span class="tf-cat">' + esc(FACT_CAT[f.category] || f.category) + (f.region ? ' · ' + esc(f.region) : '') + '</span><strong>' + esc(f.title) + '</strong>'
-        + (f.edited ? '<span class="occ-tag occ-edited">' + (f.builtIn ? 'edited' : 'added') + '</span>' : '') + (f.off ? '<span class="occ-tag">off</span>' : '')
+        + (f.edited ? '<span class="occ-tag occ-edited">' + (f.builtIn ? 'edited' : f.source === 'ai' ? 'written by AI' : 'added') + '</span>' : '') + (f.off ? '<span class="occ-tag">off</span>' : '')
+        + (weekSet.has(f.id) ? '<span class="occ-tag occ-edited">this week</span>' : shownSet.has(f.id) ? '<span class="occ-tag">shown before</span>' : '')
         + '<span style="flex:1"></span>' + (FACTS_EDIT === f.id ? '' : '<button type="button" class="btn-small" data-tf-edit="' + esc(f.id) + '">Edit</button>') + '</div>'
         + (FACTS_EDIT === f.id ? factFormHtml(f) : '<p>' + esc(f.body) + (f.city ? ' <span class="muted">· Stays near ' + esc(f.city) + '</span>' : '') + '</p>')
         + '</div>').join('');
