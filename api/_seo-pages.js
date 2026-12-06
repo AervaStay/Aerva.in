@@ -203,11 +203,130 @@ ${groups.map(([k, l]) => `<h2>${esc(CAT[k] || k)}</h2>${l.map(f => {
   return page({ title, description, canonical, jsonLd: [items, crumbsLd([['Aerva', base + '/'], ['Strange & wonderful India', canonical]])], body });
 }
 
+
+// ---- About Aerva Stays: how it works and how money is protected ----
+// Owner, 25 Nov 2026: Google's AI summary said Aerva has no track record,
+// confused it with other "Aerva"s, and said experience hosts set their own
+// refund rules. They don't: Aerva sets the rules, hosts pick an option.
+// Every statement here mirrors aerva-policies.js; change them together.
+// The LLP's legal name and address go here once it is registered.
+// reviews: [{ listing, reviews: [{ name, month, score, comment }] }]
+// The support promise, in one place (owner, 25 Nov 2026: "our customer
+// support who are looking continuously 24/7 to protect guests and hosts",
+// then "Change support hours till 11 P.M"). A public promise: keep it true,
+// and the same as AERVA_POLICIES.support.contacts.hours and orgLd() in _seo.js.
+const pctTxt = (n) => (Math.round(Number(n) * 10) / 10).toString().replace(/\.0$/, '') + '%';
+const SUPPORT_LINE = 'Aerva’s support team is on hand every day from 9 AM to 11 PM (India time) to protect guests and hosts.';
+function aboutPage(listings, slugs, reviews, fees) {
+  const base = siteBase(), canonical = base + '/about';
+  const rated = listings.filter(l => Number(l.review_count) > 0 && Number(l.rating) > 0);
+  const totalReviews = rated.reduce((n, l) => n + Number(l.review_count), 0);
+  const avg = totalReviews ? rated.reduce((n, l) => n + Number(l.rating) * Number(l.review_count), 0) / totalReviews : null;
+  const cities = S.citySummary(listings);
+  const quotes = [];
+  (reviews || []).forEach(({ listing, reviews: rs }) => (rs || []).filter(r => r.comment && r.comment.trim().length >= 20).slice(0, 2).forEach(r => quotes.push({ l: listing, r })));
+  const monthName = (m) => { if (!m) return ''; const d = new Date(m + '-01T00:00:00Z'); return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
+  const qa = [
+    ['Is Aerva safe to book with?', 'You pay Aerva, not the host, through Razorpay’s secure checkout. The host is paid only after your stay begins, and the first booking at every home is paid to the host only after that guest checks out. If the home is not as listed, report it by 10 AM the day after check-in and Aerva reviews it.'],
+    ['How do I pay on Aerva?', 'UPI, credit and debit cards, net banking and wallets, all through Razorpay. Aerva never sees or stores your card number or UPI PIN.'],
+    ['Who refunds me, Aerva or the host?', 'Aerva. Your payment is held by Aerva and every refund is made by Aerva, back to your original payment method, under Aerva’s published rules.'],
+    ['Can I list several properties, or manage them for an owner?', 'Yes. Hosts run any number of properties from one dashboard, and can add co-hosts or a property management company, each paid their own share. Individual homes, boutique hotels and resorts are all welcome.'],
+    ['How does Aerva help hosts grow?', 'Every home gets its own page on Google and appears on city, weekend-getaway and long-weekend pages. Each listing shows the next steps to get more bookings, Arya suggests prices and offers and checks what worked, and messages to guests can run automatically.'],
+    ['Who decides the refund if I cancel?', 'Aerva sets the refund rules. Each home and experience uses one of Aerva’s two policies, Flexible or Firm, shown before you pay, and the host cannot change the brackets. Only in the last few days before check-in does the host choose the refund.'],
+    ['What if the host cancels?', 'Everything you paid, including GST and Aerva’s service fee, is held for you as Aerva credit for up to 6 months, which you can use or have refunded at any time. If the host cancels within 48 hours of check-in you also get a coupon worth 10% of the booking, paid for by the host.'],
+    ['Should I pay a host directly to get a better price?', 'No. Payments outside Aerva are not protected and are against Aerva’s rules; Aerva Messages blocks requests to pay directly. Ask the host for an offer inside Aerva instead.'],
+    ['When is Aerva support available?', 'Every day from 9 AM to 11 PM, India time. You can raise a request in the Help centre at any hour; requests made overnight are answered first thing in the morning, with safety reports first.'],
+    ['Is Aerva the same as aerva.com?', 'No. Aerva Stays (aerva.in) is a booking platform for holiday homes and villas, founded in Pune, India. It is not related to Aerva Inc. at aerva.com or to other companies with similar names.']
+  ];
+  const title = 'About Aerva Stays: luxury, heritage & modern stays, booked safely | Aerva';
+  const description = 'Aerva Stays (aerva.in): hand-picked luxury villas, heritage and modern homes, hotels, resorts and experiences, founded in Pune. Every listing is checked, guests pay securely through Razorpay, hosts are paid after check-in, refunds follow Aerva’s rules, and support is on hand every day until 11 PM.';
+  const body = `
+<div class="crumbs"><a href="/">Aerva</a> › About</div>
+<h1>About Aerva Stays</h1>
+<p class="intro">Aerva Stays (aerva.in) is a booking platform for hand-picked stays and holidays: luxury villas, classic and heritage homes, vintage bungalows, modern apartments, boutique hotels and resorts, trending weekend stays and local experiences. We believe a stay should feel personal and be completely safe to book, wherever you travel. Founded in Pune, Aerva starts in India${cities.length ? `, with homes in ${esc(cities.slice(0, 6).map(c => c.name).join(', '))}` : ''}, and is growing city by city towards the world’s best places to stay. Aerva is not related to Aerva Inc. (aerva.com) or other companies with similar names.</p>
+${totalReviews ? `<p class="sub"><span class="star">★</span> ${avg.toFixed(1)} average from ${totalReviews} guest review${totalReviews === 1 ? '' : 's'} of homes on Aerva. Only guests who booked and stayed can review.</p>` : ''}
+
+<h2>Why Aerva is different</h2>
+<p class="intro">Holiday rentals in India have long meant high fees, complicated rules, payments made on trust and nobody to call when it goes wrong. Aerva was built to fix those gaps in hospitality, for guests and hosts alike: simple policies, easy travel and a clean, simple way to book.</p>
+<div class="band">
+  <div class="dest"><b>Low commission, better service</b><span>${fees && fees.host != null ? `Hosts pay ${esc(pctTxt(fees.host))} commission and guests a ${esc(pctTxt(fees.guest))} service fee, both shown before anyone commits` : 'Low fees, shown before anyone commits'}. What we keep goes into checking homes, protecting payments and support, not into extra charges.</span></div>
+  <div class="dest"><b>Arya, your travel companion</b><span>Arya suggests places worth discovering and stays picked for you, and helps hosts price, promote and improve their homes. Ollie the owl shares surprising travel facts and walks first-time visitors around the site.</span></div>
+  <div class="dest"><b>AI-assisted support, real people behind it</b><span>Aerva Support in Messages answers straight away from Aerva’s policies and your own bookings. Need more? Speak to an agent in the same chat, every day from 9 AM to 11 PM.</span></div>
+  <div class="dest"><b>Refunds are in Aerva’s hands</b><span>Your money is held by Aerva, not the host, and every refund is made by Aerva itself, under Aerva’s published rules, straight back to how you paid.</span></div>
+  <div class="dest"><b>Simple policies, easy travel</b><span>Two refund policies for every home, written in plain words and shown before you pay. No fine print that differs from host to host.</span></div>
+  <div class="dest"><b>Book together, pay separately</b><span>Planning with friends? One person books and everyone pays their own share, each with their own receipt and their own protection.</span></div>
+  <div class="dest"><b>Gift a stay</b><span>Book a getaway for family or friends. They get everything they need for the stay; the price stays between you and Aerva.</span></div>
+  <div class="dest"><b>Ratings that keep everyone honest</b><span>Every home has its own rating, every host a rating and badge, and hosts rate guests too. Each home also shows its host cancellation rate, so you can see how reliable a booking is before you pay.</span></div>
+  <div class="dest"><b>Clear agreements, clear check-in</b><span>Every booking is covered by Aerva’s booking agreement, accepted by the guest, and the host agreement each host signs, so both sides know their duties. Check-in details, directions and the host’s contact reach you once your booking is confirmed.</span></div>
+  <div class="dest"><b>Calendar sync</b><span>Hosts link their Aerva calendar with Airbnb, Booking.com, Agoda and Vrbo, so a date booked anywhere closes everywhere and double bookings don’t happen.</span></div>
+  <div class="dest"><b>Verified on both sides</b><span>Sign in with Google or a one-time code. Hosts verify a government ID and their bank account before they are paid; guests may be asked for a photo ID before a stay is confirmed, checked automatically or through DigiLocker.</span></div>
+  <div class="dest"><b>Built for every kind of host</b><span>Individual homeowners, boutique hotels and resorts, and property managers. Run many properties from one dashboard, add co-hosts or a property management company, and each is paid their own share.</span></div>
+  <div class="dest"><b>Recommendations for you</b><span>Stays picked for your taste, trending places for the coming long weekend, and getaways within a few hours of your city.</span></div>
+  <div class="dest"><b>Things to do around</b><span>Hosts recommend their favourite restaurants, walks and sights nearby, and Aerva suggests places and local experiences worth the trip.</span></div>
+  <div class="dest"><b>Deliveries and home services</b><span>See before you book whether Blinkit, Zepto, Urban Company and others deliver to the home, to the door or the gate, and at what hours.</span></div>
+  <div class="dest"><b>What makes each stay special</b><span>Every host can tell the story of their place and its highlights, so you know what makes it worth choosing, not just how many bedrooms it has.</span></div>
+</div>
+
+<h2>Grow with Aerva: for hosts and business owners</h2>
+<p class="intro">Aerva is built to help owners earn more from every property, not just to list it.</p>
+<div class="band">
+  <div class="dest"><b>Your homes, highlighted</b><span>Every home gets its own page on Google, and appears on city pages, “getaways from” pages for 18 cities and long-weekend pages. Your story, highlights and chosen cover photo lead, and Arya features homes to guests who are likely to love them.</span></div>
+  <div class="dest"><b>Steps to get more bookings</b><span>Each listing shows exactly what to improve next: photos, details, prices or availability. One tap takes you there.</span></div>
+  <div class="dest"><b>Arya, your growth advisor</b><span>Arya suggests prices, offers for long weekends and promotions, and then checks how your bookings changed after each change, so you know what worked.</span></div>
+  <div class="dest"><b>Less work, happier guests</b><span>Automatic check-in and check-out messages, scheduled messages, ready-made templates and calendar sync with other sites keep things running while you sleep.</span></div>
+  <div class="dest"><b>Clear earnings</b><span>See what each booking pays, when it is paid and why, with commission, co-host shares and tax shown line by line.</span></div>
+</div>
+
+<h2>Guest feedback shapes Aerva</h2>
+<p class="intro">After every stay, guests and hosts review each other, and those reviews are published honestly. Beyond reviews, Aerva studies what guests search for, choose and skip, which prices and places they look for, and how many steps it takes them to book. Those findings turn into improvements: simpler booking, better recommendations, and clear advice to hosts on what guests want most.</p>
+
+<h2>Every home is checked first</h2>
+<p class="intro">A home or experience is visible to guests only after Aerva’s team has reviewed it: the photos, the address on the map, the description, prices and house rules. Hosts verify their identity and bank account before they are paid. Reviews come only from guests who booked through Aerva, and neither the host nor the guest sees the other’s review until both are in, so reviews stay honest.</p>
+
+<h2>How you pay</h2>
+<p class="intro">You pay the full amount when you book, on Aerva, through <b>Razorpay</b>: UPI (Google Pay, PhonePe, Paytm and others), credit and debit cards, net banking and wallets. Razorpay is authorised by the Reserve Bank of India as a payment aggregator and is PCI DSS Level 1 certified. Your card number, CVV and UPI PIN are entered in Razorpay’s secure window: Aerva never sees or stores them. Your booking is confirmed only after the payment is confirmed, and the confirmation, with your booking code and a PDF, is emailed to you.</p>
+
+<h2>How your money is protected</h2>
+<div class="faq">
+<details open><summary>You pay Aerva, not the host</summary><p>The money is held by Aerva until your stay begins. Hosts are paid the day after check-in (for an experience, the day after its date), to their verified bank account. The first booking at every home is paid to its host only after that first guest has checked out.</p></details>
+<details open><summary>Check-in promise</summary><p>If, when you arrive, the home does not exist, is not as listed or is not available, report it from My Bookings with a photo, by 10 AM the day after check-in. While your report is open, the host is not paid. If Aerva upholds it, you are refunded and the host is not paid for that booking.</p></details>
+<details><summary>If the host cancels</summary><p>Everything you paid, GST and Aerva’s service fee included, is held for you as Aerva credit for up to 6 months: use it for another stay, or have it refunded to your original payment method at any time. Whatever is left at the end is refunded automatically. Within 48 hours of check-in you also get a coupon worth 10% of the booking, paid for by the host.</p></details>
+<details><summary>Security deposits</summary><p>A deposit, where a home asks for one, is always refunded to your original payment method, never kept as credit, once 24 hours have passed after check-out with no damage reported. A host who reports damage must do it through Aerva with photos, and Aerva decides.</p></details>
+<details><summary>Natural disasters and government orders</summary><p>If a flood, landslide, lockdown or road closure stops you reaching the stay, cancel with proof at any time before check-in. Aerva decides on the proof, and the host cannot decline it.</p></details>
+<details><summary>Never pay outside Aerva</summary><p>A payment made directly to a host, by UPI or cash, is not covered by any of this. Aerva Messages blocks requests to pay or book outside Aerva. If a host asks you to, tell Aerva.</p></details>
+</div>
+
+<h2>Refunds are in Aerva’s hands</h2>
+<p class="intro">Aerva holds your payment and makes every refund itself; hosts never handle your money and do not write their own refund rules. Every home and every experience uses one of Aerva’s two policies, chosen by the host and shown before you pay:</p>
+<div class="band">
+  <div class="dest"><b>Flexible</b><span>30+ days before check-in: full refund · 10–29 days: 80% · 5–9 days: 50% · 2–4 days: 30% · under 2 days: the host decides.</span></div>
+  <div class="dest"><b>Firm</b><span>30+ days before check-in: full refund · 5–29 days: 50% · under 5 days: the host decides.</span></div>
+</div>
+<p class="intro" style="margin-top:12px">Refunds cover the booking price and its GST at those percentages; Aerva’s service fee is not refunded when a guest changes their plans. Some homes also offer a free-cancellation add-on at checkout: full refund until 48 hours before check-in. Refunds go back to your original payment method; banks usually take a few working days to show them. The full rules are on the <a href="/index.html?view=policies">Policies page</a>.</p>
+
+<h2>Support every day, until 11 PM</h2>
+<p class="intro">${esc(SUPPORT_LINE)} Aerva’s automatic checks run around the clock on every booking, payment, cancellation and report, so problems are caught early, and both sides are treated fairly: guests are protected from homes that are not as promised, and hosts are protected from damage, no-shows and unfair claims. Safety reports go to the top of the queue.</p>
+<p class="intro" style="margin-top:8px">Message your host in Aerva Messages, or raise a request in the <a href="/index.html?view=help">Help centre</a> at any hour; every request gets a reference number, and overnight requests are answered from 9 AM. You can also write to <a href="mailto:hello@aerva.in">hello@aerva.in</a>.</p>
+
+${quotes.length ? `<h2>What guests say</h2>${quotes.slice(0, 8).map(({ l, r }) => `<div class="rev"><b>${esc(r.name || 'Guest')}</b>${r.score ? ` · <span class="star">★</span> ${Number(r.score).toFixed(1)}` : ''} · stayed at <a href="${esc('/stays/' + slugs.byId.get(l.id))}">${esc(l.property_name)}</a>${l.city ? ', ' + esc(l.city) : ''}${monthName(r.month) ? ' · ' + esc(monthName(r.month)) : ''}<p>${esc(String(r.comment).slice(0, 400))}</p></div>`).join('')}` : ''}
+
+${faqHtml(qa)}
+<p style="margin-top:28px"><a class="btn" style="display:inline-block" href="/index.html">Find a stay</a></p>`;
+  const about = { '@context': 'https://schema.org', '@type': 'AboutPage', '@id': canonical, url: canonical, name: 'About Aerva Stays', description, about: { '@id': base + '/#org' } };
+  // Each home carries its own rating, as on its own page; no rating is
+  // claimed for Aerva itself (Google does not show self-reviews).
+  const homes = rated.length ? { '@context': 'https://schema.org', '@type': 'ItemList', name: 'Rated homes on Aerva', itemListElement: rated.slice(0, 20).map((l, i) => ({
+    '@type': 'ListItem', position: i + 1, item: { '@type': 'LodgingBusiness', name: l.property_name, url: base + '/stays/' + slugs.byId.get(l.id),
+      address: { '@type': 'PostalAddress', addressLocality: l.city || undefined, addressCountry: 'IN' },
+      aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(Number(l.rating).toFixed(1)), reviewCount: Number(l.review_count), bestRating: 5, worstRating: 1 } } })) } : null;
+  return page({ title, description, canonical, jsonLd: [S.orgLd(), about, homes, faqLd(qa), crumbsLd([['Aerva', base + '/'], ['About', canonical]])], body });
+}
+
 // Extra sitemap entries.
 function sitemapUrls(listings) {
   const base = siteBase();
   return [{ loc: base + '/getaways-from/', priority: '0.8' }, ...originsWithPages(listings).map(o => ({ loc: base + getawaysPath(o.name), priority: '0.8' })),
-    { loc: base + '/long-weekends', priority: '0.7' }, { loc: base + '/did-you-know', priority: '0.5' }];
+    { loc: base + '/long-weekends', priority: '0.7' }, { loc: base + '/about', priority: '0.6' }, { loc: base + '/did-you-know', priority: '0.5' }];
 }
 
-module.exports = { ORIGINS, getawaysPage, getawaysIndex, longWeekendsPage, longWeekends, factsPage, sitemapUrls, originsWithPages, getawaysFrom };
+module.exports = { aboutPage, ORIGINS, getawaysPage, getawaysIndex, longWeekendsPage, longWeekends, factsPage, sitemapUrls, originsWithPages, getawaysFrom };

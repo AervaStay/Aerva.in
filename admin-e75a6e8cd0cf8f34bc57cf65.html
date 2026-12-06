@@ -809,7 +809,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-11-24x"></script>
+<script src="aerva-policies.js?v=2026-11-25a"></script>
 </head>
 <body>
 
@@ -940,6 +940,7 @@
         <div class="tab-row"><button class="tab-btn" id="tabPoliciesBtn" onclick="switchTab('policies')">Policies<span class="tab-count" data-count="policies" hidden></span></button><button type="button" class="tab-info" data-info="policies" aria-label="What Policies is for">i</button></div>
         <div class="tab-row"><button class="tab-btn" id="tabOccasionsBtn" onclick="switchTab('occasions')">Occasions</button><button type="button" class="tab-info" data-info="occasions" aria-label="What Occasions is for">i</button></div>
         <div class="tab-row"><button class="tab-btn" id="tabFactsBtn" onclick="switchTab('facts')">Travel facts</button><button type="button" class="tab-info" data-info="facts" aria-label="What Travel facts is for">i</button></div>
+        <div class="tab-row" id="tabCompanyRow" style="display:none;"><a class="tab-btn" id="tabCompanyBtn" href="company-8d9f6ed07893f62c535661cd.html" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:block;">Company portal ↗</a></div>
       </div>
     </div>
     <div class="tab-tip" id="tabTip" role="tooltip" hidden></div>
@@ -6340,6 +6341,8 @@ window.applyRole = async function(){
   window.ADMIN_ME_INFO = me;
   // Data safety: the super admin only (the server refuses everyone else too).
   { const row = document.getElementById('tabSafetyRow'); if(row) row.style.display = me && me.superAdmin ? '' : 'none'; }
+  // Company portal (plan, people, salaries, costs): super admin only.
+  { const row = document.getElementById('tabCompanyRow'); if(row) row.style.display = me && (me.superAdmin || me.canSignOff) ? '' : 'none'; }
   // Roles decides who can do what, so it is a super admin’s alone. The
   // server refuses the calls as well; this only keeps the tab out of sight.
   { const row = document.getElementById('tabRolesRow'); if(row) row.style.display = me && (me.superAdmin || me.canManageTeam) ? '' : 'none'; }

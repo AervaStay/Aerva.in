@@ -283,7 +283,7 @@
         + '<a class="btn" href="' + esc(whatsappLink(c.whatsapp)) + '" target="_blank" rel="noopener">Chat on WhatsApp</a></div>');
     }
     return '<div class="hc-contacts">' + cards.join('') + '</div>'
-      + (c.hours ? '<p class="hc-hours">Phone and WhatsApp: ' + esc(c.hours) + '</p>' : '');
+      + (c.hours ? '<p class="hc-hours">Support team: ' + esc(c.hours) + '. Requests can be raised at any hour.</p>' : '');
   }
 
   function wireSupportButtons(){

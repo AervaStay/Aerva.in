@@ -100,6 +100,10 @@
       "destination": "/api/get-listings?seo=facts"
     },
     {
+      "source": "/about",
+      "destination": "/api/get-listings?seo=about"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/get-listings?seo=sitemap"
     }
@@ -124,6 +128,40 @@
     },
     {
       "source": "/admin-e75a6e8cd0cf8f34bc57cf65",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
+      ]
+    },
+    {
+      "source": "/company-8d9f6ed07893f62c535661cd.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
+      ]
+    },
+    {
+      "source": "/company-8d9f6ed07893f62c535661cd",
       "headers": [
         {
           "key": "X-Robots-Tag",
