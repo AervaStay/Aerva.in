@@ -5366,3 +5366,6 @@ body:has(.payout-overlay) .guide-btn, body:has(.payout-overlay) #guidesPocketHin
 
 /* The bell's review link when the review can't be written any more. */
 .review-link-note{ position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:3000; background:#1c1a17; color:#f4eadc; padding:12px 18px; border-radius:10px; font:400 14px 'Jost', sans-serif; max-width:min(420px, 90vw); text-align:center; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+
+/* Search scrolls the results into view below the sticky header (owner, 6 Dec 2026). */
+#availableSectionWrap{ scroll-margin-top:96px; }

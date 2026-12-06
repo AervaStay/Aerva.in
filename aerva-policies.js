@@ -56,7 +56,7 @@ window.AERVA_POLICIES = {
   // saved with every booking and every host acceptance; it must match
   // AGREEMENT_VERSION in api/_agreements.js. Change the text → change both.
   agreements: {
-    version: '2026-11-11e',       // booking agreement (guests)
+    version: '2026-12-06a',       // booking agreement (guests): 5-minute payment window (6 Dec 2026)
     hostVersion: '2026-11-11e',    // host agreement — accepted for every listing
     // How hosts already on an earlier version move to this one (_host-agreement.js):
     //   'minor'  — rewording / corrections, same meaning: nothing to do;
@@ -69,7 +69,7 @@ window.AERVA_POLICIES = {
     // surprises) — a plain summary of what a guest can and cannot do, and
     // until when. Not part of the agreement's wording; the policies govern.
     beforeYouPay: [
-      'Payment: pay within the 3-minute window, or the dates are released.',
+      'Payment: pay within the 5-minute window, or the dates are released.',
       'Your details: Aerva may ask you to verify your first and last name, your phone number (with a code we text you) and a government photo ID (Aadhaar, passport, driving licence or voter ID) before a booking is confirmed. If it does, you are told right after paying, with the deadline, and the dates are held for you until then; if the details are not verified by the deadline, the booking is not made and everything you paid is refunded to your original payment. If you are not asked, or your details are already verified, the booking is confirmed as soon as you pay.',
       'Cancelling: only before check-in, for one of three reasons: a change of plans, a natural disaster, or a government order or travel restriction. A change of plans is a request to the host under this listing’s refund policy (shown above); if the host rejects it, there is no refund. Aerva’s service fee is not refunded; any security deposit always is, to your original payment method.',
       'Free cancellation (optional, offered only where the host has chosen to offer it, for a stay, when check-in is more than 48 hours away): add it at checkout for the amount set by the host (between 5% and 30% of the stay price), plus GST. Cancel until 48 hours before the check-in time (the property’s time) and the booking price, its GST and any security deposit are refunded in full, at once — no wait for the host. The add-on and Aerva’s service fee are not refunded. After that, the refund policy applies. A change of dates keeps it (the 48 hours move with the new check-in); if added nights take the stay price up so that the add-on would be under 5% of it, the difference is added.',
@@ -90,7 +90,7 @@ window.AERVA_POLICIES = {
       points: [
         'Your booking is an agreement between you and the host. Aerva is the platform that connects you and takes payment.',
         'You: give true details of every guest and pet, keep a confirmed email and a phone number on your account, carry a government photo ID for every adult guest to show the host at check-in, follow the house rules and the law, and pay for any damage you or your guests cause.',
-        'Your booking is confirmed only when payment completes within the 3-minute payment window. A payment that does not match the booking amount, or completes after the window, is not a booking and is refunded.',
+        'Your booking is confirmed only when payment completes within the 5-minute payment window. A payment that does not match the booking amount, or completes after the window, is not a booking and is refunded.',
         'Aerva may ask you to verify your name, phone and a government photo ID before a booking is confirmed. If it does, you are told right after paying, with the deadline: 24 hours after paying, or 10 AM (the property’s time) on the check-in day if that is earlier, and never less than 1 hour. If your details are not verified by then, the booking is not made and your payment is refunded in full.',
         'You can cancel only before check-in, for one of three reasons: a change of plans, a natural disaster, or a government order or travel restriction. A change of plans is a request to the host through Aerva, under the refund policy shown before you pay; if the host rejects it, there is no refund, and Aerva’s service fee is not refunded. A natural disaster or government order needs proof and is decided by Aerva; if Aerva approves it, what you paid — the booking price, its GST, Aerva’s service fee and any free cancellation add-on — is held for you as Aerva credit.',
         'Changes are requests to the host through Aerva. Before check-in, a cheaper change refunds the difference, including Aerva’s service fee on what was dropped. A booking you have moved to another property of the same host (a transfer) cannot be changed or cancelled by you afterwards. A group (split-payment) booking is non-refundable once it is confirmed.',
@@ -461,8 +461,8 @@ window.AERVA_POLICIES = {
         'A booking is confirmed only when payment succeeds. Aerva may also ask a guest to verify their name, phone and a government photo ID before the booking is confirmed (see Booking Requirements). If it does, the guest is told right after paying, with the deadline, and the payment is held: verified by the deadline, it becomes the booking; otherwise the booking is not made and the payment is refunded in full to the original payment method.'
       ]},
       { title: 'The payment window', points: [
-        'When you continue to payment, the dates are held for you for 3 minutes. No one else can book or see them as available during that time.',
-        'Pay within the 3 minutes. Closing the payment window, a failed payment or the timer running out ends it at once and releases the dates.',
+        'When you continue to payment, the dates are held for you for 5 minutes. No one else can book or see them as available during that time.',
+        'Pay within the 5 minutes. Closing the payment window, a failed payment or the timer running out ends it at once and releases the dates.',
         'A payment completed after the window has ended, or after it was closed or cancelled, is not a booking. It is refunded in full.',
         'You have 5 payment attempts per listing per day.',
         'If the host changes a price after you open a listing, you are shown the new price before paying.'
@@ -633,7 +633,7 @@ window.AERVA_POLICIES = {
         'The request goes to the host in Aerva Messages. The host accepts or rejects it. Until then, the booking stays as it is.',
         'Before check-in, if the new total is lower, the difference is refunded to your original payment method once the host accepts. Once the stay has started, a cheaper change gives nothing back: no refund and no Aerva credit.',
         'Aerva’s service fee follows the new booking: the fee on nights or guests you drop is refunded with the difference, and the fee on any you add is charged with it. If you paid part of the price with a coupon, the coupon’s share of the difference is not returned.',
-        'If the new total is higher, pay the difference within 24 hours of the host accepting, through the 3-minute payment window. The change applies only when that payment succeeds.',
+        'If the new total is higher, pay the difference within 24 hours of the host accepting, through the 5-minute payment window. The change applies only when that payment succeeds.',
         'If prices change before the host answers or before you pay, the request closes; send a new one.',
         'A booking that has been transferred to another property (below) can no longer be changed.'
       ]},
@@ -643,7 +643,7 @@ window.AERVA_POLICIES = {
         'When: any time before check-in, or once the stay has started, until 10 AM (the property’s time) on the day after check-in — after that the option is no longer shown. Nights that have passed cannot move. Not possible once the host has been paid for the booking.',
         'Before you send it you see the full summary: each part and its price, Aerva’s transfer fee, the old and new totals, and what you pay or get back. The nights that stay are priced at your booking’s own rates; the moved nights at the other property’s rates. The other property’s own security deposit and pet fee apply to the moved nights; paid add-ons stay with their nights and are not carried over.',
         'Aerva’s transfer fee is 5% of what the moved nights cost at the property you booked. It is charged on every completed transfer, including a booking whose dates were changed before, and is not refunded.',
-        'The host or a co-host accepts or declines. Then you complete it within 24 hours: if the new total is higher, by paying the difference through the 3-minute payment window; if it is lower, by accepting the difference, after the transfer fee, as Aerva credit — use it on another booking, or have it refunded to your original payment method at any time from My Bookings (whatever is left when it ends is refunded automatically). A part paid by coupon is not returned.',
+        'The host or a co-host accepts or declines. Then you complete it within 24 hours: if the new total is higher, by paying the difference through the 5-minute payment window; if it is lower, by accepting the difference, after the transfer fee, as Aerva credit — use it on another booking, or have it refunded to your original payment method at any time from My Bookings (whatever is left when it ends is refunded automatically). A part paid by coupon is not returned.',
         'If the host declines, or you do not complete it in time, nothing changes and nothing is charged — no fee.',
         'A completed transfer is final. It cannot be undone, and no part of the booking can be changed, moved, split again, shortened or cancelled by you — even if your plans change. You confirm that you understand this before sending the request.',
         'If something is not working after a transfer, raise a request in the Resolution Center and choose the booking. Aerva will look at it and its decision is final.',
@@ -690,9 +690,9 @@ window.AERVA_POLICIES = {
         'At checkout the organiser can choose “Split the payment with friends”. The whole total — the stay, GST, Aerva’s service fee and any deposit — is split equally per guest, in whole rupees; any remaining rupees go on the last places.',
         'Starting the group, the organiser ticks “I’ll pay for any places my friends don’t pay within 2 hours” and pays for at least one place. The group is then open for 2 hours. Friends open the share link, log in, give their name and phone, and pay for one or more places, never more than are left.',
         'The place is NOT held while the money is collected: anyone else can still book those dates. If someone else books it before the group is complete, every payer is refunded their full amount to their own payment, automatically, with the reason “This place got booked by someone else. Try another listing.”, and the group ends.',
-        'The payment of the last unpaid amount holds the place for its normal 3-minute payment window, so it cannot be taken mid-payment. If two people try to pay the last places at once, only one can.',
+        'The payment of the last unpaid amount holds the place for its normal 5-minute payment window, so it cannot be taken mid-payment. If two people try to pay the last places at once, only one can.',
         'Before paying, every payer ticks “I understand: once the booking is confirmed it is non-refundable”.',
-        'Each payment is for specific places and has its own 3-minute window. A payment that fails or is not completed gives its places back. A payment that does not match its places, or arrives after its window, after the group closed or after its places were taken, is not counted and is refunded in full at once.',
+        'Each payment is for specific places and has its own 5-minute window. A payment that fails or is not completed gives its places back. A payment that does not match its places, or arrives after its window, after the group closed or after its places were taken, is not counted and is refunded in full at once.',
         'When the full amount is paid, the place is blocked and the booking is confirmed — one booking, one confirmation code — and everyone who paid is emailed. From that moment it is non-refundable.',
         'If places are still unpaid at 2 hours, the organiser is asked to pay the remaining amount within 30 minutes (the place is still not held). Paid: the booking is confirmed and everyone is told. Not paid: nothing is booked, every payer is refunded in full with the reason “The group’s booking wasn’t completed”, and the organiser’s unpaid commitment is recorded on their account. A group is never confirmed for fewer guests.',
         'Guests can be added (never removed): before confirmation the stay is priced again and split again (no dates are held either); after confirmation the same booking is priced again and the guests are confirmed once the extra amount is paid.',
@@ -972,7 +972,7 @@ window.AERVA_POLICIES = {
           ]},
           { title: 'Paid, but no booking shows', points: [
             'Check My Bookings and the email address on your account for the confirmation. A confirmation can take a few minutes to appear.',
-            'A payment made after the 3-minute payment window ended, or after it was closed, is not a booking. It is refunded in full to the original payment method.',
+            'A payment made after the 5-minute payment window ended, or after it was closed, is not a booking. It is refunded in full to the original payment method.',
             'If money left your account and no booking appears after 30 minutes, raise a request with the payment reference, the date and the amount.'
           ]},
           { title: 'A payment that failed', points: [

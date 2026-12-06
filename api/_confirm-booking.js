@@ -405,7 +405,12 @@ async function releasePaymentConfirmation(sql, razorpayOrderId) {
 // left 'authorized' is captured here — Razorpay refunds uncaptured
 // payments automatically after a few days, which would silently undo a
 // confirmed booking. Returns { ok, retry, reason }.
-async function checkPayment(razorpay, razorpayOrderId, paymentId) {
+// A payment only counts once Razorpay says it was captured (money taken).
+// Orders are created for manual capture (create-order.js), so Aerva
+// captures here — and does NOT capture one approved after its payment
+// window ended: Razorpay then gives it back by itself, with no refund to
+// make (owner, 6 Dec 2026).
+async function checkPayment(razorpay, razorpayOrderId, paymentId, sql) {
   let payment;
   try {
     payment = await razorpay.payments.fetch(paymentId);
@@ -413,6 +418,13 @@ async function checkPayment(razorpay, razorpayOrderId, paymentId) {
     return { ok: false, retry: true, reason: 'Could not reach Razorpay to check the payment: ' + (err.message || err) };
   }
   if (!payment || payment.order_id !== razorpayOrderId) return { ok: false, retry: false, reason: 'This payment does not belong to this order.' };
+  if (payment.status === 'authorized' && sql) {
+    let late = false;
+    try { late = await require('./_booking-rules').paidAfterWindow(sql, razorpayOrderId, Number(payment.created_at) * 1000); }
+    catch (err) { late = false; }
+    if (late) return { ok: false, retry: false, notTaken: true, payment,
+      reason: 'The payment was approved after the payment window had ended, so it was not taken.' };
+  }
   if (payment.status === 'authorized') {
     try { payment = await razorpay.payments.capture(paymentId, payment.amount, payment.currency); }
     catch (err) { return { ok: false, retry: true, reason: 'Capture failed: ' + ((err.error && err.error.description) || err.message || err) }; }
@@ -781,13 +793,25 @@ async function processScheduledRefunds(sql, razorpay, { deadlineMs = 4000 } = {}
 //   { status: 'conflict', message }          written cancelled, refunded
 //   { status: 'pending', message }           payment not settled yet; retried later
 //   { status: 'error', message }             nothing written; retried later
+// What the guest is told when a payment came in after its window and was
+// not taken (checkPayment).
+const NOT_TAKEN_TEXT = 'Your payment was approved after the 5-minute payment window had ended, so Aerva did not take it and nothing was booked. '
+  + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. You can book again.';
 async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source = 'browser' }) {
   const claim = await claimPaymentConfirmation(sql, razorpayOrderId);
   if (claim === 'duplicate') return { status: 'duplicate' };
   const release = async () => { if (claim === 'claimed') await releasePaymentConfirmation(sql, razorpayOrderId); };
 
   // 1. The payment itself, from Razorpay.
-  const check = await checkPayment(razorpay, razorpayOrderId, razorpayPaymentId);
+  const check = await checkPayment(razorpay, razorpayOrderId, razorpayPaymentId, sql);
+  if (!check.ok && check.notTaken) {
+    // Approved too late: not captured, nothing booked, nothing to refund.
+    await release();
+    try { await releaseHolds(sql, { razorpayOrderId, reason: 'expired' }); } catch (e) { /* already released */ }
+    await logAudit(sql, { action: 'booking_payment_not_taken', success: true, actorType: 'system', targetType: 'order', targetId: null,
+      metadata: { razorpayOrderId, razorpayPaymentId, reason: check.reason, source } });
+    return { status: 'not_taken', message: NOT_TAKEN_TEXT };
+  }
   if (!check.ok) {
     await release();
     await logAudit(sql, { action: 'booking_payment_not_settled', success: false, actorType: 'system', targetType: 'order', targetId: null,
@@ -904,11 +928,11 @@ async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentI
     return { status: 'error', message: 'Could not check the payment amount right now.' };
   }
 
-  // 2b. It must have completed inside its 3-minute payment window. A
+  // 2b. It must have completed inside its 5-minute payment window. A
   // payment for a window that was cancelled, closed or timed out is not a
   // booking: cancelled and refunded in full at once.
   if (ctx.heldAtCheckout) {
-    const win = await holdValidForConfirmation(sql, razorpayOrderId, { heldAtCheckout: ctx.heldAtCheckout });
+    const win = await holdValidForConfirmation(sql, razorpayOrderId, { heldAtCheckout: ctx.heldAtCheckout, paidAtMs: Number(check.payment.created_at) * 1000 || null });
     if (!win.ok) conflictReason = win.reason;
   }
 

@@ -297,7 +297,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({ released: true });
   }
   // ---- Group bookings: a friend pays for places, or the organiser pays the
-  // rest at the 2-hour mark (_group-bookings.js). The same 3-minute window as
+  // rest at the 2-hour mark (_group-bookings.js). The same 5-minute window as
   // any checkout; the booking agreement must be accepted, and every payer
   // ticks that a confirmed group booking is non-refundable (nonRefundable: true).
   // POST { groupPay: <token>, places, firstName, lastName, phone, agreementVersion, nonRefundable }
@@ -362,7 +362,7 @@ module.exports = async (req, res) => {
     }
   }
   // Paying the difference for a change the host accepted: the same strict
-  // 3-minute window as a booking (_booking-changes.js).
+  // 5-minute window as a booking (_booking-changes.js).
   // POST { payChange: <change id> } — signed-in guest only.
   if (req.body.payChange) {
     const { guestId: gid, payload } = getOptionalGuestId(req);
@@ -905,7 +905,7 @@ module.exports = async (req, res) => {
       }
     }
 
-    // Open the 3-minute payment window. Stays: those dates are held from
+    // Open the 5-minute payment window. Stays: those dates are held from
     // everyone, this guest included. Experiences are not date-exclusive, so
     // each is held for THIS guest only (its room is minus the guest's id):
     // a second checkout for the same experience and date by the same guest
@@ -962,7 +962,7 @@ module.exports = async (req, res) => {
     };
     await sql`INSERT INTO checkout_carts (id, guest_id, payload) VALUES (${cartId}, ${guestId || null}, ${JSON.stringify(cart)}::jsonb)`;
 
-    const order = await razorpay.orders.create({
+    const order = await require('./_booking-rules').createWindowedOrder(razorpay, {
       amount: razorpayAmount,
       currency: razorpayCurrency,
       receipt: `aerva_${Date.now()}`,

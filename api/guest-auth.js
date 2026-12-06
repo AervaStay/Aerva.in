@@ -258,13 +258,26 @@ async function findOrLinkSocialGuest(sql, { providerId, email, name, consent, ip
   return inserted[0];
 }
 
-async function sendVerificationEmail(guest, verifyTok) {
+// Where the verification link should land after signing in (owner, 6 Dec
+// 2026: "when user has searched and ask to create account and upon
+// verification via email, it should open the booking details that user has
+// already searched till the check out page"). Only a page of this site:
+// a bare file name with a query, nothing that could point elsewhere.
+function safeNext(next) {
+  const n = String(next || '').trim();
+  if (!n || n.length > 400) return '';
+  if (!/^[a-z0-9-]+\.html(\?[A-Za-z0-9_\-.=&%]*)?$/.test(n)) return '';
+  if (/^guest-login\.html/i.test(n)) return '';
+  return n;
+}
+async function sendVerificationEmail(guest, verifyTok, next) {
   if (!process.env.RESEND_API_KEY) {
     console.error('RESEND_API_KEY not set — guest cannot receive their verification link.');
     throw new Error('Verification email could not be sent. Please try again shortly.');
   }
 
-  const link = `${SITE_BASE}/guest-login.html?verify=${verifyTok}`;
+  const back = safeNext(next);
+  const link = `${SITE_BASE}/guest-login.html?verify=${verifyTok}` + (back ? '&next=' + encodeURIComponent(back) : '');
   const html = `
     <div style="font-family:sans-serif; max-width:480px;">
       <h2 style="font-family:Georgia,serif;">Confirm your email</h2>
@@ -466,10 +479,21 @@ module.exports = async (req, res) => {
       try {
         // A deleted account can never come back through an old link.
         if (await isAccountDeleted(sql, payload.listingId)) return res.status(401).json({ error: 'This account has been deleted.', deleted: true });
+        // One use only (owner, 6 Dec 2026: "On second time, say the link has
+        // been verified earlier and use login details to login"). Once the
+        // email is verified, the link no longer signs anyone in.
+        const before = (await sql`SELECT email, email_verified FROM guests WHERE id = ${payload.listingId}`)[0];
+        if (!before) return res.status(404).json({ error: 'Account not found.' });
+        if (before.email_verified) {
+          return res.status(409).json({ alreadyVerified: true, email: before.email,
+            error: 'Your email was already verified with this link. Please log in with your email and password.' });
+        }
         const rows = await sql`
-          UPDATE guests SET email_verified = TRUE WHERE id = ${payload.listingId}
+          UPDATE guests SET email_verified = TRUE WHERE id = ${payload.listingId} AND email_verified IS NOT TRUE
           RETURNING id, email, name, phone, account_type, host_id
         `;
+        if (!rows.length) return res.status(409).json({ alreadyVerified: true, email: before.email,
+          error: 'Your email was already verified with this link. Please log in with your email and password.' });
         const guest = rows[0];
         if (!guest) return res.status(404).json({ error: 'Account not found.' });
         try { await sql`UPDATE guests SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ${guest.id}`; } catch (e) { /* column not added */ }
@@ -878,7 +902,7 @@ module.exports = async (req, res) => {
       // invisible to a "count real sends only" version of this check.
       if (guest && !guest.email_verified) {
         const verifyTok = createToken(guest.id, 'guest-email-verify', VERIFY_LINK_LIFETIME_MS);
-        await sendVerificationEmail(guest, verifyTok);
+        await sendVerificationEmail(guest, verifyTok, (req.body || {}).next);
         await logAudit(sql, {
           action: 'guest_verification_resent', success: true, actorType: 'guest', actorIdentifier: cleanEmail,
           targetType: 'guest', targetId: guest.id, metadata: { ip: clientIp }
@@ -1119,7 +1143,7 @@ module.exports = async (req, res) => {
 
       const verifyTok = createToken(guest.id, 'guest-email-verify', VERIFY_LINK_LIFETIME_MS);
       try {
-        await sendVerificationEmail(guest, verifyTok);
+        await sendVerificationEmail(guest, verifyTok, (req.body || {}).next);
       } catch (emailErr) {
         console.error('guest-auth (signup) verification email failed:', emailErr);
         await logAudit(sql, {

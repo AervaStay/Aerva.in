@@ -1743,9 +1743,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         document.getElementById('searchPlaceLat').value = lat;
         document.getElementById('searchPlaceLng').value = lng;
         closeSuggestions();
-        // Chain straight into date selection — no need to make the guest
-        // click "Add dates" separately right after picking a place.
-        openCalendar();
+        // On to whatever is still empty: dates, then guests (none if both set).
+        if(window.aervaSearchNextStep) window.aervaSearchNextStep('place'); else openCalendar();
       }
 
       // matchingListings: Aerva's own listings that matched by name/city/area.
@@ -7980,7 +7979,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const inp = document.getElementById('searchCity'); if(!inp) return;
     inp.value = town;
     performSearch();
-    setTimeout(() => { const res = document.getElementById('suites') || document.getElementById('suitesContainer'); if(res) res.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 350);
+    setTimeout(() => { if(window.aervaScrollToResults) window.aervaScrollToResults(); }, 350);
   }
   function fySearchPlace(name){
     const inp = document.getElementById('searchCity'); if(!inp) return;
@@ -9603,6 +9602,33 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // Must match TERMS_VERSION in api/guest-auth.js and guest-login.html.
   const TERMS_VERSION = '1.0 (26 September 2026)';
 
+  // The booking to come back to after the email is verified (owner, 6 Dec
+  // 2026: "upon verification via email, it should open the booking details
+  // that user has already searched till the check out page"). It travels
+  // in the verification link (guest-auth.js safeNext), so it works even
+  // when the email is opened in another tab or on another device.
+  function aervaResumeLink(){
+    try{
+      const id = typeof aervaCardListingId !== 'undefined' ? aervaCardListingId : null;
+      const q = new URLSearchParams();
+      if(id){
+        const dates = ((renderAvailabilityCalendar._lgDates || {})[id]) || {};
+        const counts = ((renderAvailabilityCalendar._lgCounts || {})[id]) || {};
+        q.set('resumeBook', id);
+        const a = dates.arrival || searchArrivalDate, d = dates.departure || searchDepartureDate;
+        if(a && d){ q.set('arrival', a); q.set('departure', d); }
+        if(Number(counts.adults)) q.set('adults', Number(counts.adults));
+        if(Number(counts.children)) q.set('children', Number(counts.children));
+        if(Number(counts.infants)) q.set('infants', Number(counts.infants));
+        return 'index.html?' + q.toString();
+      }
+      const where = (document.getElementById('searchCity') || {}).value || '';
+      if(where.trim()) q.set('where', where.trim().slice(0, 60));
+      if(searchArrivalDate && searchDepartureDate){ q.set('arrival', searchArrivalDate); q.set('departure', searchDepartureDate); }
+      return q.toString() ? 'index.html?' + q.toString() : '';
+    }catch(e){ return ''; }
+  }
+  window.aervaResumeLink = aervaResumeLink;
   function requireLoginForBooking(onSuccess){
     if(guestAuthToken()){ onSuccess(); return; }
     bookingLoginSuccessCallback = onSuccess;
@@ -9837,7 +9863,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     try{
       const res = await fetch(SUITES_API_BASE + '/api/guest-auth', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'signup', email: bookingGateEmail, password, name, consent: true, termsVersion: TERMS_VERSION })
+        body: JSON.stringify({ mode: 'signup', email: bookingGateEmail, password, name, consent: true, termsVersion: TERMS_VERSION, next: aervaResumeLink() })
       });
       const data = await res.json();
       if(!res.ok){
@@ -18648,7 +18674,22 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(el) el.addEventListener('click', handleCardGridClick);
   });
 
-  document.getElementById('searchBtn').addEventListener('click', performSearch);
+  // Search: the results come into view (owner, 6 Dec 2026: "as soon as
+  // user clicks on search: show the results by scrolling to the search
+  // section"). The page moves at once, so the guest sees "Searching…".
+  function scrollToResults(){
+    const el = document.getElementById('availableSectionWrap') || document.getElementById('suitesContainer');
+    if(el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  window.aervaScrollToResults = scrollToResults;
+  document.getElementById('searchBtn').addEventListener('click', () => {
+    try{ closeCalendar(); closeGuestsDropdown(); }catch(e){}
+    const halfDates = !!searchArrivalDate !== !!searchDepartureDate;   // the message shows by the search bar
+    const p = performSearch();
+    if(halfDates) return;
+    requestAnimationFrame(scrollToResults);
+    Promise.resolve(p).then(() => setTimeout(scrollToResults, 50)).catch(() => {});
+  });
 
   // Recent-search suggestions — shown on focus when the "Where" field is
   // empty, independent of whether the Google Maps script has loaded (that
@@ -18679,7 +18720,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           document.getElementById('searchPlaceLng').value = item.lng || '';
           dropdown.innerHTML = '';
           dropdown.style.display = 'none';
-          openCalendar();
+          searchNextStep('place');
         });
       });
     }
@@ -18893,7 +18934,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     updateDateRangeBtn();
     renderCalendar();
     closeCalendar();
-    openGuestsDropdown();
+    searchNextStep('dates');
   }
 
   document.querySelectorAll('.quick-date-btn').forEach(btn => {
@@ -18921,8 +18962,9 @@ function aervaAmenityGridHtml(list, opts = {}){
       // -> Who flow. This only works because the guests field is a custom
       // dropdown now, not a native <select>; browsers won't let JS force
       // a native select's picker open, which is why this used to just
-      // move focus there instead of actually opening it.
-      openGuestsDropdown();
+      // move focus there instead of actually opening it. Only when the
+      // guests are not chosen yet (searchNextStep).
+      searchNextStep('dates');
     }
     updateDateRangeBtn();
     renderCalendar();
@@ -19132,6 +19174,19 @@ function aervaAmenityGridHtml(list, opts = {}){
     });
   }
 
+  // Where → When → Who, but only to what is still empty (owner, 6 Dec
+  // 2026: "if the user has entered the details already in any order. Don't
+  // ask again to enter again unless user wants to change it by selecting
+  // that particular section"). After one part is chosen, the next empty
+  // part opens; anything already filled stays shut until it is tapped.
+  function searchGuestsChosen(){ return (guestCounts.adults + guestCounts.children) > 0; }
+  function searchNextStep(after){
+    const datesSet = !!(searchArrivalDate && searchDepartureDate);
+    if(after === 'place' && !datesSet){ openCalendar(); return; }
+    if(!searchGuestsChosen()){ openGuestsDropdown(); return; }
+    closeCalendar();
+  }
+  window.aervaSearchNextStep = searchNextStep;
   function openGuestsDropdown(){
     closeCalendar();
     closeMoreFiltersDropdown();
@@ -19537,6 +19592,28 @@ function aervaAmenityGridHtml(list, opts = {}){
       const inp = document.getElementById('searchCity'); if(inp && deepWhere) inp.value = deepWhere;
       if(isoOk(deepA) && isoOk(deepD) && deepD > deepA && deepA >= toLocalDateStr(new Date())){ searchArrivalDate = deepA; searchDepartureDate = deepD; try{ updateDateRangeBtn(); renderCalendar(); }catch(e){} }
       try{ await performSearch(); }catch(e){}
+    }
+    // Back from the verification email with the booking that was in
+    // progress (aervaResumeLink): the home opens with the same dates and
+    // guests, and goes on to "Continue to payment".
+    const resumeId = linkParams.get('resumeBook');
+    if(resumeId && listingsById[resumeId]){
+      try{
+        const g = (k, dflt) => Math.max(0, Math.min(30, Number(linkParams.get(k)) || dflt));
+        const okDates = isoOk(deepA) && isoOk(deepD) && deepD > deepA && deepA >= toLocalDateStr(new Date());
+        const d = { listingId: String(resumeId), arrival: okDates ? deepA : '', departure: okDates ? deepD : '',
+          guests: { adults: g('adults', 1) || 1, children: g('children', 0), infants: g('infants', 0) }, animals: [], details: {}, savedAt: Date.now() };
+        try{ sessionStorage.setItem(AERVA_DRAFT_KEY, JSON.stringify(d)); }catch(e){}
+        try{ const q = new URLSearchParams(location.search); ['resumeBook', 'arrival', 'departure', 'adults', 'children', 'infants'].forEach(k => q.delete(k)); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); }catch(e){}
+        aervaRestoreBookingDraft();
+        setTimeout(() => {
+          const act = document.getElementById('listingBookingAction');
+          const go = document.getElementById('listingBookNowBtn');
+          const target = (act && act.style.display !== 'none' && go) ? go : act;
+          if(target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 900);
+      }catch(e){ console.error('resume booking', e); }
+      return;
     }
     const requestedId = linkParams.get('listing') || linkParams.get('experience');
     if(requestedId){
@@ -20667,7 +20744,7 @@ function bookStep(n, text){
 }
 const PAY_NOTE_HTML = '<p class="pay-note">You pay securely on the next screen by UPI, card or net banking. Your booking is confirmed by email straight after.</p>';
 
-// ---- The payment window, 3 minutes (server: api/_booking-rules.js HOLD_SECONDS) ----
+// ---- The payment window, 5 minutes (server: api/_booking-rules.js HOLD_SECONDS) ----
 // Starts when the guest taps Continue to payment. A countdown sits above
 // Razorpay's window; every few seconds the server is asked whether the
 // window is still open (timed out? host changed a price?). Closing the
@@ -20737,7 +20814,7 @@ function aervaWatchCheckout(rzp, order, msgEl, opts){
     }catch(e){ /* keep counting; the server still enforces the window */ }
   }, 4000);
 }
-// "3-minute" (or "90-second" from an older server).
+// "5-minute" (or "90-second" from an older server).
 function aervaWindowLabel(sec){ sec = Number(sec) || 180; return sec % 60 === 0 ? (sec / 60) + '-minute' : sec + '-second'; }
 function aervaStopCheckout(){
   if(!aervaCheckout) return;
@@ -20774,7 +20851,7 @@ function aervaFollowUpPayment(orderId, msgEl, { seconds = 180, announce = false 
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() }, body: JSON.stringify({ checkOrder: orderId }) });
       const d = await r.json().catch(() => ({}));
       if(aervaFollowUp !== state) return;
-      if(r.ok && (d.verified || d.refunded || d.pending || d.held)){
+      if(r.ok && (d.verified || d.refunded || d.notTaken || d.pending || d.held)){
         aervaStopFollowUp(); aervaForgetCheckout();
         aervaShowPaymentResult(d, { confirmEl: msgEl, errorEl: msgEl, btn: null });
         if(d.verified && typeof loadMyBookings === 'function') setTimeout(loadMyBookings, 1000);
@@ -20842,7 +20919,7 @@ async function aervaCheckOnReturn(){
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() }, body: JSON.stringify({ checkOrder: open.orderId }) });
     const d = await r.json().catch(() => ({}));
     if(r.status === 404){ aervaForgetCheckout(); return; }          // not this account's payment
-    if(r.ok && (d.verified || d.refunded || d.pending || d.held)){
+    if(r.ok && (d.verified || d.refunded || d.notTaken || d.pending || d.held)){
       const live = aervaCheckout && aervaCheckout.orderId === open.orderId ? aervaCheckout : null;
       const msgEl = (live && live.msgEl) || aervaReturnNote();
       if(live){ try{ live.rzp && live.rzp.close && live.rzp.close(); }catch(e){} }
@@ -22374,7 +22451,7 @@ function aervaBookOptionsHtml(){
     <div class="ag-sub" id="listingSplitFields" hidden>
       <div class="field"><label for="splitPayNow">Shares you pay for now</label><select id="splitPayNow"></select></div>
       <p class="ag-help" id="splitSummary">Choose your dates and guests to see each share.</p>
-      <p class="ag-help ag-warn" id="splitNotHeld"><strong>Not held until the last payment.</strong> Anyone else can still book these dates while your friends pay; if that happens, everyone who paid is refunded in full. The last payment holds the place for its 3 minutes and confirms the booking.</p>
+      <p class="ag-help ag-warn" id="splitNotHeld"><strong>Not held until the last payment.</strong> Anyone else can still book these dates while your friends pay; if that happens, everyone who paid is refunded in full. The last payment holds the place for its 5 minutes and confirms the booking.</p>
       <label class="ag-opt ag-tick" id="splitCommitOpt"><input type="checkbox" id="splitCommit">
         <span><strong>I’ll pay for any shares my friends don’t pay within 2 hours.</strong><em>If shares are unpaid at 2 hours, you have 30 minutes to pay the rest. If you don’t, nothing is booked, everyone is refunded in full, and the unpaid amount is recorded on your account.</em></span></label>
       <label class="ag-opt ag-tick" id="splitNonRefOpt"><input type="checkbox" id="splitNonRef" class="ag-nonref">
@@ -22686,7 +22763,7 @@ function agGroupHtml(g, note){
       ${g.myPaid ? `<p>Your ${AG_INR(g.myPaid)} is refunded in full to your original payment method.</p>` : ''}
       ${g.outcomeKind === 'booked' || g.outcomeKind === 'unavailable' ? '<div class="ag-actions"><a class="btn solid" href="index.html">Find another stay</a></div>' : ''}</div>` : '';
   const notHeld = g.status === 'open' ? (g.datesHeld
-      ? '<p class="ag-note is-ok" id="agHeldNote">The last payment is in progress: the place is held for its 3 minutes.</p>'
+      ? '<p class="ag-note is-ok" id="agHeldNote">The last payment is in progress: the place is held for its 5 minutes.</p>'
       : `<p class="ag-note ag-warn" id="agNotHeldNote"><strong>Not held until the last payment.</strong> ${AG_ESC((g.notHeldNotice || '').replace(/^The place is not held until the last payment\. /, ''))}</p>`) : '';
   return `${noteHtml}${agStayHead(g.stay, `<p class="ag-status">${statusLine}</p>`)}
     <div class="ag-card"><div class="ag-progress"><span style="width:${pct}%"></span></div>
