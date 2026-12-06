@@ -575,6 +575,9 @@ module.exports = async (req, res) => {
             -- The property's calendar, not the server's: the same window
             -- the review form and the submit check use.
             AND o.departure <= (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date
+            -- On check-out day, from 12 noon (REVIEW_OPENS_HOUR).
+            AND (o.departure < (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date
+                 OR extract(hour FROM now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE})) >= 12)
             AND o.departure > (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date - ${REVIEW_WINDOW_DAYS}::int
             AND NOT EXISTS (SELECT 1 FROM listing_reviews r WHERE r.order_id = o.id)
         `;
@@ -727,8 +730,13 @@ module.exports = async (req, res) => {
       let giftWaiting = null;
       try { giftWaiting = await require('./_gifts').popupForGuest(sql, { guestId: guest.id, email: guest.email }); }
       catch (err) { /* never the reason a session check fails */ }
+      // Ollie's first-visit tour already seen or skipped on any device
+      // (migration 2026-12-06-01). Before that migration: unknown, so false.
+      let tourSeen = false;
+      try { tourSeen = !!((await sql`SELECT tour_seen_at FROM guests WHERE id = ${guest.id}`)[0] || {}).tour_seen_at; }
+      catch (err) { /* column not there yet */ }
       return res.status(200).json({ guest: { ...safeGuest(guest), profile_photo_url: guest.profile_photo_url || null,
-        hasActiveListing, isCohost, hasBookings, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting } });
+        hasActiveListing, isCohost, hasBookings, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting, tourSeen } });
     } catch (err) {
       console.error('guest-auth (GET) error:', err);
       return res.status(500).json({ error: 'Could not verify your session.' });
