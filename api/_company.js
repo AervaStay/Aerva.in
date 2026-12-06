@@ -299,7 +299,11 @@ async function actuals(sql) {
   const staff = (await safe(sql`SELECT COALESCE(sum(monthly_ctc), 0)::numeric AS s, count(*)::int AS n FROM hr_employees WHERE status = 'active'`, [{ s: 0, n: 0 }]))[0];
   const all = (await safe(sql`SELECT COALESCE(sum(subtotal), 0)::numeric AS gmv, COALESCE(sum(commission_amount + guest_service_fee), 0)::numeric AS rev, count(*)::int AS n
                              FROM orders WHERE status IN ('paid', 'completed')`, [{ gmv: 0, rev: 0, n: 0 }]))[0];
+  let rates = null;
+  try { const R = require('./_rates'); rates = { hostCommissionPct: Number(await R.rateAt(sql, 'host', '*')), guestFeePct: Number(await R.rateAt(sql, 'guest', '*')) }; }
+  catch (e) { rates = null; }
   return {
+    rates,
     months: months.map(r => ({ month: r.m, bookings: r.bookings, nights: r.nights, gmv: Math.round(Number(r.gmv)), revenue: Math.round(Number(r.commission) + Number(r.guest_fee)) })),
     liveListings: live,
     avgNightly: avg.rate ? Math.round(Number(avg.rate)) : null,
@@ -355,7 +359,8 @@ async function load(sql) {
     listEmployees(sql), actuals(sql),
     safe(require('./_roles').all(sql), null)]);
   return {
-    plan: Object.assign({}, DEFAULT_PLAN, plan || {}),
+    // Aerva's live rates (Admin → Rates) unless the plan saved its own.
+    plan: Object.assign({}, DEFAULT_PLAN, act.rates || {}, plan || {}),
     checklist: checklist && Array.isArray(checklist.groups) ? checklist : { groups: DEFAULT_CHECKLIST.map(g => ({ group: g.group, items: g.items.map(t => ({ text: t, done: false, owner: '', due: '' })) })) },
     structure: Array.isArray(structure) ? structure : DEFAULT_STRUCTURE,
     costs: costs && Array.isArray(costs.lines) ? costs : DEFAULT_COSTS,

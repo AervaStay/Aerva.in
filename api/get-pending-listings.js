@@ -393,6 +393,23 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  // ---- Board of Directors: the decision link from the email (_board.js) ----
+  // Public, but only with a signed link made for one director. GET shows
+  // the request with Approve / Decline; the buttons POST back here.
+  if ((req.method === 'GET' && req.query.boardDecision) || (req.method === 'POST' && req.body && req.body.boardToken)) {
+    try {
+      const B = require('./_board');
+      const html = req.method === 'GET' ? await B.decisionPage(sql, String(req.query.boardDecision)) : await B.decide(sql, String(req.body.boardToken), String(req.body.boardVote || ''));
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('X-Robots-Tag', 'noindex');
+      return res.status(200).send(html);
+    } catch (err) {
+      console.error('board decision failed:', err);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(500).send('<p style="font-family:sans-serif">Something went wrong. Please try the link again in a minute.</p>');
+    }
+  }
+
   // ---- Admin login (real email + password, no secret needed) ----
   // Deliberately runs BEFORE the auth gate below — this is how an admin
   // gets in without already having a session or the master secret.
@@ -738,9 +755,18 @@ module.exports = async (req, res) => {
     try {
       if (req.method === 'GET') {
         if (req.query.caPack) return res.status(200).json(await company.caPack(sql, String(req.query.caPack)));
-        return res.status(200).json({ ...(await company.load(sql)), superAdmin: true, me: { email: ADMIN_ACTOR } });
+        const B = require('./_board');
+        let goLive = null; try { goLive = await require('./_data-safety').liveSince(sql); } catch (e) { goLive = null; }
+        return res.status(200).json({ ...(await company.load(sql)), board: await B.getBoard(sql), boardRequests: (await B.listRequests(sql)).slice().reverse(),
+          liveSince: goLive, hostMode: (await require('./_rates').hostRules(sql)).mode, superAdmin: true, me: { email: ADMIN_ACTOR } });
       }
       const b = req.body;
+      if (b.companySave && b.companySave.what === 'board') {
+        const saved = await require('./_board').saveBoard(sql, b.companySave.value || {});
+        await logAudit(sql, { action: 'company_saved', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
+          targetType: 'company', targetId: null, metadata: { what: 'board', members: saved.members.map(m => m.email) }, ...ADMIN_AUDIT }).catch(() => {});
+        return res.status(200).json({ success: true, saved: 'board', board: saved });
+      }
       if (b.companySave) {
         const out = await company.save(sql, String(b.companySave.what || ''), b.companySave.value);
         await logAudit(sql, { action: 'company_saved', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
@@ -1857,8 +1883,11 @@ module.exports = async (req, res) => {
   if (req.method === 'GET' && req.query.feeRates === '1') {
     try {
       const R = require('./_rates');
+      const rules = await R.hostRules(sql);
+      const B = require('./_board');
       return res.status(200).json({ types: R.PROPERTY_TYPES, current: await R.currentRates(sql), history: await R.rateHistory(sql),
-        earliestHostDate: R.earliestHostDate(), minHostDays: R.MIN_HOST_DAYS });
+        earliestHostDate: rules.earliest, minHostDays: rules.minDays, hostMode: rules.mode, superAdmin: await isSuperNow(),
+        board: await B.getBoard(sql), boardRequests: (await B.listRequests(sql)).slice(-10).reverse() });
     } catch (err) {
       console.error('feeRates failed:', err);
       return res.status(500).json({ error: 'Could not load commission settings right now.' });
@@ -1882,6 +1911,25 @@ module.exports = async (req, res) => {
       if (err.code === '42P01') return res.status(400).json({ error: 'Apply the database update “fee-rates” in Database updates first.' });
       console.error('setFeeRate failed:', err);
       return res.status(500).json({ error: 'Could not save the rate right now.' });
+    }
+  }
+  // POST { boardRateRequest: { propertyType, rate, note, reason } } — after Go
+  // live, a host commission that should take effect at once goes to the
+  // Board of Directors (_board.js). Super admin only.
+  if (req.method === 'POST' && req.body && req.body.boardRateRequest) {
+    try {
+      if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can ask the Board.' });
+      const rules = await require('./_rates').hostRules(sql);
+      if (rules.mode !== 'live') return res.status(400).json({ error: 'Before Go live a host rate can already take effect at once: set it directly.' });
+      const b = req.body.boardRateRequest;
+      const base = 'https://' + String(req.headers['x-forwarded-host'] || req.headers.host || 'aerva-in.vercel.app');
+      const out = await require('./_board').createRequest(sql, { kind: 'host_rate_now', params: { propertyType: b.propertyType, rate: b.rate, note: b.note }, reason: b.reason, by: ADMIN_ACTOR, base });
+      await logAudit(sql, { action: 'board_request_created', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'board_request', targetId: out.id, metadata: { kind: out.kind, params: out.params } });
+      return res.status(200).json({ success: true, request: out });
+    } catch (err) {
+      if (err.isUserFacing) return res.status(err.status || 400).json({ error: err.message });
+      console.error('boardRateRequest failed:', err);
+      return res.status(500).json({ error: 'Could not send it to the Board right now.' });
     }
   }
   // POST { cancelFeeRate: { id } } — withdraw a change before it takes effect.
