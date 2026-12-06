@@ -724,6 +724,51 @@ module.exports = async (req, res) => {
     return res.status(200).json({ ...me, superAdmin: safety.isSuperAdmin(ADMIN_AUDIT), canSignOff });
   }
 
+  // ---- Company portal (company-8d9f6ed07893f62c535661cd.html, _company.js) ----
+  // SUPER ADMIN ONLY (owner, 25 Nov 2026: "separate portal with Super Admin
+  // having access only"). Plan to ₹1 crore, checklist, structure, people
+  // (salaries), costs, growth, compliance. Anyone else gets 403.
+  // GET ?company=1 · GET ?company=1&caPack=YYYY-MM
+  // POST { companySave: { what, value } } · { employeeSave: {...} } · { employeeRemove: id }
+  const companyAsk = (req.method === 'GET' && req.query.company === '1') ||
+    (req.method === 'POST' && req.body && (req.body.companySave || req.body.employeeSave || req.body.employeeRemove));
+  if (companyAsk) {
+    const company = require('./_company');
+    if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can open the Company portal.', superAdmin: false });
+    try {
+      if (req.method === 'GET') {
+        if (req.query.caPack) return res.status(200).json(await company.caPack(sql, String(req.query.caPack)));
+        return res.status(200).json({ ...(await company.load(sql)), superAdmin: true, me: { email: ADMIN_ACTOR } });
+      }
+      const b = req.body;
+      if (b.companySave) {
+        const out = await company.save(sql, String(b.companySave.what || ''), b.companySave.value);
+        await logAudit(sql, { action: 'company_saved', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
+          targetType: 'company', targetId: null, metadata: { what: out.saved }, ...ADMIN_AUDIT }).catch(() => {});
+        return res.status(200).json({ success: true, ...out });
+      }
+      if (b.employeeSave) {
+        const row = await company.saveEmployee(sql, b.employeeSave);
+        await logAudit(sql, { action: b.employeeSave.id ? 'employee_updated' : 'employee_added', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
+          targetType: 'employee', targetId: String(row.id), metadata: { empId: row.emp_id, status: row.status }, ...ADMIN_AUDIT }).catch(() => {});
+        return res.status(200).json({ success: true, employee: row });
+      }
+      if (b.employeeRemove) {
+        const id = Number(b.employeeRemove);
+        const r = await sql`DELETE FROM hr_employees WHERE id = ${id} RETURNING emp_id, name`;
+        if (!r.length) return res.status(404).json({ error: 'Not found.' });
+        await logAudit(sql, { action: 'employee_removed', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
+          targetType: 'employee', targetId: String(id), metadata: { empId: r[0].emp_id, name: r[0].name }, ...ADMIN_AUDIT }).catch(() => {});
+        return res.status(200).json({ success: true });
+      }
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ error: err.message });
+      if (/hr_employees/.test(String(err.message))) return res.status(409).json({ error: 'Run the database update 2026-11-25-02 first (Admin → Database updates).' });
+      console.error('company failed:', err);
+      return res.status(500).json({ error: 'Could not do that just now.' });
+    }
+  }
+
   // ---- Data safety (_data-safety.js, _test-data.js): SUPER ADMIN ONLY ----
   // Backups, "Clear test data" (dummy only / from the beginning), restore,
   // go live. Anyone else — other admins included — gets 403, whatever they send.

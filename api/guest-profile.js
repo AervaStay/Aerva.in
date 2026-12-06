@@ -181,9 +181,16 @@ const { createInquiry, adoptInquiryThread, inquiryDetails } = require('./_inquir
 // For the person reading the thread: is their review still to be written,
 // for which booking, and how many days are left. null when there is
 // nothing to ask for (not checked out, already written, window closed).
-async function threadReviewPrompt(sql, conversationId, role) {
+async function threadReviewPrompt(sql, conversationId, role, orderId) {
   try {
-    const o = (await sql`
+    const o = orderId ? (await sql`
+      SELECT o.id, o.suite_name, COALESCE(o.order_type, 'stay') AS order_type, o.departure,
+             COALESCE(NULLIF(btrim(g.name), ''), 'Guest') AS guest_name, o.deposit_status, o.deposit_amount,
+             (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today,
+             extract(hour FROM now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::int AS local_hour
+      FROM orders o JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = o.guest_id
+      WHERE o.id = ${orderId} AND o.status = 'paid'
+    `)[0] : (await sql`
       SELECT o.id, o.suite_name, COALESCE(o.order_type, 'stay') AS order_type, o.departure,
              COALESCE(NULLIF(btrim(g.name), ''), 'Guest') AS guest_name, o.deposit_status, o.deposit_amount,
              (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today,
@@ -602,6 +609,21 @@ module.exports = async (req, res) => {
       // booking, the same one the email carries (owner, 24 Nov 2026:
       // "option to download the pdf"). The guest who booked, or anyone who
       // paid a share of a group booking (with their own share on it).
+      // GET ?mode=reviewPromptFor&orderId=&as=host|guest — the bell's "your
+      // review closes in N days" opens the review straight away (owner,
+      // 6 Dec 2026: "clicking on this is not opening the review window").
+      // Only the booking's guest, or its host (or a co-host working for
+      // them); null when it is already written or the window is closed.
+      if (mode === 'reviewPromptFor') {
+        const orderId = Number(req.query.orderId) || 0;
+        const as = req.query.as === 'host' ? 'host' : 'guest';
+        const own = as === 'host'
+          ? await sql`SELECT 1 FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${orderId} AND l.host_id = ${myHostId == null ? -1 : myHostId}`
+          : (actingCtx ? [] : await sql`SELECT 1 FROM orders WHERE id = ${orderId} AND guest_id = ${guestId}`);
+        if (!own.length) return res.status(404).json({ error: 'Booking not found.' });
+        return res.status(200).json({ prompt: await threadReviewPrompt(sql, null, as, orderId) });
+      }
+
       if (mode === 'bookingPdf') {
         const orderId = Number(req.query.orderId) || 0;
         try {

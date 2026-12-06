@@ -10429,6 +10429,31 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     });
   }
 
+  // ---- The bell's "your review closes in N days" (owner, 6 Dec 2026:
+  // "clicking on this is not opening the review window") ----
+  // The bell links here with ?reviewFor=<order>&as=host|guest; once the
+  // session is known, the review form opens by itself. Already written or
+  // closed: a short note says so instead.
+  window.aervaReviewFromLink = async function(token){
+    let q; try{ q = new URLSearchParams(location.search); }catch(e){ return; }
+    const orderId = q.get('reviewFor'); if(!orderId || !token) return;
+    const as = q.get('as') === 'host' ? 'host' : 'guest';
+    try{ q.delete('reviewFor'); q.delete('as'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }catch(e){}
+    let p = null;
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=reviewPromptFor&orderId=' + encodeURIComponent(orderId) + '&as=' + as, { headers: { 'Authorization': 'Bearer ' + token } });
+      p = r.ok ? (await r.json()).prompt : null;
+    }catch(e){ p = null; }
+    if(p){
+      if(as === 'host') openGuestReviewModal(p);
+      else openReviewModal({ id: p.orderId, suite_name: p.listingName, listing_type: p.listingType });
+      return;
+    }
+    const n = document.createElement('div'); n.className = 'review-link-note'; n.setAttribute('role', 'status');
+    n.textContent = 'This review has already been written, or its 15 days have passed.';
+    document.body.appendChild(n); setTimeout(() => n.remove(), 5000);
+  };
+
   // ---- Booking details at the top of a thread ----
   // The confirmation code first: it is what a guest reads out at check-in
   // and what a host checks them in against.
@@ -19933,6 +19958,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           loadAccountFavorites();
           renderNavTierBadge(data.guest.tier);
           showReviewReminder(Number(data.guest.pendingReviews) || 0);
+          try{ window.aervaReviewFromLink(token); }catch(e){}
           renderNavNotifications(data.guest.notifications || []);
           showWalletReminder(data.guest.wallet, token);
           const greeting = 'Hi, ' + (aervaFirstName(data.guest.name || data.guest.email || data.guest.phone) || 'there');
