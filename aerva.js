@@ -7450,6 +7450,35 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // guide replays it.
   // =====================================================================
   const TOUR_KEY = 'aerva_tour_done', GUIDE_KEY = 'aerva_guide_done';
+  // Seen or skipped once = never again by itself (owner, 6 Dec 2026: "if the
+  // user skips the tour - it shouldn't appear again unless user promptly
+  // click and ask to show"). Kept in this browser and, when signed in, on
+  // the account, so other devices and private windows know too. Only
+  // "Take the tour" in Ollie's guide starts it after that.
+  function tourMarkSeen(){
+    try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){}
+    try{ sessionStorage.setItem(TOUR_KEY, '1'); }catch(e){}
+    try{
+      const tok = safeStorage.get('aerva_guest_session');
+      if(tok && !tourMarkSeen.sent){
+        tourMarkSeen.sent = true;
+        fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'tourSeen' }) }).catch(() => {});
+      }
+    }catch(e){}
+  }
+  function tourSeenHere(){
+    let seen = false;
+    try{ seen = localStorage.getItem(TOUR_KEY) === '1'; }catch(e){ return true; }   // no storage: never nag
+    try{ if(sessionStorage.getItem(TOUR_KEY) === '1') seen = true; }catch(e){}
+    return seen;
+  }
+  // The session check reports the account's answer (guest-auth tourSeen).
+  window.aervaTourAccount = function(seen){
+    if(seen){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} tourMarkSeen.sent = true;
+      if(tourState && tourState.auto) endTour(true); }
+    else if(tourSeenHere()) tourMarkSeen();    // seen on this device before signing in
+    window.aervaTourAccount.known = true;
+  };
   function guideDone(){ try{ return JSON.parse(localStorage.getItem(GUIDE_KEY) || '{}') || {}; }catch(e){ return {}; } }
   function guideMark(k){
     if(typeof tourDemo !== 'undefined' && tourDemo) return;      // Ollie's demo is not the guest doing it
@@ -7661,15 +7690,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     try{ tourRestore(); }catch(e){ console.error('tour restore', e); }
     if(tourState && tourState.timer) clearInterval(tourState.timer);
     window.removeEventListener('resize', tourPlace); window.removeEventListener('scroll', tourPlace);
-    if(tourState && !silent){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} }
+    if(tourState && !silent) tourMarkSeen();
     tourState = null;
   }
   // First visit: the plain home page, once the homes are on screen and
   // nothing else (a sign-in prompt, a listing) is open.
   function maybeStartTour(){
     ensureGuideButton();
-    let seen = false; try{ seen = localStorage.getItem(TOUR_KEY) === '1'; }catch(e){ seen = true; }   // no storage: never nag
-    if(seen || maybeStartTour.started) return;
+    if(tourSeenHere() || maybeStartTour.started) return;
     if(!aervaOnListingsView()) return;
     maybeStartTour.started = true;
     let tries = 0;
@@ -7681,7 +7709,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // Counted as seen the moment it starts, so a reload or leaving half-way
       // never brings it back; Ollie's guide has "Take the tour" for later
       // (owner, 24 Nov 2026: "tour is enabled only first time").
-      if(!busy && ready && window.scrollY < 400){ try{ localStorage.setItem(TOUR_KEY, '1'); }catch(e){} runTour(); return; }
+      // Signed in: wait for the account's answer first, so a tour skipped on
+      // another device never starts here.
+      const waiting = tries < 6 && safeStorage.get('aerva_guest_session') && !window.aervaTourAccount.known;   // at most ~10 s
+      if(tourSeenHere()) return;
+      if(!busy && !waiting && ready && window.scrollY < 400){ tourMarkSeen(); runTour(); if(tourState) tourState.auto = true; return; }
       if(tries < 20) setTimeout(tick, 1500); else maybeStartTour.started = false;
     };
     setTimeout(tick, 2500);
@@ -7934,6 +7966,21 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       }
       if(!(guestCounts.adults + guestCounts.children)){ guestCounts.adults = 2; updateGuestsTrigger(); }
     }catch(e){}
+  }
+  // Arya's "All N homes in <place>" and "N homes" (owner, 6 Dec 2026: "When
+  // I click on 1 home, it should redirect me or open as a list"). One home
+  // opens that home; more show them as a list: the search runs for the
+  // place with no dates forced on it (weekend dates could hide a home that
+  // is booked that weekend), and the page goes to the results. On a phone
+  // the guide sheet closes first.
+  function foxOpenPlace(town, ids){
+    const list = String(ids || '').split(',').filter(Boolean);
+    try{ guidePopOpen(false); }catch(e){}
+    if(list.length === 1){ openListingDetail(list[0]); return; }
+    const inp = document.getElementById('searchCity'); if(!inp) return;
+    inp.value = town;
+    performSearch();
+    setTimeout(() => { const res = document.getElementById('suites') || document.getElementById('suitesContainer'); if(res) res.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 350);
   }
   function fySearchPlace(name){
     const inp = document.getElementById('searchCity'); if(!inp) return;
@@ -8246,7 +8293,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       r.addEventListener('click', (e) => {
         if(e.target.closest('[data-fox-next]')){ foxStep(); return; }
         const hm = e.target.closest('[data-fox-home]'); if(hm){ openListingDetail(hm.dataset.foxHome); return; }
-        const g = e.target.closest('[data-fox-city]'); if(g) fySearchPlace(g.dataset.foxCity);
+        const g = e.target.closest('[data-fox-city]'); if(g) foxOpenPlace(g.dataset.foxCity, g.dataset.foxIds);
       });
       window.addEventListener('resize', () => { try{ sideGuides(); }catch(e){} });
       window.addEventListener('scroll', sidePlace, { passive: true });
@@ -8663,23 +8710,23 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         ${about ? `<p>${escapeMessageHtml(about)}</p>` : ''}
         ${foxGuideHtml(c.city, { skip: t.name, noAbout: true })}
         ${foxStaysHtml('Stay nearby', foxStayNear(c.city, t))}
-        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}" data-fox-ids="${foxHomesIn(c.city).map(l => l.id).join(',')}">${homesHere === 1 ? 'See the' : 'All ' + homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
     } else if(card && card.kind !== 'stay'){
       const n = card.homes.length;
       const from = Math.min(...card.homes.map(l => Number(l.nightly_rate) || Infinity));
       body = `<span class="dyk-k">${card.kind === 'pick' ? 'Picked for you' : (card.far ? 'Further afield from ' : 'A getaway from ') + escapeMessageHtml(card.from)}</span>
         <h4>${escapeMessageHtml(card.town)}</h4>
-        <p class="guide-meta">${card.kind === 'getaway' ? Math.round(card.km) + ' km away · ' : ''}${n} home${n === 1 ? '' : 's'}${isFinite(from) ? ' from ' + fmtGuest(from) + ' a night' : ''}</p>
+        <p class="guide-meta">${card.kind === 'getaway' ? Math.round(card.km) + ' km away · ' : ''}<button type="button" class="guide-meta-link" data-fox-city="${escapeMessageHtml(card.town)}" data-fox-ids="${card.homes.map(l => l.id).join(',')}">${n} home${n === 1 ? '' : 's'}</button>${isFinite(from) ? ' from ' + fmtGuest(from) + ' a night' : ''}</p>
         ${card.kind === 'pick' && card.why ? `<p>${escapeMessageHtml(card.why)}</p>` : `<p>${card.km < 250 ? 'Close enough for a weekend away.' : 'Worth the journey for a longer break.'}</p>`}
         ${foxGuideHtml(card.town)}
         ${foxStaysHtml('Where to stay', foxStayNear(card.town, null))}
-        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(card.town)}">All ${n} home${n === 1 ? '' : 's'} in ${escapeMessageHtml(card.town)} →</button>`;
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(card.town)}" data-fox-ids="${card.homes.map(l => l.id).join(',')}">${n === 1 ? 'See the' : 'All ' + n} home${n === 1 ? '' : 's'} in ${escapeMessageHtml(card.town)} →</button>`;
     } else {
       const homesHere = foxHomesIn(c.city).length;
       body = `<span class="dyk-k">Discover ${escapeMessageHtml(c.city)}</span><h4>${escapeMessageHtml(c.city)}</h4>
         ${foxGuideHtml(c.city) || `<p>Here is where you can stay in ${escapeMessageHtml(c.city)}.</p>`}
         ${foxStaysHtml('Our homes in ' + escapeMessageHtml(c.city), foxStayNear(c.city, null))}
-        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}">All ${homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
+        <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}" data-fox-ids="${foxHomesIn(c.city).map(l => l.id).join(',')}">${homesHere === 1 ? 'See the' : 'All ' + homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
     }
     el.querySelector('.side-inner').innerHTML = `
       <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">${body}</div>
@@ -19881,6 +19928,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           // with it, so a fresh login never shows the previous person's
           // browsing on this device.
           setRecentlyViewedOwner(data.guest.id);
+          try{ window.aervaTourAccount(!!data.guest.tourSeen); }catch(e){}
           try{ aervaTasteRefresh(); }catch(e){}
           loadAccountFavorites();
           renderNavTierBadge(data.guest.tier);

@@ -186,13 +186,14 @@ async function threadReviewPrompt(sql, conversationId, role) {
     const o = (await sql`
       SELECT o.id, o.suite_name, COALESCE(o.order_type, 'stay') AS order_type, o.departure,
              COALESCE(NULLIF(btrim(g.name), ''), 'Guest') AS guest_name, o.deposit_status, o.deposit_amount,
-             (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today
+             (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today,
+             extract(hour FROM now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::int AS local_hour
       FROM conversations c JOIN orders o ON o.id = c.order_id
       JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = o.guest_id
       WHERE c.id = ${conversationId} AND o.status = 'paid'
     `)[0];
     if (!o) return null;
-    if (reviewWindowState(o.departure, o.local_today) !== 'open') return null;
+    if (reviewWindowState(o.departure, o.local_today, o.local_hour) !== 'open') return null;
     const done = role === 'host'
       ? (await sql`SELECT 1 FROM guest_reviews WHERE order_id = ${o.id} LIMIT 1`).length > 0
       : (await sql`SELECT 1 FROM listing_reviews WHERE order_id = ${o.id} LIMIT 1`).length > 0;
@@ -1232,7 +1233,8 @@ module.exports = async (req, res) => {
                to_jsonb(l)->>'experience_meeting_point_details' AS meeting_point_details,
                EXISTS (SELECT 1 FROM listing_reviews r WHERE r.order_id = o.id) AS reviewed,
                COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}) AS listing_timezone,
-               (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today
+               (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::date AS local_today,
+               extract(hour FROM now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), ${DEFAULT_TIMEZONE}))::int AS local_hour
         FROM orders o
         LEFT JOIN listings l ON l.id = o.listing_id
         WHERE o.guest_id = ${guestId}
@@ -1425,7 +1427,7 @@ module.exports = async (req, res) => {
         else if (b.status !== 'paid') { b.review_state = null; }
         else {
           // On the property's calendar, same as the submit check below.
-          const w = reviewWindowState(b.departure, b.local_today);
+          const w = reviewWindowState(b.departure, b.local_today, b.local_hour);
           b.review_state = w === 'upcoming' ? null : w;
         }
         // How long is left to review, so the guest can see the window
@@ -2332,6 +2334,14 @@ module.exports = async (req, res) => {
       // unsent". The text is kept in the database for Aerva's records
       // (disputes, safety) and is never shown on either screen again.
       // Cancel a scheduled message before it goes out.
+      // Ollie's tour seen or skipped: remembered on the account so it never
+      // starts by itself again on another device (owner, 6 Dec 2026).
+      if (mode === 'tourSeen') {
+        if (actingCtx) return res.status(200).json({ success: true });
+        try { await sql`UPDATE guests SET tour_seen_at = COALESCE(tour_seen_at, now()) WHERE id = ${guestId}`; }
+        catch (err) { /* migration 2026-12-06-01 not run yet: the browser still remembers */ }
+        return res.status(200).json({ success: true });
+      }
       if (mode === 'cancelScheduled') {
         const id = Number((req.body || {}).id) || 0;
         try {
