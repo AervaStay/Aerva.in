@@ -136,10 +136,17 @@ function daysSinceCheckout(checkoutDate, today) {
 
 // Where a booking stands in its review window, on the property's
 // calendar: 'upcoming' (not checked out yet), 'open', or 'closed'.
-function reviewWindowState(checkoutDate, today) {
+// Owner, 25 Nov 2026: "write a review should be shown on the check out date
+// around 12 P.M". On check-out day the window opens at REVIEW_OPENS_HOUR on
+// the property's clock; pass localHour (0–23) to apply it. Without it (the
+// submit check) check-out day counts as open, so a guest who opened the
+// form at noon can still send it.
+const REVIEW_OPENS_HOUR = 12;
+function reviewWindowState(checkoutDate, today, localHour) {
   const age = daysSinceCheckout(checkoutDate, today);
   if (age === null) return 'closed';
   if (age < 0) return 'upcoming';
+  if (age === 0 && localHour != null && Number(localHour) < REVIEW_OPENS_HOUR) return 'upcoming';
   return age < REVIEW_WINDOW_DAYS ? 'open' : 'closed';
 }
 
@@ -254,7 +261,7 @@ async function bellNotifications(sql, { guestId, hostId = null } = {}) {
       out.push({ id: 'review-closing:' + r.id, kind: 'action',
         title: `Your review of ${r.suite_name || 'your stay'} closes ${left(days)}`,
         body: `Reviews close ${REVIEW_WINDOW_DAYS} days after check-out. After that the chance has gone, for both sides.`,
-        href: 'index.html?view=my-bookings' });
+        href: 'index.html?view=my-bookings&reviewFor=' + r.id + '&as=guest' });
     });
   } catch (e) { /* reviews table not ready */ }
   if (hostId) {
@@ -274,7 +281,7 @@ async function bellNotifications(sql, { guestId, hostId = null } = {}) {
         out.push({ id: 'guest-review-closing:' + r.id, kind: 'action',
           title: `Your review of the guest at ${r.suite_name || 'your listing'} closes ${left(days)}`,
           body: `Reviews close ${REVIEW_WINDOW_DAYS} days after check-out. After that the chance has gone, for both sides.`,
-          href: 'host-dashboard.html' });
+          href: 'index.html?reviewFor=' + r.id + '&as=host' });
       });
     } catch (e) { /* reviews table not ready */ }
   }
@@ -282,7 +289,7 @@ async function bellNotifications(sql, { guestId, hostId = null } = {}) {
 }
 
 module.exports = {
-  REVIEW_WINDOW_DAYS, CONFLICT_CHECKS, REVIEW_POLICY,
+  REVIEW_WINDOW_DAYS, REVIEW_OPENS_HOUR, CONFLICT_CHECKS, REVIEW_POLICY,
   publicationState, submissionOpen, reviewWindowState, daysSinceCheckout, bellNotifications,
   localToday, toDateStr, REVIEW_PHOTO_MAX, cleanReviewPhotos, reviewPhotosOut
 };

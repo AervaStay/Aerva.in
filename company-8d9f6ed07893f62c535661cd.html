@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script src="aerva-theme.js?v=2026-11-23h" data-key="aerva_admin_theme"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Company — Aerva</title>
+<meta name="robots" content="noindex, nofollow">
+<script src="aerva-env.js?v=2026-10-09b"></script>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23f4ebe3'/><text x='50' y='68' font-family='Georgia,serif' font-size='60' text-anchor='middle' fill='%231c1a17'>A</text></svg>">
+<!-- Company portal (owner, 25 Nov 2026): a separate page that only a super
+     admin can open. It uses the Admin sign-in (same browser) and every call
+     is checked on the server (get-pending-listings.js ?company=1). -->
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'self';
+  script-src 'self' 'unsafe-inline';
+  style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+  font-src https://fonts.gstatic.com;
+  img-src 'self' data:;
+  connect-src 'self' https://aerva-in.vercel.app;
+  frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self';
+">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500&family=Jost:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --cream:#f4ebe3; --cream-deep:#ebdecd; --ink:#1c1a17; --gold:#a9884f; --gold-deep:#8a6c39; --line:rgba(28,26,23,0.14); --soft:#6b645a; --good:#3a7d44; --bad:#a3402f; }
+  *{box-sizing:border-box;}
+  body{margin:0; font-family:'Jost',sans-serif; color:var(--ink); background:#fff;}
+  h1,h2,h3,h4{font-family:'Bodoni Moda',serif; font-weight:500; margin:0;}
+  p,.desc{font-family:'Bodoni Moda',serif; line-height:1.6;}
+  header.top{position:sticky; top:0; z-index:20; background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;}
+  header.top h1{font-size:22px;}
+  header.top .who{margin-left:auto; font-size:13px; color:var(--soft);}
+  header.top a{color:var(--gold-deep);}
+  nav.tabs{display:flex; gap:4px; flex-wrap:wrap; padding:10px 24px; border-bottom:1px solid var(--line); background:var(--cream); position:sticky; top:57px; z-index:19;}
+  nav.tabs button{border:1px solid transparent; background:none; padding:8px 14px; border-radius:999px; font:inherit; font-size:14px; cursor:pointer; color:var(--ink);}
+  nav.tabs button.on{background:var(--ink); color:#f4eadc;}
+  main{max-width:1180px; margin:0 auto; padding:24px;}
+  section.pane{display:none;} section.pane.on{display:block;}
+  .card{border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:18px; background:#fff;}
+  .card h2{font-size:21px; margin-bottom:6px;} .card h3{font-size:17px; margin:14px 0 6px;}
+  .muted{color:var(--soft); font-size:13px;}
+  .grid{display:grid; gap:14px;} .g2{grid-template-columns:repeat(2,minmax(0,1fr));} .g3{grid-template-columns:repeat(3,minmax(0,1fr));} .g4{grid-template-columns:repeat(4,minmax(0,1fr));}
+  @media (max-width:820px){ .g2,.g3,.g4{grid-template-columns:1fr 1fr;} main{padding:14px;} nav.tabs{top:auto; position:static;} }
+  @media (max-width:520px){ .g2,.g3,.g4{grid-template-columns:1fr;} }
+  .stat{background:var(--cream); border-radius:10px; padding:12px 14px;}
+  .stat .k{font-size:12px; color:var(--soft); text-transform:uppercase; letter-spacing:.05em;}
+  .stat .v{font-family:'Bodoni Moda',serif; font-size:24px; margin-top:4px;}
+  .stat .s{font-size:12.5px; color:var(--soft); margin-top:2px;}
+  .stat.hi{background:var(--ink); color:#f4eadc;} .stat.hi .k,.stat.hi .s{color:#d9cbb5;}
+  label.f{display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--soft);}
+  input,select,textarea{font:inherit; font-size:14px; padding:8px 10px; border:1px solid #cfc4b2; border-radius:8px; background:#fff; color:var(--ink); width:100%;}
+  textarea{min-height:70px;}
+  button.btn{font:inherit; font-size:14px; padding:9px 16px; border-radius:999px; border:1px solid var(--ink); background:var(--ink); color:#f4eadc; cursor:pointer;}
+  button.btn.ghost{background:#fff; color:var(--ink);}
+  button.btn.small{padding:5px 11px; font-size:12.5px;}
+  button.btn.danger{background:#fff; color:var(--bad); border-color:var(--bad);}
+  table{width:100%; border-collapse:collapse; font-size:13.5px;}
+  th,td{text-align:left; padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:top;}
+  th{font-weight:500; color:var(--soft); font-size:12px; text-transform:uppercase; letter-spacing:.04em;}
+  td input,td select{padding:6px 8px; font-size:13px;}
+  .tbl-wrap{overflow-x:auto;}
+  .pill{display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; background:var(--cream-deep);}
+  .pill.good{background:#e3efe3; color:var(--good);} .pill.bad{background:#f6e2dc; color:var(--bad);} .pill.warn{background:#f6edd8; color:#8a6c39;}
+  .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+  .saved{font-size:12.5px; color:var(--good);}
+  .chk{display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-bottom:1px dashed var(--line);}
+  .chk input[type=checkbox]{width:18px; height:18px; margin-top:3px; flex:0 0 auto;}
+  .chk .t{flex:1;} .chk.done .t{color:var(--soft); text-decoration:line-through;}
+  .chk .meta{display:flex; gap:6px; flex:0 0 auto;} .chk .meta input{width:130px; padding:4px 8px; font-size:12.5px;}
+  .bar{height:8px; border-radius:99px; background:var(--cream-deep); overflow:hidden;} .bar > i{display:block; height:100%; background:var(--gold);}
+  .tpl{white-space:pre-wrap; font-family:'Jost',sans-serif; font-size:13.5px; background:var(--cream); border-radius:10px; padding:12px 14px; margin:8px 0;}
+  .gate{max-width:440px; margin:90px auto; text-align:center;}
+  .note{background:#f6edd8; border-radius:10px; padding:10px 14px; font-size:13.5px; margin:10px 0;}
+  .chart svg{width:100%; height:auto; display:block;}
+  .legend{display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:var(--soft); margin-top:6px;}
+  .legend i{display:inline-block; width:12px; height:3px; vertical-align:middle; margin-right:5px;}
+  dialog{border:none; border-radius:14px; padding:0; width:min(760px, 96vw); max-height:92vh;}
+  dialog::backdrop{background:rgba(28,26,23,.5);}
+  dialog .dh{position:sticky; top:0; background:#fff; padding:16px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; z-index:2;}
+  dialog .db{padding:16px 20px;} dialog .df{position:sticky; bottom:0; background:#fff; padding:12px 20px; border-top:1px solid var(--line); display:flex; gap:10px; justify-content:flex-end;}
+  .sys{display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:6px 12px; font-size:13.5px;}
+  .sys label{display:flex; gap:6px; align-items:center;} .sys input{width:auto;}
+  .org-dept{border-left:3px solid var(--gold); padding-left:12px; margin:10px 0;}
+  .err{color:var(--bad); font-size:13.5px;}
+</style>
+</head>
+<body>
+<div id="gate" class="gate" hidden></div>
+<div id="app" hidden>
+  <header class="top">
+    <h1>Aerva · Company</h1>
+    <span class="pill">Super admin only</span>
+    <span class="who" id="who"></span>
+    <a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Back to Admin</a>
+  </header>
+  <nav class="tabs" id="tabs">
+    <button data-t="crore" class="on">Path to ₹1 crore</button>
+    <button data-t="costs">Costs</button>
+    <button data-t="people">People</button>
+    <button data-t="structure">Team structure</button>
+    <button data-t="checklist">Founder checklist</button>
+    <button data-t="compliance">Compliance &amp; CA</button>
+    <button data-t="growth">Growth</button>
+  </nav>
+  <main>
+    <section class="pane on" id="p-crore"></section>
+    <section class="pane" id="p-costs"></section>
+    <section class="pane" id="p-people"></section>
+    <section class="pane" id="p-structure"></section>
+    <section class="pane" id="p-checklist"></section>
+    <section class="pane" id="p-compliance"></section>
+    <section class="pane" id="p-growth"></section>
+  </main>
+</div>
+<dialog id="empDlg"></dialog>
+
+<script src="aerva-occasions.js"></script>
+<script>
+(function(){
+'use strict';
+const API_BASE = (window.AERVA_API || 'https://aerva-in.vercel.app');
+const TOKEN = (() => { try{ return localStorage.getItem('aerva_admin_session') || ''; }catch(e){ return ''; } })();
+const CRORE = 1e7, MONTH_TARGET = CRORE / 12;
+let D = null;
+
+const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : (d == null ? 0 : d); };
+// Indian money: ₹1.2 Cr, ₹8.3 L, ₹45,000
+function inr(n){
+  n = Math.round(num(n)); const a = Math.abs(n), s = n < 0 ? '−' : '';
+  if(a >= 1e7) return s + '₹' + (a / 1e7).toFixed(a >= 1e8 ? 1 : 2).replace(/\.0+$/, '') + ' Cr';
+  if(a >= 1e5) return s + '₹' + (a / 1e5).toFixed(1).replace(/\.0$/, '') + ' L';
+  return s + '₹' + a.toLocaleString('en-IN');
+}
+const int = (n) => Math.round(num(n)).toLocaleString('en-IN');
+function monthLabel(ym){ const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month:'short', year:'numeric' }); }
+function addMonths(ym, k){ const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function thisMonth(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+
+async function api(path, body){
+  const opt = { headers: { 'Authorization': 'Bearer ' + TOKEN } };
+  if(body){ opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(API_BASE + '/api/get-pending-listings' + (path || ''), opt);
+  let j = {}; try{ j = await r.json(); }catch(e){}
+  if(!r.ok){ const e = new Error(j.error || ('Error ' + r.status)); e.status = r.status; throw e; }
+  return j;
+}
+function flash(el, text){ if(!el) return; el.textContent = text || 'Saved'; el.className = 'saved'; clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ''; }, 2500); }
+async function saveSetting(what, value, flashEl){
+  try{ await api('', { companySave: { what, value } }); flash(flashEl); }
+  catch(e){ if(flashEl){ flashEl.textContent = e.message; flashEl.className = 'err'; } }
+}
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// ------------------------------------------------------------------ start
+async function start(){
+  const gate = $('#gate');
+  if(!TOKEN){ gate.hidden = false; gate.innerHTML = `<h2>Sign in first</h2><p>Sign in to Admin in this browser as a super admin, then open the Company portal again.</p><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Go to Admin sign-in</a></p>`; return; }
+  try{ D = await api('?company=1'); }
+  catch(e){
+    gate.hidden = false;
+    gate.innerHTML = e.status === 403 ? `<h2>Super admin only</h2><p>The Company portal holds salaries and plans, so only a super admin can open it.</p><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Back to Admin</a></p>`
+      : e.status === 401 ? `<h2>Please sign in again</h2><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Go to Admin sign-in</a></p>`
+      : `<h2>Could not load</h2><p class="err">${esc(e.message)}</p>`;
+    return;
+  }
+  $('#app').hidden = false;
+  $('#who').textContent = D.me && D.me.email ? 'Signed in as ' + D.me.email : '';
+  $$('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.t)));
+  const want = (location.hash || '').slice(1); if(want && $('#p-' + want)) show(want);
+  renderAll();
+}
+function show(t){
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $$('section.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + t));
+  try{ history.replaceState(null, '', '#' + t); }catch(e){}
+}
+function renderAll(){ renderCrore(); renderCosts(); renderPeople(); renderStructure(); renderChecklist(); renderCompliance(); renderGrowth(); }
+
+// ------------------------------------------------------------ costs math
+const fx = () => num(D.costs.usdToInr, 88);
+const A = () => D.actuals || {};
+function lastFullMonth(){
+  const ms = (A().months || []).filter(m => m.month < thisMonth());
+  return ms.length ? ms[ms.length - 1] : null;
+}
+// What guests pay in a month (stays + guest fee): Razorpay's base.
+function paidBase(gmv){ return gmv * (1 + num(D.plan.guestFeePct) / 100); }
+function lineMonthly(l){
+  const a = A(), lm = lastFullMonth(), gmv = lm ? lm.gmv : 0;
+  if(l.auto === 'claude') return { v: a.claudeLast30Inr || 0, how: 'Last 30 days, from Aerva\'s usage log' };
+  if(l.auto === 'salaries') return { v: (a.staff || {}).monthly || 0, how: `${(a.staff || {}).count || 0} active people in People` };
+  if(l.auto === 'razorpay'){
+    if(a.razorpayLast30Inr > 0) return { v: a.razorpayLast30Inr, how: 'Last 30 days, from Razorpay settlements' };
+    return { v: paidBase(gmv) * num(l.amount) / 100, how: `${num(l.amount)}% of last month's payments`, variable: true };
+  }
+  if(l.every === 'percent') return { v: paidBase(gmv) * num(l.amount) / 100, how: `${num(l.amount)}% of last month's payments`, variable: true };
+  const base = num(l.amount) * (l.currency === 'USD' ? fx() : 1);
+  return { v: l.every === 'year' ? base / 12 : base, how: l.every === 'year' ? 'Yearly ÷ 12' : 'Monthly' };
+}
+// Costs that do not grow with bookings (for break-even).
+function fixedMonthly(){ return D.costs.lines.reduce((s, l) => s + ((l.every === 'percent' || l.auto === 'razorpay') ? 0 : lineMonthly(l).v), 0); }
+function totalMonthly(){ return D.costs.lines.reduce((s, l) => s + lineMonthly(l).v, 0); }
+
+// ------------------------------------------------------- Path to ₹1 crore
+function project(p){
+  const start = p.startListings == null || p.startListings === '' ? Math.max(1, A().liveListings || 1) : Math.max(0, num(p.startListings));
+  const take = (num(p.hostCommissionPct) + num(p.guestFeePct)) / 100;
+  const gw = num(p.gatewayPct) / 100, fixed = fixedMonthly();
+  const first = p.startMonth || addMonths(thisMonth(), 1);
+  const rows = []; let cg = 0, cr = 0;
+  for(let m = 0; m < Math.min(120, Math.max(6, num(p.horizonMonths, 36))); m++){
+    const L = start + num(p.newListingsPerMonth) * m;
+    const nights = L * num(p.nightsPerListingPerMonth);
+    const bookings = nights / Math.max(0.5, num(p.nightsPerBooking, 2));
+    const gmv = nights * num(p.nightlyRate);
+    const rev = gmv * take, gate = paidBase(gmv) * gw, net = rev - gate;
+    cg += gmv; cr += rev;
+    rows.push({ month: addMonths(first, m), listings: L, nights, bookings, gmv, rev, gate, net, profit: net - fixed, cg, cr });
+  }
+  const find = (f) => rows.find(f) || null;
+  return { rows, take, fixed, start,
+    m: { gmvTotal: find(r => r.cg >= CRORE), gmvYear: find(r => r.gmv >= MONTH_TARGET), revTotal: find(r => r.cr >= CRORE), revYear: find(r => r.rev >= MONTH_TARGET), breakeven: find(r => r.profit >= 0) } };
+}
+function needFor(p, kind){
+  const take = (num(p.hostCommissionPct) + num(p.guestFeePct)) / 100;
+  const gmv = kind === 'rev' ? MONTH_TARGET / Math.max(take, 0.001) : MONTH_TARGET;
+  const nights = gmv / Math.max(1, num(p.nightlyRate));
+  return { gmv, nights, bookings: nights / Math.max(0.5, num(p.nightsPerBooking, 2)), listings: nights / Math.max(0.5, num(p.nightsPerListingPerMonth, 8)), perDay: nights / Math.max(0.5, num(p.nightsPerBooking, 2)) / 30 };
+}
+function chartSvg(rows){
+  const W = 900, H = 260, pl = 60, pr = 10, pt = 10, pb = 28;
+  const max = Math.max(MONTH_TARGET * 1.15, ...rows.map(r => Math.max(r.rev, r.fixed || 0)), fixedMonthly() * 1.1);
+  const x = (i) => pl + (W - pl - pr) * i / Math.max(1, rows.length - 1);
+  const y = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const line = (k, col, dash) => `<polyline fill="none" stroke="${col}" stroke-width="2.4" ${dash ? 'stroke-dasharray="5 5"' : ''} points="${rows.map((r, i) => x(i).toFixed(1) + ',' + y(typeof k === 'function' ? k(r) : r[k]).toFixed(1)).join(' ')}"/>`;
+  const ticks = [0, .25, .5, .75, 1].map(f => { const v = max * f; return `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(28,26,23,.08)"/><text x="${pl - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="#6b645a">${inr(v)}</text>`; }).join('');
+  const every = Math.ceil(rows.length / 9);
+  const xl = rows.map((r, i) => i % every ? '' : `<text x="${x(i)}" y="${H - 8}" font-size="11" text-anchor="middle" fill="#6b645a">${monthLabel(r.month)}</text>`).join('');
+  const fixed = fixedMonthly();
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly revenue against costs">${ticks}${xl}
+    <line x1="${pl}" x2="${W - pr}" y1="${y(MONTH_TARGET)}" y2="${y(MONTH_TARGET)}" stroke="#a9884f" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <text x="${W - pr}" y="${y(MONTH_TARGET) - 5}" font-size="11" text-anchor="end" fill="#8a6c39">₹1 crore a year (₹8.33 L a month)</text>
+    ${line(() => fixed, '#a3402f', true)}${line('net', '#3a7d44')}${line('rev', '#1c1a17')}</svg>`;
+}
+function renderCrore(){
+  const p = D.plan, a = A(), pr = project(p), lm = lastFullMonth();
+  const nr = needFor(p, 'rev'), ng = needFor(p, 'gmv');
+  const when = (r) => r ? `<b>${monthLabel(r.month)}</b>` : `<span class="muted">not within ${pr.rows.length} months: change the plan</span>`;
+  const f = (k, label, step, hint) => `<label class="f">${label}<input type="number" step="${step || 1}" data-plan="${k}" value="${p[k] == null ? '' : esc(p[k])}" placeholder="${esc(hint || '')}"></label>`;
+  $('#p-crore').innerHTML = `
+  <div class="card">
+    <h2>Where Aerva is today</h2>
+    <div class="grid g4" style="margin-top:10px;">
+      <div class="stat"><div class="k">Live homes</div><div class="v">${int(a.liveListings)}</div><div class="s">approved stays</div></div>
+      <div class="stat"><div class="k">Bookings so far</div><div class="v">${int((a.lifetime || {}).bookings)}</div><div class="s">${inr((a.lifetime || {}).gmv)} of stays</div></div>
+      <div class="stat"><div class="k">Aerva revenue so far</div><div class="v">${inr((a.lifetime || {}).revenue)}</div><div class="s">commission + guest fee</div></div>
+      <div class="stat"><div class="k">Last full month</div><div class="v">${lm ? inr(lm.revenue) : '—'}</div><div class="s">${lm ? `${monthLabel(lm.month)}: ${int(lm.bookings)} bookings, ${inr(lm.gmv)} stays` : 'no paid bookings yet'}</div></div>
+    </div>
+    ${a.avgNightly ? `<p class="muted" style="margin:10px 0 0;">Real averages (last 6 months): ${inr(a.avgNightly)} a night, ${a.avgNights} nights a booking. <button class="btn small ghost" id="useReal">Use these in the plan</button></p>` : ''}
+  </div>
+  <div class="card">
+    <h2>"First crore": two different targets</h2>
+    <p class="muted" style="margin:0 0 10px;">₹1 crore of <b>bookings</b> (what guests pay for stays) comes much sooner than ₹1 crore of <b>Aerva's own revenue</b> (your ${(pr.take * 100).toFixed(1).replace(/\.0$/, '')}% share). Both are shown.</p>
+    <div class="grid g2">
+      <div>
+        <h3>₹1 crore a year of Aerva revenue</h3>
+        <table><tbody>
+          <tr><td>Stays booked a month</td><td><b>${inr(nr.gmv)}</b></td></tr>
+          <tr><td>Nights a month</td><td><b>${int(nr.nights)}</b></td></tr>
+          <tr><td>Bookings a month</td><td><b>${int(nr.bookings)}</b> (about ${int(nr.perDay)} a day)</td></tr>
+          <tr><td>Homes needed</td><td><b>${int(Math.ceil(nr.listings))}</b> at ${num(p.nightsPerListingPerMonth)} booked nights each</td></tr>
+          <tr><td>Reached (this plan)</td><td>${when(pr.m.revYear)}</td></tr>
+        </tbody></table>
+      </div>
+      <div>
+        <h3>₹1 crore a year of bookings</h3>
+        <table><tbody>
+          <tr><td>Stays booked a month</td><td><b>${inr(ng.gmv)}</b></td></tr>
+          <tr><td>Nights a month</td><td><b>${int(ng.nights)}</b></td></tr>
+          <tr><td>Bookings a month</td><td><b>${int(ng.bookings)}</b> (about ${ng.perDay.toFixed(1)} a day)</td></tr>
+          <tr><td>Homes needed</td><td><b>${int(Math.ceil(ng.listings))}</b></td></tr>
+          <tr><td>Reached (this plan)</td><td>${when(pr.m.gmvYear)}</td></tr>
+        </tbody></table>
+      </div>
+    </div>
+    <div class="grid g3" style="margin-top:14px;">
+      <div class="stat"><div class="k">First ₹1 crore of bookings, in total</div><div class="v">${pr.m.gmvTotal ? monthLabel(pr.m.gmvTotal.month) : '—'}</div></div>
+      <div class="stat"><div class="k">First ₹1 crore of revenue, in total</div><div class="v">${pr.m.revTotal ? monthLabel(pr.m.revTotal.month) : '—'}</div></div>
+      <div class="stat hi"><div class="k">Break-even (revenue after Razorpay covers costs)</div><div class="v">${pr.m.breakeven ? monthLabel(pr.m.breakeven.month) : 'Not yet'}</div><div class="s">monthly costs that don't grow with bookings: ${inr(pr.fixed)}</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>The plan</h2>
+    <p class="muted" style="margin:0 0 10px;">Change any number; everything on this page updates. Saved for next time.</p>
+    <div class="grid g4">
+      ${f('startListings', 'Homes at the start', 1, 'today: ' + (a.liveListings || 0))}
+      ${f('newListingsPerMonth', 'New homes each month', 1)}
+      ${f('nightsPerListingPerMonth', 'Booked nights per home a month', 0.5)}
+      ${f('nightlyRate', 'Average nightly rate (₹)', 100)}
+      ${f('nightsPerBooking', 'Nights per booking', 0.1)}
+      ${f('hostCommissionPct', 'Host commission %', 0.5)}
+      ${f('guestFeePct', 'Guest service fee %', 0.5)}
+      ${f('gatewayPct', 'Razorpay % (incl. GST)', 0.01)}
+      <label class="f">First month<input type="month" data-plan="startMonth" value="${esc(p.startMonth || addMonths(thisMonth(), 1))}"></label>
+      ${f('horizonMonths', 'Months to show', 1)}
+    </div>
+    <div class="row" style="margin-top:12px;"><span id="planSaved"></span></div>
+    <div class="note">Razorpay takes about ${num(p.gatewayPct)}% of everything guests pay, while Aerva earns ${(pr.take * 100).toFixed(1).replace(/\.0$/, '')}%. So roughly a quarter of Aerva's take goes on payment fees. Ask Razorpay for custom pricing once you pass ₹5 lakh a month, and push UPI.</div>
+  </div>
+  <div class="card chart">
+    <h2>Month by month</h2>
+    ${chartSvg(pr.rows)}
+    <div class="legend"><span><i style="background:#1c1a17"></i>Aerva revenue</span><span><i style="background:#3a7d44"></i>After Razorpay fees</span><span><i style="background:#a3402f"></i>Monthly costs (Costs tab)</span><span><i style="background:#a9884f"></i>₹1 crore a year</span></div>
+    <div class="tbl-wrap" style="margin-top:12px; max-height:360px; overflow:auto;">
+      <table><thead><tr><th>Month</th><th>Homes</th><th>Bookings</th><th>Stays booked</th><th>Aerva revenue</th><th>Razorpay</th><th>After costs</th><th>Revenue so far</th></tr></thead>
+      <tbody>${pr.rows.map(r => `<tr><td>${monthLabel(r.month)}</td><td>${int(r.listings)}</td><td>${int(r.bookings)}</td><td>${inr(r.gmv)}</td><td>${inr(r.rev)}</td><td>${inr(r.gate)}</td><td style="color:${r.profit >= 0 ? 'var(--good)' : 'var(--bad)'}">${inr(r.profit)}</td><td>${inr(r.cr)}</td></tr>`).join('')}</tbody></table>
+    </div>
+  </div>
+  ${(a.months || []).length ? `<div class="card"><h2>What actually happened (last 12 months)</h2><div class="tbl-wrap"><table><thead><tr><th>Month</th><th>Bookings</th><th>Nights</th><th>Stays booked</th><th>Aerva revenue</th></tr></thead><tbody>
+    ${a.months.map(m => `<tr><td>${monthLabel(m.month)}</td><td>${int(m.bookings)}</td><td>${int(m.nights)}</td><td>${inr(m.gmv)}</td><td>${inr(m.revenue)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+  <div class="card">
+    <h2>What moves the date</h2>
+    <p style="margin:0;">In order of effect: <b>more homes</b> (each new home a month brings the date forward the most), <b>more booked nights per home</b> (photos, prices, long-weekend pushes), then <b>higher nightly rates</b> (villas and groups). Changing the commission moves it too, but hosts feel it; Aerva's host rate needs 31 days' notice.</p>
+  </div>`;
+  const save = debounce(() => saveSetting('plan', D.plan, $('#planSaved')), 700);
+  $$('[data-plan]').forEach(inp => inp.addEventListener('change', () => {
+    const k = inp.dataset.plan;
+    D.plan[k] = inp.type === 'month' ? (inp.value || null) : (inp.value === '' ? null : Number(inp.value));
+    renderCrore(); save();
+  }));
+  const ur = $('#useReal'); if(ur) ur.addEventListener('click', () => { D.plan.nightlyRate = a.avgNightly; D.plan.nightsPerBooking = a.avgNights || D.plan.nightsPerBooking; renderCrore(); save(); });
+}
+
+// ------------------------------------------------------------------ Costs
+const CATS = ['Tech', 'Payments', 'Finance', 'People', 'Growth', 'Office', 'Legal', 'Other'];
+function renderCosts(){
+  const c = D.costs, lm = lastFullMonth(), total = totalMonthly(), fixed = fixedMonthly();
+  const rev = lm ? lm.revenue : 0;
+  const take = (num(D.plan.hostCommissionPct) + num(D.plan.guestFeePct)) / 100;
+  const perBooking = num(D.plan.nightlyRate) * num(D.plan.nightsPerBooking, 2);
+  const netPerBooking = perBooking * take - paidBase(perBooking) * num(D.plan.gatewayPct) / 100;
+  const beBookings = netPerBooking > 0 ? Math.ceil(fixed / netPerBooking) : null;
+  const byCat = {}; c.lines.forEach(l => { const v = lineMonthly(l).v; byCat[l.category || 'Other'] = (byCat[l.category || 'Other'] || 0) + v; });
+  $('#p-costs').innerHTML = `
+  <div class="card">
+    <h2>Running costs a month</h2>
+    <div class="grid g4" style="margin-top:10px;">
+      <div class="stat hi"><div class="k">Total a month</div><div class="v">${inr(total)}</div><div class="s">${inr(total * 12)} a year</div></div>
+      <div class="stat"><div class="k">Fixed (don't grow with bookings)</div><div class="v">${inr(fixed)}</div></div>
+      <div class="stat"><div class="k">Revenue last full month</div><div class="v">${inr(rev)}</div><div class="s">${lm ? monthLabel(lm.month) : '—'}</div></div>
+      <div class="stat"><div class="k">Break-even</div><div class="v">${beBookings == null ? '—' : int(beBookings) + ' bookings'}</div><div class="s">a month, at ${inr(perBooking)} a booking</div></div>
+    </div>
+    <div class="row" style="margin-top:12px; gap:16px;">${Object.entries(byCat).filter(([, v]) => v > 0).map(([k, v]) => `<span class="pill">${esc(k)}: ${inr(v)}</span>`).join('')}</div>
+  </div>
+  <div class="card">
+    <div class="row"><h2 style="margin-right:auto;">Cost lines</h2>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px;">US$ 1 = ₹<input type="number" id="fxIn" value="${esc(c.usdToInr)}" style="width:80px;"></label>
+      <button class="btn ghost small" id="addCost">Add a line</button><button class="btn small" id="saveCosts">Save</button><span id="costsSaved"></span></div>
+    <p class="muted">The starting prices are public list prices (Nov 2026) and estimates: replace them with your real bills. Lines marked <span class="pill">auto</span> come from Aerva's own records.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Item</th><th>Category</th><th>Amount</th><th>Currency</th><th>Per</th><th>₹ a month</th><th>Note</th><th></th></tr></thead>
+    <tbody>${c.lines.map((l, i) => { const m = lineMonthly(l); return `<tr data-i="${i}">
+      <td><input data-k="name" value="${esc(l.name)}"></td>
+      <td><select data-k="category">${CATS.map(x => `<option${x === l.category ? ' selected' : ''}>${x}</option>`).join('')}</select></td>
+      <td>${l.auto && l.auto !== 'razorpay' ? '<span class="pill">auto</span>' : `<input type="number" step="0.01" data-k="amount" value="${l.amount == null ? '' : esc(l.amount)}" style="width:100px;">`}</td>
+      <td>${l.auto && l.auto !== 'razorpay' ? '' : `<select data-k="currency"><option${l.currency === 'INR' ? ' selected' : ''}>INR</option><option${l.currency === 'USD' ? ' selected' : ''}>USD</option></select>`}</td>
+      <td>${l.auto && l.auto !== 'razorpay' ? 'month' : `<select data-k="every"><option value="month"${l.every === 'month' ? ' selected' : ''}>month</option><option value="year"${l.every === 'year' ? ' selected' : ''}>year</option><option value="percent"${l.every === 'percent' ? ' selected' : ''}>% of payments</option></select>`}</td>
+      <td><b>${inr(m.v)}</b><div class="muted">${esc(m.how)}</div></td>
+      <td><input data-k="note" value="${esc(l.note || '')}"></td>
+      <td>${l.auto ? '' : `<button class="btn small danger" data-del="${i}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+  </div>
+  <div class="card">
+    <h2>Where the starting prices come from</h2>
+    <ul class="desc" style="margin:0; padding-left:18px;">
+      <li><b>Vercel Pro:</b> $20 a month per deploying seat, with $20 of usage credit included; usage above that is billed. Hobby is for non-commercial use, so a live business needs Pro.</li>
+      <li><b>Neon (Launch):</b> pay as you go, no minimum: $0.106 per compute-hour and $0.35 per GB a month. Neon says a small database typically runs about $15 a month.</li>
+      <li><b>Razorpay:</b> 2% + 18% GST (2.36%) on cards, UPI, netbanking and wallets; 3% + GST on Amex, Diners, EMI, corporate and international cards. No setup or yearly fee. Custom pricing above ₹5 lakh a month.</li>
+      <li><b>Claude:</b> Aerva records every Claude call it makes (Admin → AI usage); this line is the last 30 days.</li>
+      <li><b>Foreign software bills</b> (Vercel, Neon, Anthropic) usually carry 18% GST under reverse charge once Aerva is GST-registered: the CA adds it in GSTR-3B and normally claims it back.</li>
+    </ul>
+  </div>`;
+  const read = () => { $$('#p-costs tbody tr').forEach(tr => { const l = c.lines[Number(tr.dataset.i)]; $$('[data-k]', tr).forEach(inp => { const k = inp.dataset.k; l[k] = k === 'amount' ? (inp.value === '' ? null : Number(inp.value)) : inp.value; }); }); c.usdToInr = num($('#fxIn').value, 88); };
+  $$('#p-costs [data-k], #fxIn').forEach(inp => inp.addEventListener('change', () => { read(); renderCosts(); renderCrore(); }));
+  $('#addCost').addEventListener('click', () => { read(); c.lines.push({ name: 'New cost', category: 'Other', amount: 0, currency: 'INR', every: 'month', note: '' }); renderCosts(); });
+  $$('[data-del]').forEach(b => b.addEventListener('click', () => { read(); c.lines.splice(Number(b.dataset.del), 1); renderCosts(); renderCrore(); }));
+  $('#saveCosts').addEventListener('click', () => { read(); saveSetting('costs', c, $('#costsSaved')); });
+}
+
+// ----------------------------------------------------------------- People
+const ASSET_TYPES = ['Laptop', 'Phone', 'SIM card', 'Monitor', 'ID card', 'Access card', 'Company email', 'Other'];
+const SYSTEMS = ['Aerva Admin', 'Company email', 'Razorpay dashboard', 'Vercel', 'Neon database', 'GitHub', 'Instagram', 'WhatsApp Business', 'Resend (email)', 'Domain registrar', 'Google Search Console', 'Bank (view only)'];
+const TYPE_LABEL = { full_time: 'Full-time', part_time: 'Part-time', intern: 'Intern', contractor: 'Contractor' };
+function renderPeople(){
+  const box = $('#p-people');
+  if(!D.peopleReady){ box.innerHTML = `<div class="card"><h2>People</h2><p class="err">Run the database update <b>2026-11-25-02</b> (Admin → Database updates) to turn this on.</p></div>`; return; }
+  const E = D.employees || [], active = E.filter(e => e.status === 'active'), byId = {}; E.forEach(e => { byId[e.id] = e; });
+  const payroll = active.reduce((s, e) => s + num(e.monthly_ctc), 0);
+  const toCollect = E.filter(e => e.status === 'left').map(e => ({ e, assets: (e.assets || []).filter(a => !a.returned), systems: ((e.access || {}).systems || []) })).filter(x => x.assets.length || x.systems.length);
+  const depts = {}; active.forEach(e => { (depts[e.department || 'Other'] = depts[e.department || 'Other'] || []).push(e); });
+  box.innerHTML = `
+  <div class="card">
+    <div class="row"><h2 style="margin-right:auto;">People</h2><button class="btn ghost small" id="peopleCsv">Download CSV</button><button class="btn" id="addEmp">Add a person</button></div>
+    <div class="grid g3" style="margin-top:10px;">
+      <div class="stat"><div class="k">Active</div><div class="v">${active.length}</div><div class="s">${E.length - active.length} left</div></div>
+      <div class="stat"><div class="k">Monthly payroll (CTC)</div><div class="v">${inr(payroll)}</div><div class="s">${inr(payroll * 12)} a year · in Costs</div></div>
+      <div class="stat"><div class="k">Next employee ID</div><div class="v">AER-${String((Math.max(0, ...E.map(e => e.id)) + 1)).padStart(4, '0')}</div><div class="s">given automatically, never reused</div></div>
+    </div>
+    ${toCollect.length ? `<div class="note" style="margin-top:14px;"><b>To collect from people who left:</b> ${toCollect.map(x => `${esc(x.e.emp_id)} ${esc(x.e.name)}: ${[...x.assets.map(a => esc(a.type + (a.label ? ' ' + a.label : ''))), ...x.systems.map(s => 'remove ' + esc(s))].join(', ')}`).join(' · ')}</div>` : ''}
+    <div class="tbl-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th>Name</th><th>Title</th><th>Team</th><th>Reports to</th><th>Type</th><th>Joined</th><th>CTC a month</th><th>Assets</th><th>Access</th><th>Status</th></tr></thead>
+    <tbody>${E.length ? E.map(e => `<tr data-emp="${e.id}" style="cursor:pointer;">
+      <td><b>${esc(e.emp_id)}</b></td><td>${esc(e.name)}<div class="muted">${esc(e.email || '')}</div></td><td>${esc(e.title || '')}</td><td>${esc(e.department || '')}</td>
+      <td>${e.manager_id && byId[e.manager_id] ? esc(byId[e.manager_id].name) : '—'}</td><td>${esc(TYPE_LABEL[e.employment_type] || e.employment_type)}</td>
+      <td>${e.join_date ? esc(String(e.join_date).slice(0, 10)) : '—'}</td><td>${e.monthly_ctc != null ? inr(e.monthly_ctc) : '—'}</td>
+      <td>${(e.assets || []).length}</td><td>${((e.access || {}).systems || []).length}${(e.access || {}).adminRole ? ' + Admin' : ''}</td>
+      <td><span class="pill ${e.status === 'active' ? 'good' : ''}">${e.status === 'active' ? 'Active' : 'Left'}</span></td></tr>`).join('') : `<tr><td colspan="11" class="muted">No one yet. Add yourself first as AER-0001.</td></tr>`}</tbody></table></div>
+  </div>
+  ${active.length ? `<div class="card"><h2>Who reports to whom</h2>${Object.entries(depts).map(([d, list]) => `<div class="org-dept"><b>${esc(d)}</b> · ${list.length}<div class="muted">${list.map(e => `${esc(e.name)} (${esc(e.title || '—')})${e.manager_id && byId[e.manager_id] ? ' → ' + esc(byId[e.manager_id].name) : ''}`).join(' · ')}</div></div>`).join('')}</div>` : ''}
+  <div class="card"><h2>Access rules</h2><ul class="desc" style="margin:0; padding-left:18px;">
+    <li>Give the least access the job needs. Admin roles (what each person can see in Admin) are set in Admin → Roles; the Admin account itself is made in Admin → Team.</li>
+    <li>Money (refunds, payouts, Razorpay, bank) stays with super admins.</li>
+    <li>On the last day: collect every asset, remove every system ticked here, and mark the person "Left". The list above shows anything still out.</li>
+  </ul></div>`;
+  $('#addEmp').addEventListener('click', () => openEmp(null));
+  $$('[data-emp]').forEach(tr => tr.addEventListener('click', () => openEmp(E.find(e => e.id === Number(tr.dataset.emp)))));
+  $('#peopleCsv').addEventListener('click', () => downloadCsv('aerva-people.csv', [['Employee ID', 'Name', 'Email', 'Phone', 'Title', 'Team', 'Reports to', 'Type', 'Joined', 'Left', 'CTC a month', 'Location', 'Status', 'Assets', 'Admin role', 'Systems'],
+    ...E.map(e => [e.emp_id, e.name, e.email, e.phone, e.title, e.department, e.manager_id && byId[e.manager_id] ? byId[e.manager_id].name : '', TYPE_LABEL[e.employment_type] || '', String(e.join_date || '').slice(0, 10), String(e.leave_date || '').slice(0, 10), e.monthly_ctc, e.location, e.status,
+      (e.assets || []).map(a => `${a.type} ${a.label || ''} ${a.serial || ''}${a.returned ? ' (returned)' : ''}`.trim()).join('; '), (e.access || {}).adminRole || '', ((e.access || {}).systems || []).join('; ')])]));
+}
+function openEmp(e){
+  const dlg = $('#empDlg'), isNew = !e; e = e || { status: 'active', employment_type: 'full_time', department: 'Operations', assets: [], access: { systems: [] } };
+  const assets = (e.assets || []).map(a => Object.assign({}, a)); const acc = Object.assign({ systems: [] }, e.access || {});
+  const others = (D.employees || []).filter(x => x.id !== e.id && x.status === 'active');
+  const d10 = (v) => v ? String(v).slice(0, 10) : '';
+  const assetRows = () => assets.map((a, i) => `<tr data-a="${i}"><td><select data-ak="type">${ASSET_TYPES.map(t => `<option${t === a.type ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td><input data-ak="label" value="${esc(a.label || '')}" placeholder="e.g. MacBook Air M3"></td><td><input data-ak="serial" value="${esc(a.serial || '')}" placeholder="Serial / number"></td>
+      <td><input type="date" data-ak="given" value="${esc(a.given || '')}"></td><td><input type="date" data-ak="returned" value="${esc(a.returned || '')}"></td>
+      <td><button class="btn small danger" data-adel="${i}">×</button></td></tr>`).join('');
+  dlg.innerHTML = `<div class="dh"><h2 style="font-size:20px;">${isNew ? 'Add a person' : esc(e.emp_id) + ' · ' + esc(e.name)}</h2><span class="muted" style="margin-left:auto;">${isNew ? 'The employee ID is given when you save' : ''}</span></div>
+  <div class="db">
+    <div class="grid g3">
+      <label class="f">Name<input id="eName" value="${esc(e.name || '')}"></label>
+      <label class="f">Work email<input id="eEmail" type="email" value="${esc(e.email || '')}"></label>
+      <label class="f">Phone<input id="ePhone" value="${esc(e.phone || '')}"></label>
+      <label class="f">Title<input id="eTitle" value="${esc(e.title || '')}" placeholder="e.g. Host success lead"></label>
+      <label class="f">Team<select id="eDept">${(D.departments || []).map(x => `<option${x === e.department ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="f">Reports to<select id="eMgr"><option value="">—</option>${others.map(o => `<option value="${o.id}"${o.id === e.manager_id ? ' selected' : ''}>${esc(o.emp_id)} ${esc(o.name)}</option>`).join('')}</select></label>
+      <label class="f">Type<select id="eType">${(D.types || []).map(x => `<option value="${x}"${x === e.employment_type ? ' selected' : ''}>${TYPE_LABEL[x] || x}</option>`).join('')}</select></label>
+      <label class="f">Joined<input id="eJoin" type="date" value="${esc(d10(e.join_date))}"></label>
+      <label class="f">Monthly CTC (₹)<input id="eCtc" type="number" value="${e.monthly_ctc == null ? '' : esc(e.monthly_ctc)}"></label>
+      <label class="f">Location<input id="eLoc" value="${esc(e.location || '')}" placeholder="Pune"></label>
+      <label class="f">Status<select id="eStatus"><option value="active"${e.status === 'active' ? ' selected' : ''}>Active</option><option value="left"${e.status === 'left' ? ' selected' : ''}>Left</option></select></label>
+      <label class="f">Last day<input id="eLeave" type="date" value="${esc(d10(e.leave_date))}"></label>
+    </div>
+    <h3 style="margin-top:18px;">Assets</h3>
+    <div class="tbl-wrap"><table><thead><tr><th>Type</th><th>What</th><th>Serial</th><th>Given</th><th>Returned</th><th></th></tr></thead><tbody id="aRows">${assetRows()}</tbody></table></div>
+    <button class="btn ghost small" id="aAdd" style="margin-top:8px;">Add an asset</button>
+    <h3 style="margin-top:18px;">Access</h3>
+    <label class="f" style="max-width:320px;">Admin role (set the same in Admin → Team)<select id="eRole"><option value="">No Admin access</option>${(D.adminRoles || []).map(r => `<option value="${esc(r.key)}"${r.key === acc.adminRole ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
+    <div class="sys" style="margin-top:10px;">${SYSTEMS.map(s => `<label><input type="checkbox" data-sys="${esc(s)}"${(acc.systems || []).includes(s) ? ' checked' : ''}>${esc(s)}</label>`).join('')}</div>
+    <label class="f" style="margin-top:14px;">Notes<textarea id="eNotes">${esc(e.notes || '')}</textarea></label>
+    <p class="err" id="eErr"></p>
+  </div>
+  <div class="df">${isNew ? '' : '<button class="btn danger" id="eDel" style="margin-right:auto;">Delete record</button>'}<button class="btn ghost" id="eCancel">Cancel</button><button class="btn" id="eSave">Save</button></div>`;
+  const readAssets = () => $$('#aRows tr', dlg).forEach(tr => { const a = assets[Number(tr.dataset.a)]; $$('[data-ak]', tr).forEach(i => { a[i.dataset.ak] = i.value; }); });
+  const wire = () => { $$('[data-adel]', dlg).forEach(b => b.addEventListener('click', () => { readAssets(); assets.splice(Number(b.dataset.adel), 1); $('#aRows', dlg).innerHTML = assetRows(); wire(); })); };
+  wire();
+  $('#aAdd', dlg).addEventListener('click', () => { readAssets(); assets.push({ type: 'Laptop', given: new Date().toISOString().slice(0, 10) }); $('#aRows', dlg).innerHTML = assetRows(); wire(); });
+  $('#eCancel', dlg).addEventListener('click', () => dlg.close());
+  $('#eSave', dlg).addEventListener('click', async () => {
+    readAssets();
+    const body = { id: e.id || undefined, name: $('#eName', dlg).value, email: $('#eEmail', dlg).value, phone: $('#ePhone', dlg).value, title: $('#eTitle', dlg).value,
+      department: $('#eDept', dlg).value, managerId: $('#eMgr', dlg).value || null, employmentType: $('#eType', dlg).value, joinDate: $('#eJoin', dlg).value, leaveDate: $('#eLeave', dlg).value,
+      monthlyCtc: $('#eCtc', dlg).value, location: $('#eLoc', dlg).value, status: $('#eStatus', dlg).value, notes: $('#eNotes', dlg).value, assets,
+      access: { adminRole: $('#eRole', dlg).value || null, systems: $$('[data-sys]', dlg).filter(c => c.checked).map(c => c.dataset.sys) } };
+    try{ await api('', { employeeSave: body }); dlg.close(); await reload(); show('people'); }
+    catch(err){ $('#eErr', dlg).textContent = err.message; }
+  });
+  const del = $('#eDel', dlg);
+  if(del) del.addEventListener('click', async () => {
+    if(del.dataset.sure !== '1'){ del.dataset.sure = '1'; del.textContent = 'Tap again to delete'; return; }
+    try{ await api('', { employeeRemove: e.id }); dlg.close(); await reload(); show('people'); }catch(err){ $('#eErr', dlg).textContent = err.message; }
+  });
+  dlg.showModal();
+}
+async function reload(){ D = await api('?company=1'); renderAll(); }
+
+// -------------------------------------------------------- Team structure
+function renderStructure(){
+  const S = D.structure, E = (D.employees || []).filter(e => e.status === 'active');
+  const hired = {}; E.forEach(e => { hired[e.department] = (hired[e.department] || 0) + 1; });
+  $('#p-structure').innerHTML = `
+  <div class="card"><div class="row"><h2 style="margin-right:auto;">How the company grows</h2><button class="btn small" id="saveStruct">Save</button><span id="structSaved"></span></div>
+    <p class="muted">A suggested shape for each stage. Salaries are rough monthly costs to the company in Pune: change them to what you will really pay. Hired today: ${Object.keys(hired).length ? Object.entries(hired).map(([d, n]) => esc(d) + ' ' + n).join(', ') : 'nobody in People yet'}.</p></div>
+  ${S.map((st, si) => { const cost = st.roles.reduce((s, r) => s + num(r.ctc) * num(r.count), 0), heads = st.roles.reduce((s, r) => s + num(r.count), 0); return `
+  <div class="card" data-st="${si}">
+    <div class="row"><h2 style="margin-right:auto;">${esc(st.stage)}</h2><span class="pill">${heads} people</span><span class="pill warn">${inr(cost)} a month</span></div>
+    <p class="muted" style="margin:4px 0 10px;">${esc(st.until || '')}</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Team</th><th>Role</th><th>How many</th><th>₹ a month each</th><th>Why</th><th></th></tr></thead><tbody>
+    ${st.roles.map((r, ri) => `<tr data-r="${ri}"><td><input data-rk="team" value="${esc(r.team)}" style="width:110px;"></td><td><input data-rk="title" value="${esc(r.title)}"></td>
+      <td><input type="number" data-rk="count" value="${esc(r.count)}" style="width:70px;"></td><td><input type="number" data-rk="ctc" value="${esc(r.ctc || 0)}" style="width:110px;"></td>
+      <td><input data-rk="why" value="${esc(r.why || '')}"></td><td><button class="btn small danger" data-rdel="${si}:${ri}">×</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <button class="btn ghost small" data-radd="${si}" style="margin-top:8px;">Add a role</button>
+  </div>`; }).join('')}
+  <div class="card"><h2>Hiring order that usually works</h2><ol class="desc" style="margin:0; padding-left:18px;">
+    <li>An operations person who onboards hosts and fixes check-in problems: supply is what grows bookings.</li>
+    <li>Part-time guest support, so replies come within two hours without you.</li>
+    <li>A CA on retainer (not staff) from the day the LLP exists.</li>
+    <li>Content and social, freelance first.</li>
+    <li>City host managers as you open each cluster; then a growth marketer; then an engineer to own the site with Claude.</li>
+  </ol></div>`;
+  const read = () => $$('#p-structure [data-st]').forEach(c => { const st = S[Number(c.dataset.st)]; $$('tr[data-r]', c).forEach(tr => { const r = st.roles[Number(tr.dataset.r)]; $$('[data-rk]', tr).forEach(i => { r[i.dataset.rk] = i.type === 'number' ? num(i.value) : i.value; }); }); });
+  $$('#p-structure [data-rk]').forEach(i => i.addEventListener('change', () => { read(); renderStructure(); }));
+  $$('[data-radd]').forEach(b => b.addEventListener('click', () => { read(); S[Number(b.dataset.radd)].roles.push({ team: 'Operations', title: 'New role', count: 1, ctc: 0, why: '' }); renderStructure(); }));
+  $$('[data-rdel]').forEach(b => b.addEventListener('click', () => { read(); const [si, ri] = b.dataset.rdel.split(':').map(Number); S[si].roles.splice(ri, 1); renderStructure(); }));
+  $('#saveStruct').addEventListener('click', () => { read(); saveSetting('structure', S, $('#structSaved')); });
+}
+
+// ------------------------------------------------------ Founder checklist
+function renderChecklist(){
+  const C = D.checklist, all = C.groups.flatMap(g => g.items), done = all.filter(i => i.done).length;
+  $('#p-checklist').innerHTML = `
+  <div class="card"><div class="row"><h2 style="margin-right:auto;">Founder checklist</h2><span id="chkSaved"></span></div>
+    <div class="row" style="margin-top:8px;"><div class="bar" style="flex:1;"><i style="width:${all.length ? Math.round(done * 100 / all.length) : 0}%"></i></div><span class="muted">${done} of ${all.length} done</span></div>
+    <p class="muted">Ticks, owners and dates save as you go. Where a rule depends on Aerva's exact facts, the item says to confirm with the CA or lawyer.</p></div>
+  ${C.groups.map((g, gi) => { const d = g.items.filter(i => i.done).length; return `<div class="card"><div class="row"><h2 style="margin-right:auto; font-size:19px;">${esc(g.group)}</h2><span class="pill ${d === g.items.length ? 'good' : ''}">${d}/${g.items.length}</span></div>
+    ${g.items.map((it, ii) => `<div class="chk${it.done ? ' done' : ''}" data-ci="${gi}:${ii}"><input type="checkbox" data-ck="done"${it.done ? ' checked' : ''}><span class="t">${esc(it.text)}</span>
+      <span class="meta"><input data-ck="owner" value="${esc(it.owner || '')}" placeholder="Who" list="peopleList"><input type="date" data-ck="due" value="${esc(it.due || '')}"></span></div>`).join('')}
+    <div class="row" style="margin-top:8px;"><input data-newin="${gi}" placeholder="Add an item" style="flex:1;"><button class="btn ghost small" data-newbtn="${gi}">Add</button></div></div>`; }).join('')}
+  <datalist id="peopleList">${(D.employees || []).filter(e => e.status === 'active').map(e => `<option value="${esc(e.name)}">`).join('')}</datalist>`;
+  const save = debounce(() => saveSetting('checklist', C, $('#chkSaved')), 500);
+  $$('#p-checklist [data-ck]').forEach(inp => inp.addEventListener('change', () => {
+    const [gi, ii] = inp.closest('[data-ci]').dataset.ci.split(':').map(Number), it = C.groups[gi].items[ii];
+    it[inp.dataset.ck] = inp.type === 'checkbox' ? inp.checked : inp.value;
+    if(inp.type === 'checkbox') renderChecklist();
+    save();
+  }));
+  $$('[data-newbtn]').forEach(b => b.addEventListener('click', () => { const gi = Number(b.dataset.newbtn), v = $(`[data-newin="${gi}"]`).value.trim(); if(!v) return; C.groups[gi].items.push({ text: v, done: false, owner: '', due: '' }); renderChecklist(); save(); }));
+}
+
+// ---------------------------------------------------- Compliance & the CA
+function dueDates(item, from, to){
+  const out = [], y0 = from.getFullYear() - 1, y1 = to.getFullYear() + 1;
+  const push = (d, period) => { if(d >= from && d <= to) out.push({ d, period }); };
+  if(item.every === 'month'){
+    for(let y = y0; y <= y1; y++) for(let m = 0; m < 12; m++){
+      const last = new Date(y, m + 1, 0).getDate(); let day = Math.min(item.day, last), mm = m;
+      if(item.id === 'tds_pay' && m === 3) day = 30;            // March's TDS: 30 April
+      const d = new Date(y, mm, day), p = new Date(y, m - 1, 1);
+      push(d, p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0'));
+    }
+  } else if(item.every === 'quarter'){
+    for(let y = y0; y <= y1; y++) item.dates.forEach(md => { const [m, dd] = md.split('-').map(Number); push(new Date(y, m - 1, dd), y + '-' + md); });
+  } else {
+    for(let y = y0; y <= y1; y++){ const [m, dd] = item.date.split('-').map(Number); push(new Date(y, m - 1, dd), String(y)); }
+  }
+  return out;
+}
+function renderCompliance(){
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const from = new Date(today); from.setDate(from.getDate() - 45);
+  const to = new Date(today); to.setDate(to.getDate() + 75);
+  const doneMap = D.complianceDone || {};
+  // Tracking starts on a date the owner picks (default: the first visit), so
+  // filings from before Aerva's LLP and GST existed never show as overdue.
+  // Items that don't apply yet (no GST, no staff) can be switched off.
+  if(!doneMap._from){ doneMap._from = new Date().toISOString().slice(0, 10); D.complianceDone = doneMap; saveSetting('compliance', doneMap); }
+  const off = doneMap._off || {}, trackFrom = new Date(doneMap._from + 'T00:00:00');
+  const list = D.compliance.filter(it => !off[it.id]).flatMap(it => dueDates(it, from < trackFrom ? trackFrom : from, to).map(x => Object.assign({ it }, x))).sort((a, b) => a.d - b.d)
+    .filter(x => !(x.d < today && doneMap[x.it.id + ':' + x.period]));
+  const fmt = (d) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const months = []; for(let k = 1; k <= 12; k++) months.push(addMonths(thisMonth(), -k));
+  $('#p-compliance').innerHTML = `
+  <div class="card"><div class="row"><h2 style="margin-right:auto;">Coming up</h2><span id="compSaved"></span></div>
+    <p class="muted">The usual dates for an LLP that runs a stays platform. Which ones apply depends on GST registration, staff numbers and turnover: your CA confirms, and dates can be extended by the government. Tick each one when the CA confirms it is filed.</p>
+    <div class="row" style="margin:6px 0 10px;"><label class="f" style="flex-direction:row; align-items:center; gap:8px;">Tracking from<input type="date" id="trackFrom" value="${esc(doneMap._from)}" style="width:170px;"></label></div>
+    <details style="margin-bottom:12px;"><summary class="muted" style="cursor:pointer;">Which of these apply to Aerva now (${D.compliance.filter(it => !off[it.id]).length} of ${D.compliance.length})</summary>
+      <div class="sys" style="margin-top:8px;">${D.compliance.map(it => `<label><input type="checkbox" data-capply="${esc(it.id)}"${off[it.id] ? '' : ' checked'}>${esc(it.name)}</label>`).join('')}</div></details>
+    <div class="tbl-wrap"><table><thead><tr><th>Due</th><th>What</th><th>Details</th><th>Applies</th><th>Filed</th></tr></thead><tbody>
+    ${list.map(x => { const key = x.it.id + ':' + x.period, done = !!doneMap[key], late = !done && x.d < today, soon = !done && !late && (x.d - today) / 864e5 <= 7;
+      return `<tr><td><b>${fmt(x.d)}</b>${late ? ' <span class="pill bad">overdue</span>' : soon ? ' <span class="pill warn">this week</span>' : ''}</td><td>${esc(x.it.name)}<div class="muted">${esc(x.period)}</div></td><td class="muted">${esc(x.it.detail)}</td><td class="muted">${esc(x.it.when)}</td>
+      <td><input type="checkbox" data-cdone="${esc(key)}"${done ? ' checked' : ''} style="width:18px;height:18px;"></td></tr>`; }).join('')}
+    </tbody></table></div></div>
+  <div class="card"><h2>Month pack for the CA</h2>
+    <p class="muted">Every booking and every host payout of one month, as two CSV files to send with the bank statement and Razorpay settlement report.</p>
+    <div class="row"><select id="caMonth" style="max-width:200px;">${months.map(m => `<option value="${m}">${monthLabel(m)}</option>`).join('')}</select><button class="btn" id="caGo">Download</button><span id="caMsg" class="muted"></span></div></div>
+  <div class="card"><h2>What the CA should give you</h2>
+    <p class="muted">Agree this list in the CA's engagement letter, with dates, so you always know what was spent and why.</p>
+    <div class="grid g2">${D.caPack.map(g => `<div><h3>${esc(g.every)}</h3><ul class="desc" style="margin:0; padding-left:18px;">${g.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</div></div>
+  <div class="card"><h2>Taxes that are specific to Aerva</h2><ul class="desc" style="margin:0; padding-left:18px;">
+    <li><b>GST on stays (section 9(5)):</b> when a stay is booked through a platform and the host is not GST-registered, the platform pays the GST on that stay. When the host is registered, the host pays it. Keep each host's GSTIN on file.</li>
+    <li><b>TCS (GSTR-8):</b> on stays from GST-registered hosts, Aerva collects tax at source and files GSTR-8 by the 10th.</li>
+    <li><b>TDS on host payouts:</b> 0.1% (section 194-O; the new Income-tax Act 2025 renumbers it from April 2026). Aerva already deducts and records it on each payout.</li>
+    <li><b>GST on Aerva's own fees</b> (commission and guest service fee), and reverse charge on foreign software.</li>
+    <li>All of this needs the LLP's GST registration first. Ask the CA to confirm each point before it goes live.</li>
+  </ul></div>`;
+  $('#trackFrom').addEventListener('change', (ev) => { if(!ev.target.value) return; doneMap._from = ev.target.value; saveSetting('compliance', doneMap, $('#compSaved')); renderCompliance(); });
+  $$('[data-capply]').forEach(c => c.addEventListener('change', () => { const o = doneMap._off = doneMap._off || {}; if(c.checked) delete o[c.dataset.capply]; else o[c.dataset.capply] = true; saveSetting('compliance', doneMap, $('#compSaved')); renderCompliance(); }));
+  $$('[data-cdone]').forEach(c => c.addEventListener('change', () => { if(c.checked) doneMap[c.dataset.cdone] = new Date().toISOString().slice(0, 10); else delete doneMap[c.dataset.cdone]; D.complianceDone = doneMap; saveSetting('compliance', doneMap, $('#compSaved')); }));
+  $('#caGo').addEventListener('click', async () => {
+    const m = $('#caMonth').value, msg = $('#caMsg'); msg.textContent = 'Preparing…';
+    try{
+      const r = await api('?company=1&caPack=' + encodeURIComponent(m));
+      const oc = ['id', 'confirmation_code', 'created_at', 'status', 'suite_name', 'arrival', 'departure', 'nights', 'subtotal', 'discount_amount', 'coupon_discount', 'gst', 'guest_service_fee', 'total', 'commission_rate', 'commission_amount', 'payout_amount', 'razorpay_payment_id', 'cancelled_at', 'refund_percent'];
+      const pc = ['id', 'order_id', 'payee_type', 'host_id', 'kind', 'status', 'gross', 'commission', 'tds', 'tds_rate', 'pan_furnished', 'net', 'reference', 'sent_at'];
+      downloadCsv(`aerva-bookings-${m}.csv`, [oc, ...r.orders.map(o => oc.map(k => o[k]))]);
+      setTimeout(() => downloadCsv(`aerva-payouts-${m}.csv`, [pc, ...r.payouts.map(o => pc.map(k => o[k]))]), 400);
+      msg.textContent = `${r.orders.length} bookings, ${r.payouts.length} payouts`;
+    }catch(e){ msg.textContent = e.message; }
+  });
+}
+
+// ------------------------------------------------------------------ Growth
+function longWeekendsAhead(days){
+  const O = window.AervaOccasions; if(!O || !O.OCCASIONS) return [];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const out = [], seen = new Set();
+  for(const o of O.OCCASIONS){ if(o.off) continue;
+    for(const y of [today.getFullYear(), today.getFullYear() + 1]){
+      const on = O.dateFor(o, y); if(!on) continue;
+      const d = new Date(on + 'T00:00:00'), ahead = Math.round((d - today) / 864e5); if(ahead < 0 || ahead > days) continue;
+      const w = d.getDay(); let f, t;
+      if(w === 5){ f = d; t = add(d, 2); } else if(w === 1){ f = add(d, -2); t = d; } else if(w === 4){ f = d; t = add(d, 3); } else if(w === 2){ f = add(d, -3); t = d; } else if(w === 6 || w === 0){ f = add(d, -1); t = add(d, 1); } else continue;
+      const k = f.toDateString(); if(seen.has(k)) continue; seen.add(k);
+      const post = add(f, -21);
+      out.push({ name: o.name || o.title || 'Holiday', from: f, to: t, post });
+    } }
+  return out.sort((a, b) => a.from - b.from);
+}
+function renderGrowth(){
+  const G = D.growth, fmt = (d) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const lw = longWeekendsAhead(180), target = G.cities.reduce((s, c) => s + num(c.target), 0);
+  $('#p-growth').innerHTML = `
+  <div class="card"><div class="row"><h2 style="margin-right:auto;">Cities to focus on</h2><span class="pill">${int(target)} homes targeted</span><button class="btn small" id="saveGrowth">Save</button><span id="growSaved"></span></div>
+    <p class="muted">Start where Aerva already has homes and where the two biggest weekend markets, Mumbai and Pune, can drive in 2–4 hours. Win a few places properly before opening new ones. Edit targets, status and owners.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Tier</th><th>Place</th><th>Guests come from</th><th>Why</th><th>Target homes</th><th>Status</th><th>Owner</th></tr></thead><tbody>
+    ${G.cities.map((c, i) => `<tr data-gc="${i}"><td><select data-gk="tier" style="width:60px;">${[1, 2, 3].map(t => `<option${t === num(c.tier) ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td><input data-gk="city" value="${esc(c.city)}"></td><td><input data-gk="feeders" value="${esc(c.feeders)}"></td><td class="muted" style="min-width:220px;">${esc(c.why)}</td>
+      <td><input type="number" data-gk="target" value="${esc(c.target)}" style="width:80px;"></td>
+      <td><select data-gk="status">${['live', 'next', 'later', 'paused'].map(s => `<option${s === c.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+      <td><input data-gk="owner" value="${esc(c.owner || '')}" list="peopleList2" style="width:120px;"></td></tr>`).join('')}
+    </tbody></table></div><datalist id="peopleList2">${(D.employees || []).filter(e => e.status === 'active').map(e => `<option value="${esc(e.name)}">`).join('')}</datalist></div>
+  <div class="grid g2">
+    <div class="card"><h2>Reaching hospitality people in each place</h2>${G.outreach.map(o => `<h3>${esc(o.channel)}</h3><p style="margin:0;">${esc(o.how)}</p>`).join('')}</div>
+    <div class="card"><h2>Promotions to run</h2>${G.promotions.map(o => `<h3>${esc(o.name)}</h3><p style="margin:0;">${esc(o.how)}</p>`).join('')}</div>
+  </div>
+  <div class="card"><h2>Long weekends to promote</h2><p class="muted">Post three weeks before each one. Pages to link: aerva.in/long-weekends and aerva.in/getaways-from/pune or /mumbai.</p>
+    ${lw.length ? `<table><thead><tr><th>Long weekend</th><th>Dates</th><th>Start posting</th></tr></thead><tbody>${lw.map(w => `<tr><td>${esc(w.name)}</td><td>${fmt(w.from)} – ${fmt(w.to)}</td><td>${w.post < new Date() ? '<span class="pill warn">now</span>' : fmt(w.post)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No long weekends found in the next 6 months.</p>'}</div>
+  <div class="card"><h2>Ready to send</h2><p class="muted">Copy, fill the [brackets], send.</p>
+    ${D.templates.map((t, i) => `<h3>${esc(t.name)}</h3><div class="tpl" id="tpl${i}">${esc(t.text)}</div><button class="btn ghost small" data-copy="${i}">Copy</button>`).join('')}</div>
+  <div class="card"><div class="row"><h2 style="margin-right:auto;">Google search (SEO)</h2><span class="muted">${G.seo.filter(s => s.done).length} of ${G.seo.length} done</span></div>
+    <p class="muted">Aerva already builds pages for search engines (places, getaways from 18 cities, long weekends, the sitemap). These are the steps only you can do.</p>
+    ${G.seo.map((s, i) => `<div class="chk${s.done ? ' done' : ''}"><input type="checkbox" data-seo="${i}"${s.done ? ' checked' : ''}><span class="t">${esc(s.text)}</span></div>`).join('')}</div>`;
+  const read = () => $$('#p-growth [data-gc]').forEach(tr => { const c = G.cities[Number(tr.dataset.gc)]; $$('[data-gk]', tr).forEach(i => { c[i.dataset.gk] = (i.type === 'number' || i.dataset.gk === 'tier') ? num(i.value) : i.value; }); });
+  $$('#p-growth [data-gk]').forEach(i => i.addEventListener('change', () => { read(); }));
+  $('#saveGrowth').addEventListener('click', () => { read(); saveSetting('growth', G, $('#growSaved')); });
+  $$('[data-seo]').forEach(c => c.addEventListener('change', () => { read(); G.seo[Number(c.dataset.seo)].done = c.checked; renderGrowth(); saveSetting('growth', G, $('#growSaved')); }));
+  $$('[data-copy]').forEach(b => b.addEventListener('click', async () => { const t = D.templates[Number(b.dataset.copy)].text; try{ await navigator.clipboard.writeText(t); b.textContent = 'Copied'; }catch(e){ b.textContent = 'Select and copy'; } setTimeout(() => { b.textContent = 'Copy'; }, 1800); }));
+}
+
+// ------------------------------------------------------------------- CSV
+function downloadCsv(name, rows){
+  const cell = (v) => { v = v == null ? '' : String(v); if(/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const blob = new Blob(['﻿' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+start();
+})();
+</script>
+</body>
+</html>
