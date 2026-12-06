@@ -881,7 +881,7 @@ window.AERVA_POLICIES = {
     contacts: {
       tollFree: '',
       whatsapp: '',
-      hours: ''
+      hours: 'Every day, 9 AM – 11 PM IST'
     },
     // Required by the Consumer Protection (E-Commerce) Rules, 2020: the
     // Grievance Officer's name, designation and contact. Fill in the name.

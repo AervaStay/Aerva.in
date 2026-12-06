@@ -1111,6 +1111,14 @@ module.exports = async (req, res) => {
         let facts = []; try { facts = TF.merge(await TF.readRows(sql)); } catch (e) { facts = TF.merge([]); }
         return send(200, 'text/html; charset=utf-8', more.factsPage(facts, listings), 3600);
       }
+      if (req.query.seo === 'about') {
+        // Real guest reviews from the most-reviewed homes (the same public answer the home pages use).
+        const top = listings.filter(l => Number(l.review_count) > 0).sort((a, b) => Number(b.review_count) - Number(a.review_count)).slice(0, 6);
+        const reviews = await Promise.all(top.map(async l => ({ listing: l, reviews: ((await ask({ reviewsFor: String(l.id), limit: '3' })) || {}).reviews || [] })));
+        let fees = null;
+        try { const R = require('./_rates'); fees = { host: await R.rateAt(sql, 'host', '*'), guest: await R.rateAt(sql, 'guest', '*') }; } catch (e) { fees = null; }
+        return send(200, 'text/html; charset=utf-8', more.aboutPage(listings, slugs, reviews, fees), 1800);
+      }
       if (req.query.seo === 'stay') {
         const slug = String(req.query.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 120);
         let l = slugs.map.get(slug);

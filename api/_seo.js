@@ -64,6 +64,28 @@ function plainDescription(l, max = 155) {
   return text.length > max ? text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : text;
 }
 
+
+// Who Aerva is, for search engines (owner, 25 Nov 2026, after Google's AI
+// summary confused Aerva with Aerva Inc. at aerva.com and others). The same
+// block is in index.html; change both together. Add the LLP's legal name,
+// address and Google Business Profile link here once they exist.
+// No Aerva Instagram yet (owner, 25 Nov 2026): add its address here, and the
+// Google Business Profile's, once they exist.
+const SAME_AS = [];
+function orgLd() {
+  const base = siteBase();
+  return {
+    '@context': 'https://schema.org', '@type': 'Organization', '@id': base + '/#org',
+    name: 'Aerva Stays', alternateName: ['Aerva', 'aerva.in'],
+    url: base + '/', logo: base + '/aerva-logo.png',
+    description: 'Aerva Stays is a booking platform for hand-picked stays and holidays: luxury villas, classic, vintage and modern homes, boutique hotels, resorts and local experiences, starting in India and growing worldwide. Every listing is checked by Aerva before guests can book it, guests pay securely through Razorpay, and refunds follow Aerva’s own published rules.',
+    disambiguatingDescription: 'Holiday-home and villa booking platform at aerva.in, founded in Pune, India. Not related to Aerva Inc. (aerva.com), a digital signage software company.',
+    knowsAbout: ['Holiday homes', 'Luxury villas', 'Heritage homes', 'Boutique hotels', 'Resorts', 'Weekend getaways in India', 'Trending stays', 'Travel experiences', 'Homestays'],
+    ...(SAME_AS.length ? { sameAs: SAME_AS } : {}),
+    contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: 'hello@aerva.in', url: base + '/index.html?view=help', availableLanguage: ['English'], hoursAvailable: { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], opens: '09:00', closes: '23:00' } }
+  };
+}
+
 // ---- Page frame ----
 function page({ title, description, canonical, image, jsonLd, body }) {
   const ld = (Array.isArray(jsonLd) ? jsonLd : [jsonLd]).filter(Boolean)
@@ -77,7 +99,7 @@ function page({ title, description, canonical, image, jsonLd, body }) {
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(canonical)}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Aerva">
+<meta property="og:site_name" content="Aerva Stays">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(canonical)}">
@@ -139,11 +161,11 @@ footer{border-top:1px solid var(--line);color:var(--ink3);font-size:13px;text-al
 </head>
 <body>
 <header class="top"><a class="brand" href="/"><b>AERVA</b><small>STAY ELEGANT</small></a>
-<nav><a href="/stays-in/">Places to stay</a><a href="/getaways-from/">Weekend getaways</a><a href="/long-weekends">Long weekends</a></nav></header>
+<nav><a href="/stays-in/">Places to stay</a><a href="/getaways-from/">Weekend getaways</a><a href="/long-weekends">Long weekends</a><a href="/about">About</a></nav></header>
 <main>
 ${body}
 </main>
-<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a></footer>
+<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/about">About Aerva &amp; safe payments</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva Stays · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a></footer>
 </body>
 </html>`;
 }
@@ -309,4 +331,4 @@ function sitemap(listings, slugs, extra) {
     `\n</urlset>\n`;
 }
 
-module.exports = { slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase, page, cardHtml, photosOf, esc, inr, haversineKm, cityHeadline };
+module.exports = { orgLd, SAME_AS, slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase, page, cardHtml, photosOf, esc, inr, haversineKm, cityHeadline };
