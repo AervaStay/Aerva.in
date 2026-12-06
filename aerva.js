@@ -4641,6 +4641,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       if(!res.ok) throw new Error('Failed to load experiences');
       const data = await res.json();
       approvedExperiences = visibleOnly(data.experiences || []);
+      try{ if(currentCategoryFilter === "experiences" && window.aervaAryaRedraw) window.aervaAryaRedraw(); }catch(e){}
       experiencesById = {};
       approvedExperiences.forEach(e => { experiencesById[e.id] = e; });
       experiencesLoaded = true;
@@ -8292,6 +8293,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       r.addEventListener('click', (e) => {
         if(e.target.closest('[data-fox-next]')){ foxStep(); return; }
         const hm = e.target.closest('[data-fox-home]'); if(hm){ openListingDetail(hm.dataset.foxHome); return; }
+        const ex = e.target.closest('[data-fox-exp]'); if(ex){ try{ guidePopOpen(false); }catch(_){} openExperienceDetail(ex.dataset.foxExp); return; }
         const g = e.target.closest('[data-fox-city]'); if(g) foxOpenPlace(g.dataset.foxCity, g.dataset.foxIds);
       });
       window.addEventListener('resize', () => { try{ sideGuides(); }catch(e){} });
@@ -8384,7 +8386,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // Each guide shows when it has something: Arya no longer waits for
     // Ollie's facts to load.
     const base = !!(onHome && (room || pocket));
-    const showL = base && !!(dykFacts && dykFacts.length), showR = base && foxCityList().length > 0;
+    const showL = base && !!(dykFacts && dykFacts.length), showR = base && (foxCityList().length > 0 || aryaExpMode());
     const wasR = !r.hidden;
     l.hidden = !showL; r.hidden = !showR;
     document.body.classList.toggle('has-side-guides', showL);
@@ -8663,8 +8665,60 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // No places fetched for the city yet: its own homes first, then the rest.
     return (things.length ? things : [{ kind: 'stay' }]).concat(rest);
   }
+  // ---- Arya on the Aerva Experience tab (owner, 6 Dec 2026: "When I am in
+  // experience, Arya should share experience options with some little cool
+  // catch lines") ----
+  // One experience at a time, with a line that sells it. The lines are
+  // chosen by category and stay the same for an experience (picked by its
+  // id), so a guest never sees the same one twice in a row.
+  const EXP_LINES = {
+    'Food & Drink': ['Come hungry, leave with stories.', 'Recipes you won\u2019t find online.', 'The best seat is at the local table.', 'Taste the place, one plate at a time.'],
+    'Adventure & Outdoors': ['Your weekend called. It wants mud on its shoes.', 'Less screen, more summit.', 'Trade the commute for a climb.', 'Adrenaline, with a view.'],
+    'Arts & Culture': ['Make something you\u2019ll keep.', 'Stories older than the city.', 'Get your hands busy and your head quiet.', 'Culture, up close and in person.'],
+    'Wellness & Spa': ['Breathe out. You\u2019re on holiday.', 'Slow mornings are allowed.', 'Your reset button, booked.', 'Unplug, unwind, undo the week.'],
+    'Nature & Wildlife': ['Mist, mountains and nobody else.', 'Sunrise does it better here.', 'Where the network ends, the view begins.', 'Go quiet. The forest is talking.'],
+    'Local Tours': ['See it like a local, not a tourist.', 'Lanes the maps don\u2019t show.', 'Every corner has a story. Hear them.', 'Walk in a visitor, leave a regular.'],
+    'Tour Package': ['Pack a bag. The rest is planned.', 'Days sorted, stays included, worries left behind.', 'One booking, a whole trip.', 'All of it, none of the planning.'],
+    'Other': ['Something you\u2019ll be telling friends about.', 'Not your usual weekend. Good.', 'Say yes to something new.', 'Small plan, big memory.']
+  };
+  function expLine(e){
+    const pool = EXP_LINES[e.experience_category] || EXP_LINES.Other;
+    return pool[Math.abs(Number(e.id) || 0) % pool.length];
+  }
+  const aryaExpMode = () => typeof currentCategoryFilter !== 'undefined' && currentCategoryFilter === 'experiences' && (approvedExperiences || []).length > 0;
+  function aryaExpList(){
+    // Near the guest's city first when known, then the rest.
+    const list = (approvedExperiences || []).slice();
+    try{
+      const here = fyNorm(((foxCityList() || [])[0] || {}).city || '');
+      if(here) list.sort((a, b) => (fyNorm(fyCity(b)) === here) - (fyNorm(fyCity(a)) === here));
+    }catch(e){}
+    return list;
+  }
+  function drawAryaExperience(el, animate){
+    const list = aryaExpList(); if(!list.length) return false;
+    const st = sideStore('aerva_fox_exp') || {};
+    const i = Math.abs(Number(st.idx) || 0) % list.length, e = list[i];
+    const where = fyCity(e) || e.formatted_address || '';
+    const dur = e.experience_duration_days > 1 ? e.experience_duration_days + ' days' : (e.experience_duration_hours ? e.experience_duration_hours + (Number(e.experience_duration_hours) === 1 ? ' hour' : ' hours') : '');
+    const price = e.price ? `${fmtGuest(Number(e.price))} ${e.experience_price_unit === 'per_person' ? 'a person' : 'a group'}` : '';
+    const more = list.filter(x => x.id !== e.id && x.experience_category === e.experience_category).slice(0, 2);
+    const body = `<span class="dyk-k">${escapeMessageHtml(e.experience_category || 'An experience')}${where ? ' · ' + escapeMessageHtml(where) : ''}</span>
+      <h4>${escapeMessageHtml(e.property_name || 'An experience')}</h4>
+      <p class="guide-catch">\u201c${escapeMessageHtml(expLine(e))}\u201d</p>
+      <p class="guide-meta">${[dur, price, e.experience_type === 'with_stay' ? 'includes a stay' : ''].filter(Boolean).map(escapeMessageHtml).join(' · ')}</p>
+      ${more.length ? `<div class="guide-stays"><span class="guide-stays-t">More like this</span>${more.map(x => `<button type="button" class="guide-stay" data-fox-exp="${x.id}"><span>${escapeMessageHtml(x.property_name || '')}</span><em>${escapeMessageHtml(fyCity(x) || '')}</em></button>`).join('')}</div>` : ''}
+      <button type="button" class="guide-link" data-fox-exp="${e.id}">See this experience \u2192</button>`;
+    el.querySelector('.side-inner').innerHTML = `
+      <div class="guide-bubble is-fox${animate ? ' is-new' : ''}">${body}</div>
+      <div class="guide-who">${FOX_SVG(86)}<span>Arya, your local guide</span><button type="button" class="guide-next" data-fox-next>Next one \u203a</button></div>`;
+    sidePlace();
+    return true;
+  }
+  window.aervaAryaRedraw = () => { try{ sideGuides(); }catch(e){} try{ drawFox(true); }catch(e){} };
   // Moves to the next card, or the next city once a city's cards are done.
   async function foxStep(){
+    if(aryaExpMode()){ const st = sideStore('aerva_fox_exp') || {}; sideStore('aerva_fox_exp', { idx: (Number(st.idx) || 0) + 1 }); drawFox(true); return; }
     const cities = foxCityList(); if(!cities.length) return;
     let st = sideStore('aerva_fox') || {};
     let ci = Math.max(0, cities.findIndex(c => fyNorm(c.city) === fyNorm(st.city || '')));
@@ -8680,6 +8734,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       ${list.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(Number(x.l.nightly_rate)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
   async function drawFox(animate){
     const el = document.getElementById('sideFox'); if(!el) return;
+    if(aryaExpMode() && drawAryaExperience(el, animate)) return;
+    // Left the Experience tab: never keep an experience card on the stays side.
+    if(!aryaExpMode() && el.querySelector('[data-fox-exp]')){ const inner = el.querySelector('.side-inner'); if(inner) inner.innerHTML = ''; }
     if(!sideMoved.fox){ sideMoved.fox = true; await foxStep(); return; }      // a visit moves on once
     const cities = foxCityList();
     const st = sideStore('aerva_fox') || {};
@@ -19739,6 +19796,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     const todayTab = document.getElementById('catToday');
     if(todayTab) todayTab.classList.remove('active');
     currentCategoryFilter = filter;
+    try{ if(window.aervaAryaRedraw) setTimeout(window.aervaAryaRedraw, 0); }catch(e){}   // Arya follows the tab
     document.getElementById('catSuites').classList.toggle('active', filter === 'suites');
     document.getElementById('catExperience').classList.toggle('active', filter === 'experiences');
 

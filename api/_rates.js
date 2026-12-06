@@ -29,7 +29,30 @@ require('./_email-shell');
 
 const { helpLine } = require('./_help-link');
 const DEFAULTS = { host: 5, guest: 5 };
-const NOTICE_DAYS = 31, TZ_DAYS = 2, MIN_HOST_DAYS = NOTICE_DAYS + TZ_DAYS;   // 33
+const NOTICE_DAYS = 31, TZ_DAYS = 2;
+// 33 days in production. On uat and in tests a host rate can take effect
+// at once, with the same notice sent (owner, 6 Dec 2026: "Since i am
+// testing it, hence this needs to be reflected immediately with same
+// notice"). Production is never affected.
+const IS_PROD_RATES = process.env.AERVA_RATES_AS_PROD === '1' || (() => { try { return require('./_env').IS_PROD; } catch (e) { return true; } })();   // the first: tests only
+const MIN_HOST_DAYS = NOTICE_DAYS + TZ_DAYS;   // 33: the rule once Aerva is live
+// When may a host rate take effect at once? (owner, 6 Dec 2026: "I need
+// this in PROD as well. Once I say, we are live then we will disable this
+// option and it can be enabled only by super admin with approvals going to
+// Board of Directors.")
+//   testing (uat, tests)       → always
+//   production, before Go live → always (Admin → Data safety → Go live)
+//   production, after Go live  → only a rate the Board approved (_board.js)
+// A rate set at once carries "[at once: …]" in created_by, which is how
+// validRow knows it is allowed.
+async function hostRules(sql) {
+  if (!IS_PROD_RATES) return { mode: 'testing', minDays: 0, earliest: istToday() };
+  let live = null;
+  try { live = await require('./_data-safety').liveSince(sql); } catch (e) { live = null; }
+  if (!live) return { mode: 'before-live', minDays: 0, earliest: istToday() };
+  return { mode: 'live', minDays: MIN_HOST_DAYS, earliest: earliestHostDate(), liveSince: live.at || null };
+}
+const AT_ONCE = /\[at once: [^\]]+\]/;
 const PROPERTY_TYPES = ['Entire Home / Villa', 'Studio Apartment', 'Suite within a larger property', 'Cabin / Cottage',
   'Heritage / Traditional Home', 'Resort', 'Other', 'Experience'];
 const DAY = 86400e3;
@@ -50,6 +73,7 @@ const typeLabel = (t) => t === '*' ? 'all property types' : t;
 function validRow(r) {
   if (r.status === 'cancelled') return false;
   if (r.audience !== 'host' || (r.note === 'starting rate' && r.created_by === 'system')) return true;
+  if (AT_ONCE.test(String(r.created_by || ''))) return true;
   return new Date(r.effective_from).getTime() >= new Date(r.created_at).getTime() + MIN_HOST_DAYS * DAY - 1000;
 }
 
@@ -114,31 +138,52 @@ function earliestHostDate(now = new Date()) {
   return d;
 }
 
-async function scheduleRate(sql, { audience, propertyType, rate, effectiveDate, note = '', by = 'admin' }) {
+// boardRequestId: set only by _board.js once every director approved.
+async function scheduleRate(sql, { audience, propertyType, rate, effectiveDate, note = '', by = 'admin', boardRequestId = null }) {
   if (!['host', 'guest'].includes(audience)) throw userError('Choose hosts or guests.');
   const type = propertyType === '*' || propertyType === '' || propertyType == null ? '*' : String(propertyType);
   if (type !== '*' && !PROPERTY_TYPES.includes(type)) throw userError('Choose a property type.');
   const pct = Math.round(Number(rate) * 100) / 100;
   if (!(Number.isFinite(pct) && pct >= 0 && pct <= 50)) throw userError('Enter a rate from 0 to 50%.');
-  let effective;
+  let effective, atOnce = null;
   if (audience === 'guest') {
     effective = new Date();                                 // guests: at once
   } else {
-    const min = earliestHostDate();
-    const d = String(effectiveDate || '');
+    const rules = await hostRules(sql);
+    const now = boardRequestId != null || rules.minDays === 0;
+    const min = now ? istToday() : rules.earliest;
+    const d = boardRequestId != null ? istToday() : String(effectiveDate || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw userError(`Choose the date the new host rate takes effect: ${min} or later.`);
-    if (d < min) throw userError(`A host rate can take effect on ${min} at the earliest — 31 days’ notice plus 2 days for time zones.`);
+    if (d < min) throw userError(rules.mode === 'live'
+      ? `A host rate can take effect on ${min} at the earliest — 31 days’ notice plus 2 days for time zones. To make it take effect sooner, a super admin can ask the Board of Directors.`
+      : `Choose ${min} or later.`);
     effective = istMidnight(d);
-    if (effective.getTime() < Date.now() + MIN_HOST_DAYS * DAY) throw userError(`A host rate can take effect on ${min} at the earliest.`);
+    if (now && d === istToday()) {
+      effective = new Date();
+      atOnce = boardRequestId != null ? `board request #${boardRequestId}` : (rules.mode === 'testing' ? 'testing site' : 'before go-live');
+    }
+    if (!atOnce && effective.getTime() < Date.now() + rules.minDays * DAY) throw userError(`A host rate can take effect on ${min} at the earliest.`);
   }
   // 'starting rate' is reserved for the rows the database update adds.
   let cleanNote = String(note || '').trim().slice(0, 300);
   if (/^starting rate$/i.test(cleanNote)) cleanNote = 'Starting rate (set by admin)';
   const rows = await loadRates(sql, { fresh: true });
   const before = rowAt(rows, audience, type === '*' ? 'Other' : type, effective);
-  const ins = await sql`INSERT INTO fee_rates (audience, property_type, rate, effective_from, created_by, note)
-                        VALUES (${audience}, ${type}, ${pct}, ${effective.toISOString()}, ${String(by).slice(0, 120)}, ${cleanNote || null})
+  const createdBy = atOnce ? `${String(by).slice(0, 80)} [at once: ${atOnce}]` : String(by).slice(0, 120);
+  const insert = () => sql`INSERT INTO fee_rates (audience, property_type, rate, effective_from, created_by, note)
+                        VALUES (${audience}, ${type}, ${pct}, ${effective.toISOString()}, ${createdBy}, ${cleanNote || null})
                         RETURNING *`;
+  let ins;
+  try { ins = await insert(); }
+  catch (err) {
+    // The database itself keeps the 33-day rule (fee_rates_host_notice).
+    // It is lifted the first time a host rate is allowed at once (testing,
+    // before Go live, or Board-approved); from then on this code keeps the
+    // rule, and validRow ignores any short-notice row not marked at once.
+    if (err.code !== '23514' || !atOnce || audience !== 'host') throw err;
+    await sql`ALTER TABLE fee_rates DROP CONSTRAINT IF EXISTS fee_rates_host_notice`;
+    ins = await insert();
+  }
   clearCache();
   return { row: ins[0], previousRate: before ? Number(before.rate) : DEFAULTS[audience] };
 }
@@ -186,7 +231,10 @@ async function runRateNotices(sql, { deadlineMs = 5000 } = {}) {
   const out = { noticed: 0 };
   let upcoming;
   try {
-    upcoming = await sql`SELECT * FROM fee_rates WHERE audience = 'host' AND status = 'set' AND effective_from > now() AND COALESCE(note, '') <> 'starting rate' ORDER BY id`;
+    // Testing: a rate that took effect at once still gets its notice.
+    upcoming = await sql`SELECT * FROM fee_rates WHERE audience = 'host' AND status = 'set'
+                           AND (effective_from > now() OR (created_by LIKE '%[at once:%' AND created_at > now() - interval '3 days'))
+                           AND COALESCE(note, '') <> 'starting rate' ORDER BY id`;
   } catch (e) { return Object.assign(out, { skipped: 'database update not applied' }); }
   const rows = await loadRates(sql, { fresh: true });
   for (const r of upcoming) {
@@ -247,7 +295,7 @@ async function pendingNotices(sql, hostId) {
   try {
     const rows = await sql`SELECT n.id, n.sent_at, r.property_type, r.rate, r.effective_from, r.id AS rate_id
                            FROM fee_rate_notices n JOIN fee_rates r ON r.id = n.rate_id
-                           WHERE n.host_id = ${hostId} AND r.status = 'set' AND r.effective_from > now()
+                           WHERE n.host_id = ${hostId} AND r.status = 'set' AND (r.effective_from > now() OR (r.created_by LIKE '%[at once:%' AND r.created_at > now() - interval '3 days'))
                              AND n.acknowledged_at IS NULL AND n.declined_at IS NULL ORDER BY r.effective_from`;
     if (!rows.length) return [];
     const mine = (await sql`SELECT DISTINCT CASE WHEN listing_type = 'experience' THEN 'Experience' ELSE COALESCE(property_type, 'Other') END AS t
@@ -295,5 +343,5 @@ async function rateHistory(sql) {
   return out.reverse();
 }
 
-module.exports = { DEFAULTS, PROPERTY_TYPES, MIN_HOST_DAYS, NOTICE_DAYS, TZ_DAYS, rateType, rateAt, ratesFor, currentRates, loadRates, rowAt, validRow,
+module.exports = { IS_PROD_RATES, hostRules, DEFAULTS, PROPERTY_TYPES, MIN_HOST_DAYS, NOTICE_DAYS, TZ_DAYS, rateType, rateAt, ratesFor, currentRates, loadRates, rowAt, validRow,
   scheduleRate, cancelRate, runRateNotices, pendingNotices, rateHistory, earliestHostDate, istToday, clearCache };
