@@ -11,7 +11,7 @@ require('./_email-shell');
 // on the last places (splitShares). The organiser MUST tick "I'll pay for
 // any places my friends don't pay within 2 hours" (commitment_at) and the
 // non-refundable notice, and pays for at least one place inside the normal
-// 3-minute checkout window. Once paid, the group is OPEN for 2 hours.
+// 5-minute checkout window. Once paid, the group is OPEN for 2 hours.
 //
 // DATES ARE NOT HELD while the money is collected: anyone else can still book
 // those dates. Payments made meanwhile wait.
@@ -25,7 +25,7 @@ require('./_email-shell');
 //
 // THE LAST SHARE. The payment that pays the last unpaid amount (the last
 // places, the balance after a guest was added, or the organiser's "pay the
-// rest") holds the place for the normal 3-minute payment window only
+// rest") holds the place for the normal 5-minute payment window only
 // (takeFinalHold → booking_holds), so it cannot be taken mid-payment. When
 // the full amount is paid the booking is confirmed — one booking, one code —
 // and it is NON-REFUNDABLE from that moment. Every payer ticks "I understand:
@@ -271,7 +271,7 @@ async function takeFinalHold(sql, razorpay, g, claim) {
   } catch (err) {
     if (err && err.code === '23P01') {
       await releaseClaim(sql, claim.id, 'released', 'Someone else was paying for these dates at that moment.');
-      throw userError('Someone else is paying for these dates right now, so the last payment can’t start. Please try again in 3 minutes. If their booking goes through, this group can’t be completed and everyone is refunded in full.', 409);
+      throw userError('Someone else is paying for these dates right now, so the last payment can’t start. Please try again in 5 minutes. If their booking goes through, this group can’t be completed and everyone is refunded in full.', 409);
     }
     throw err;
   }
@@ -295,7 +295,7 @@ async function attachOrder(sql, claim, orderId) {
 }
 
 // The organiser's checkout (create-order.js, after the stay is priced and
-// its 3-minute checkout hold taken). input: the stay as asked; detail: the
+// its 5-minute checkout hold taken). input: the stay as asked; detail: the
 // priced stay; total: the normal quote. commitment: the organiser ticked
 // COMMIT_TICK; nonRefundable: NONREF_TICK (both checked by create-order.js).
 async function startGroup(sql, razorpay, { guestId, email, firstName, lastName, phone, input, detail, total, payNow, agreement, prices, holdIds, assertNotesFit, commitment = false, nonRefundable = false }) {
@@ -349,7 +349,7 @@ async function startPayment(sql, razorpay, { token, guestId, places, firstName, 
   const left = g.places - taken;
   if (k > left) throw userError(left <= 0 ? 'All places are paid for, or being paid for right now. If a payment does not go through, places open again in a few minutes.' : `Only ${left} place${left === 1 ? ' is' : 's are'} left. Please choose ${left} or fewer.`, 409, { placesLeft: Math.max(0, left) });
   const mine = await sql`SELECT status, expires_at FROM group_claims WHERE group_id = ${g.id} AND guest_id = ${guestId}`;
-  if (mine.some(c => c.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 3 minutes and try again.', 409);
+  if (mine.some(c => c.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 5 minutes and try again.', 409);
   if (mine.length >= MAX_CLAIMS_PER_PERSON) throw userError('Too many payment attempts for this group from your account. Please raise a request in the Resolution Center (Help → Raise a request).', 429);
   // amount is set from the places actually taken, below.
   const claim = (await sql`
@@ -535,7 +535,7 @@ async function confirmGroupPayment(sql, razorpay, { order, payment, razorpayOrde
   } else if (fresh.status === 'failed' || (fresh.status === 'released' && !late)) {
     reason = 'This payment attempt had already been closed, and its places were given back.';
   } else if (fresh.status === 'released' || late) {
-    reason = 'The payment was completed after its 3-minute payment window had ended, and its places had been given back.';
+    reason = 'The payment was completed after its 5-minute payment window had ended, and its places had been given back.';
   } else if (fresh.status !== 'open') {
     reason = 'This payment attempt had already been closed.';
   } else if (isFirst) {
@@ -604,7 +604,7 @@ async function confirmGroupPayment(sql, razorpay, { order, payment, razorpayOrde
 const nonRefundableNote = () => `<p style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; font-size:13px;"><strong>Non-refundable once confirmed.</strong> ${esc(NONREF_TICK.replace(/^I understand: /, '').replace(/^o/, 'O'))}</p>`;
 
 // The organiser's first payment counted: the group opens for 2 hours. The
-// checkout's 3-minute hold is released — the dates are NOT held meanwhile.
+// checkout's 5-minute hold is released — the dates are NOT held meanwhile.
 async function openGroup(sql, razorpay, g, claim) {
   const opened = (await sql`UPDATE group_bookings SET status = 'open', opened_at = now(), closes_at = now() + make_interval(mins => ${OPEN_MINUTES})
                             WHERE id = ${g.id} AND status = 'starting' RETURNING *`)[0];
@@ -621,7 +621,7 @@ async function openGroup(sql, razorpay, g, claim) {
     `<p>Hello ${esc(g.organiser_first_name || '')},</p><p>You paid for ${claim.places} of ${g.places} places (${inr(claim.amount)}) for ${stayLine(g)}.</p>
      <p>Each place is <strong>${inr(g.shares[0])}</strong>${g.shares[g.shares.length - 1] !== g.shares[0] ? ` (the last place${g.shares.filter(s => s !== g.shares[0]).length === 1 ? '' : 's'} ${inr(g.shares[g.shares.length - 1])})` : ''}. Send this link to your friends so each can pay for their own place:</p>
      ${button(groupLink(g.token), 'Open the group page')}<p style="font-size:13px; word-break:break-all;">${esc(groupLink(g.token))}</p>
-     <p><strong>The place is not held until the last payment.</strong> Anyone else can still book these dates; if that happens, everyone who paid is refunded in full and the group ends. The last payment holds the place for its 3 minutes and confirms the booking.</p>
+     <p><strong>The place is not held until the last payment.</strong> Anyone else can still book these dates; if that happens, everyone who paid is refunded in full and the group ends. The last payment holds the place for its 5 minutes and confirms the booking.</p>
      <p><strong>Your commitment:</strong> you agreed to pay for any places your friends don’t pay within 2 hours (up to ${inr(rest)} now). If places are unpaid at 2 hours, you have 30 minutes to pay the rest; if you don’t, nothing is booked, everyone is refunded and the unpaid commitment is recorded on your account.</p>
      ${nonRefundableNote()}`));
   return { status: 'confirmed', group: { token: g.token, kind: 'first', opened: true } };
@@ -960,7 +960,7 @@ async function startAddedPayment(sql, razorpay, { g, guestId, firstName, lastNam
     throw userError('Prices have been changed recently, so the added guests were not kept. Please add them again to see the new price.', 409);
   }
   const mine = await sql`SELECT status FROM group_claims WHERE group_id = ${g.id} AND guest_id = ${guestId}`;
-  if (mine.some(x => x.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 3 minutes and try again.', 409);
+  if (mine.some(x => x.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 5 minutes and try again.', 409);
   if (mine.length >= MAX_CLAIMS_PER_PERSON) throw userError('Too many payment attempts for this group from your account. Please raise a request in the Resolution Center (Help → Raise a request).', 429);
   let claim;
   try {
@@ -987,7 +987,7 @@ async function confirmAddedPayment(sql, razorpay, { g, claim, payment, order, la
   const c = claim.change_id ? (await sql`SELECT * FROM booking_changes WHERE id = ${claim.change_id}`)[0] : null;
   let reason = null;
   if (Number(payment.amount) !== Number(order.amount) || Number(order.amount) !== claim.amount * 100 || (payment.currency || 'INR') !== 'INR') reason = 'The amount paid did not match the amount for the added guests, so it was not counted.';
-  else if (claim.status === 'released' || late) reason = 'The payment was completed after its 3-minute payment window had ended.';
+  else if (claim.status === 'released' || late) reason = 'The payment was completed after its 5-minute payment window had ended.';
   else if (claim.status !== 'open') reason = 'This payment attempt had already been closed.';
   else if (!c || c.status !== 'awaiting_payment' || Number(c.difference) !== Number(claim.amount)) reason = 'The added guests had already been paid for, or were no longer waiting for payment.';
   if (reason) return rejectPayment(sql, razorpay, claim, payment, reason);
@@ -1028,7 +1028,7 @@ async function startTopupPayment(sql, razorpay, { token, guestId, firstName, las
   const owed = topupOwed(g, await claimsOf(sql, g.id));
   if (!(owed > 0)) throw userError('There is no balance to pay.', 409);
   const mine = await sql`SELECT status FROM group_claims WHERE group_id = ${g.id} AND guest_id = ${guestId}`;
-  if (mine.some(x => x.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 3 minutes and try again.', 409);
+  if (mine.some(x => x.status === 'open')) throw userError('Your payment for this group is already open. Finish it there, or wait 5 minutes and try again.', 409);
   if (mine.length >= MAX_CLAIMS_PER_PERSON) throw userError('Too many payment attempts for this group from your account. Please raise a request in the Resolution Center (Help → Raise a request).', 429);
   let claim;
   try {

@@ -533,6 +533,11 @@
           window.location.href = landingPageFor(data.guest);
         } else {
           showOnly(loginState);
+          // Already used: the email is verified, so log in as usual (the
+          // booking to come back to is kept, see nextPage).
+          if(data && data.alreadyVerified && data.email){
+            const em = document.getElementById('loginEmail'); if(em) em.value = data.email;
+          }
           showServerError(document.getElementById('loginError'), data, 'This verification link is invalid or has expired.');
         }
       } catch(err){
@@ -694,7 +699,7 @@
       await fetch(API_BASE + '/api/guest-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'resend-verification', email: pendingVerifyEmail })
+        body: JSON.stringify({ mode: 'resend-verification', email: pendingVerifyEmail, next: nextPage() || '' })
       });
     } catch(err){ /* fall through to the confirmation state regardless */ }
     document.getElementById('checkEmailSubtitle').textContent = `We sent a new verification link to ${pendingVerifyEmail}.`;
@@ -754,7 +759,7 @@
       const res = await fetch(API_BASE + '/api/guest-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'signup', email: emailValue, password: passwordValue, name: nameValue, phone: phoneValue, consent: true, termsVersion: TERMS_VERSION })
+        body: JSON.stringify({ mode: 'signup', email: emailValue, password: passwordValue, name: nameValue, phone: phoneValue, consent: true, termsVersion: TERMS_VERSION, next: nextPage() || '' })
       });
       const data = await res.json();
       if(res.ok){
@@ -918,7 +923,7 @@
       await fetch(API_BASE + '/api/guest-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'resend-verification', email: pendingVerifyEmail })
+        body: JSON.stringify({ mode: 'resend-verification', email: pendingVerifyEmail, next: nextPage() || '' })
       });
       document.getElementById('checkEmailSubtitle').textContent = `We sent a new verification link to ${pendingVerifyEmail}.`;
       document.getElementById('checkEmailWarning').style.display = 'none';

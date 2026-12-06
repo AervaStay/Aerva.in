@@ -34,7 +34,7 @@ require('./_email-shell');
 //   3. Accepted, new total lower or equal → applied at once; before
 //      check-in the FULL difference is refunded (leaving early: nothing).
 //      Accepted, new total higher → the guest pays the difference through
-//      the same strict 3-minute payment window; the change is applied only
+//      the same strict 5-minute payment window; the change is applied only
 //      when that payment is confirmed.
 //   Rejected → nothing changes.
 //
@@ -721,7 +721,7 @@ async function confirmTransfer(sql, razorpay, { changeId, guestId }) {
 }
 
 // ---------------------------------------------------------------------
-// The guest pays the difference: same strict 3-minute window as a booking.
+// The guest pays the difference: same strict 5-minute window as a booking.
 async function startChangePayment(sql, razorpay, { changeId, guestId, ip }) {
   const c = (await sql`SELECT * FROM booking_changes WHERE id = ${changeId}`)[0];
   if (!c || c.guest_id !== guestId) throw userError('Change not found.', 404);
@@ -746,7 +746,7 @@ async function startChangePayment(sql, razorpay, { changeId, guestId, ip }) {
   const held = await takeHolds(sql, holdStays, { guestKey: 'g:' + guestId, ip });
   let order;
   try {
-    order = await razorpay.orders.create({
+    order = await require('./_booking-rules').createWindowedOrder(razorpay, {
       amount: c.difference * 100, currency: 'INR', receipt: `aerva_change_${c.id}_${Date.now()}`,
       notes: { type: 'booking_change', changeId: String(c.id), orderId: String(o.id), email: o.guest_email, guestId: String(guestId), held: held.ids.length ? '1' : '' }
     });

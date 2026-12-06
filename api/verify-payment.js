@@ -195,6 +195,8 @@ module.exports = async (req, res) => {
       // Dates or coupon taken by another payment: nothing is booked and
       // the guest is refunded in full. `message` is what the page shows.
       case 'conflict': return res.status(200).json({ verified: false, refunded: true, message: result.message });
+      // Approved after its window: not captured, nothing booked, nothing to refund.
+      case 'not_taken': return res.status(200).json({ verified: false, notTaken: true, message: result.message });
       // Payment not settled yet, or a temporary problem: nothing written,
       // and the payment_reconcile job finishes it within minutes.
       case 'pending':

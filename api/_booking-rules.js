@@ -210,7 +210,9 @@ module.exports = { DEPOSIT_WINDOW_HOURS, depositReleaseDate, depositWindowEndMs,
 //    The database refuses two live overlapping holds
 //    (booking_holds_no_overlap), so two taps in the same instant can never
 //    both get one.
-const HOLD_SECONDS = 180;                         // 3 minutes: enough for a card and the bank's OTP page
+// 5 minutes (owner, 6 Dec 2026: "lets do it 5 min"): time to switch to a
+// UPI app and back, or get through a bank's OTP page.
+const HOLD_SECONDS = 300;
 const HOLD_MINUTES = HOLD_SECONDS / 60;          // kept for older callers
 const CONFIRM_GRACE_SECONDS = 15;               // network time from Razorpay to our server
 const ATTEMPTS_PER_DAY = 5;
@@ -328,10 +330,14 @@ async function holdStatus(sql, razorpayOrderId) {
 // older caller) is treated the old, strict way. Orders made before windows
 // existed (no hold was ever taken) are left to the other checks.
 const RELEASES_WITHIN_GRACE = ['expired', 'paid'];
-async function holdValidForConfirmation(sql, razorpayOrderId, { heldAtCheckout }) {
+// paidAtMs: when the guest actually paid (Razorpay's payment time). A
+// payment made inside the window counts even if Aerva only hears about it
+// later (a lost page, the reconcile job). Without it: the time now.
+async function holdValidForConfirmation(sql, razorpayOrderId, { heldAtCheckout, paidAtMs = null }) {
   if (!heldAtCheckout || !(await holdsReady(sql))) return { ok: true };
+  const at = paidAtMs ? new Date(Number(paidAtMs)).toISOString() : null;
   const rows = await sql`SELECT released, to_jsonb(booking_holds)->>'released_reason' AS released_reason,
-                                (now() > expires_at + make_interval(secs => ${CONFIRM_GRACE_SECONDS})) AS late
+                                (COALESCE(${at}::timestamptz, now()) > expires_at + make_interval(secs => ${CONFIRM_GRACE_SECONDS})) AS late
                          FROM booking_holds WHERE razorpay_order_id = ${razorpayOrderId}`;
   if (!rows.length) return { ok: false, reason: 'The payment window had already been closed or cancelled.' };
   if (rows.some(r => r.released && !RELEASES_WITHIN_GRACE.includes(r.released_reason))) {
@@ -398,6 +404,37 @@ function niceDay(value) {
 module.exports.niceDay = niceDay;
 module.exports.HOLD_MINUTES = HOLD_MINUTES;
 module.exports.HOLD_SECONDS = HOLD_SECONDS;
+module.exports.CONFIRM_GRACE_SECONDS = CONFIRM_GRACE_SECONDS;
+// A Razorpay order for a payment with a window: captured by Aerva, not
+// automatically, so a payment approved after the window is never taken
+// (checkPayment). Razorpay gives back anything left uncaptured after
+// MANUAL_EXPIRY_MINUTES (its minimum is 12) — long enough for the
+// reconcile job to capture an on-time payment whose page was lost. If
+// Razorpay ever refuses these options, the order is made as before.
+const MANUAL_EXPIRY_MINUTES = 60;
+module.exports.createWindowedOrder = async function createWindowedOrder(razorpay, params) {
+  try {
+    return await razorpay.orders.create(Object.assign({}, params, {
+      payment: { capture: 'manual', capture_options: { manual_expiry_period: MANUAL_EXPIRY_MINUTES, refund_speed: 'optimum' } }
+    }));
+  } catch (err) {
+    const msg = String((err && err.error && err.error.description) || (err && err.message) || '');
+    if (!/payment|capture/i.test(msg)) throw err;
+    console.error('Razorpay refused manual capture; order made with automatic capture:', msg);
+    return razorpay.orders.create(params);
+  }
+};
+// Was this payment made after its window closed? Only for orders that took
+// a payment window (booking_holds). Used before capturing: a late payment
+// is never captured (owner, 6 Dec 2026: "after 5 min, aerva won't capture
+// it"), so Razorpay releases it back to the guest on its own.
+module.exports.paidAfterWindow = async function paidAfterWindow(sql, razorpayOrderId, paidAtMs) {
+  if (!paidAtMs || !(await holdsReady(sql))) return false;
+  const rows = await sql`SELECT expires_at FROM booking_holds WHERE razorpay_order_id = ${razorpayOrderId}`;
+  if (!rows.length) return false;
+  const end = Math.min(...rows.map(r => new Date(r.expires_at).getTime())) + CONFIRM_GRACE_SECONDS * 1000;
+  return Number(paidAtMs) > end;
+};
 module.exports.ATTEMPTS_PER_DAY = ATTEMPTS_PER_DAY;
 module.exports.holdStatus = holdStatus;
 module.exports.holdValidForConfirmation = holdValidForConfirmation;
