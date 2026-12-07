@@ -334,6 +334,50 @@ function calculateDiscount(listing, nights, arrival, subtotalBeforeDiscount, pro
 // includedWithExperienceId }. i: its position (for messages).
 // excludeOrderId: when pricing a CHANGE to a booking, that booking's own
 // nights do not count as taken. Returns { detail } or { error }.
+// ---- One home, several layouts (owner, 7 Dec 2026) ----
+// listings.layouts: the host's SMALLER layouts of the home, e.g. a 3-bedroom
+// flat also offered as 1 bedroom and 2 bedrooms, each with its own price a
+// night and guest limit. The whole home is the listing itself. A layout is
+// asked for by key ('b1', 'b2', …), never trusted by price from the browser.
+function layoutLabel(n) { return n === 1 ? '1 bedroom' : `${n} bedrooms`; }
+function layoutsOf(listing) {
+  let raw = listing && listing.layouts;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = null; } }
+  if (!raw || raw.enabled === false) return [];
+  const list = Array.isArray(raw) ? raw : (Array.isArray(raw.items) ? raw.items : []);
+  const whole = Number(listing.bedrooms) || 0;
+  const cap = parseMaxGuests(listing.max_guests);
+  const seen = new Set();
+  return list.map(x => ({ bedrooms: Math.floor(Number(x && x.bedrooms)), maxGuests: Math.floor(Number(x && x.maxGuests)), rate: Math.round(Number(x && x.rate)) }))
+    .filter(x => x.bedrooms >= 1 && (!whole || x.bedrooms < whole) && x.maxGuests >= 1 && (!cap || x.maxGuests <= cap) && x.rate >= 100 && !seen.has(x.bedrooms) && seen.add(x.bedrooms))
+    .sort((a, b) => a.bedrooms - b.bedrooms)
+    .map(x => ({ key: 'b' + x.bedrooms, label: layoutLabel(x.bedrooms), bedrooms: x.bedrooms, maxGuests: x.maxGuests, rate: x.rate }));
+}
+// What a host may save (update-listing-pricing.js): the same checks, with
+// a plain reason when something is off. Returns { value } or { error }.
+function cleanLayouts(input, listing) {
+  if (!input || input.enabled === false) return { value: { enabled: false, items: [] } };
+  const items = Array.isArray(input.items) ? input.items.slice(0, 6) : [];
+  const whole = Number(listing.bedrooms) || 0;
+  const cap = parseMaxGuests(listing.max_guests);
+  const wholeRate = Number(listing.nightly_rate) || 0;
+  const out = [];
+  for (const x of items) {
+    const b = Math.floor(Number(x && x.bedrooms)), g = Math.floor(Number(x && x.maxGuests)), r = Math.round(Number(x && x.rate));
+    if (!b && !g && !r) continue;
+    if (!(b >= 1)) return { error: 'Each layout needs a number of bedrooms.' };
+    if (whole && b >= whole) return { error: `A smaller layout must have fewer bedrooms than the whole home (${whole}).` };
+    if (!(g >= 1)) return { error: `${layoutLabel(b)}: enter how many guests it sleeps.` };
+    if (cap && g > cap) return { error: `${layoutLabel(b)}: it cannot sleep more guests than the whole home (${cap}).` };
+    if (!(r >= 100)) return { error: `${layoutLabel(b)}: enter a price a night.` };
+    if (wholeRate && r >= wholeRate) return { error: `${layoutLabel(b)}: its price must be lower than the whole home's (₹${wholeRate.toLocaleString('en-IN')}).` };
+    if (out.some(o => o.bedrooms === b)) return { error: `${layoutLabel(b)} is listed twice.` };
+    out.push({ bedrooms: b, maxGuests: g, rate: r });
+  }
+  if (!whole) return out.length ? { error: 'Set the number of bedrooms for the whole home first.' } : { value: { enabled: false, items: [] } };
+  return { value: { enabled: out.length > 0, items: out.sort((a, b) => a.bedrooms - b.bedrooms) } };
+}
+
 async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
   if (!s.listingId || !s.arrival || !s.departure || !s.guests) {
     return { error: `Stay ${i + 1}: missing home selection, dates, or guest count` };
@@ -354,7 +398,9 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
                -- the host's choice (2026-11-10-06-free-cancel-optin.sql); missing = off
                COALESCE((to_jsonb(listings)->>'free_cancel_offered')::boolean, false) AS free_cancel_offered,
                -- the host's fixed price for it (2026-11-10-07-free-cancel-fee.sql); missing = not offered
-               to_jsonb(listings)->>'free_cancel_fee' AS free_cancel_fee
+               to_jsonb(listings)->>'free_cancel_fee' AS free_cancel_fee,
+               -- smaller layouts of the home (2026-12-07-02-layouts.sql); missing = none
+               bedrooms, to_jsonb(listings)->'layouts' AS layouts
         FROM listings
         WHERE id = ${s.listingId} AND status = 'approved'
       `;
@@ -393,6 +439,13 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
         }
       } else if (!listing.nightly_rate) {
         return { error: `Stay ${i + 1}: ${listing.property_name} doesn't have a rate set yet.` };
+      }
+      // A smaller layout of the home (not for a Resort's rooms): its own
+      // price a night and guest limit; the calendar is the home's.
+      let layout = null;
+      if (!room && s.layoutKey && s.layoutKey !== 'whole') {
+        layout = layoutsOf(listing).find(l => l.key === String(s.layoutKey)) || null;
+        if (!layout) return { error: `Stay ${i + 1}: ${listing.property_name} is no longer offered as that layout. Please choose again.` };
       }
 
       const nights = calculateNights(s.arrival, s.departure);
@@ -446,12 +499,12 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       // up correctly in results and then went unchecked at checkout.
       // listing_rooms.max_occupancy is a real integer, so it needs none
       // of this.
-      const capacityLimit = room ? Number(room.max_occupancy) : parseMaxGuests(listing.max_guests);
+      const capacityLimit = room ? Number(room.max_occupancy) : layout ? layout.maxGuests : parseMaxGuests(listing.max_guests);
       if (capacityLimit > 0 && guests > capacityLimit) {
         return {
           error: room
             ? `Stay ${i + 1}: ${room.room_name || 'This room'} sleeps up to ${capacityLimit} guests, but ${guests} were requested. Please choose a larger room or book an additional room for the rest of your group.`
-            : `Stay ${i + 1}: ${listing.property_name} sleeps up to ${capacityLimit} guests, but ${guests} were requested. Please reduce the guest count or book an additional stay for the rest of your group.`
+            : `Stay ${i + 1}: ${listing.property_name}${layout ? ` (${layout.label})` : ''} sleeps up to ${capacityLimit} guests, but ${guests} were requested. Please ${layout ? 'choose a larger layout or ' : ''}reduce the guest count or book an additional stay for the rest of your group.`
         };
       }
 
@@ -520,7 +573,7 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       // to 14999 by Postgres on the way into orders.subtotal, so the
       // record and the charge disagreed. listings.nightly_rate is already
       // an integer column and never had the problem.
-      const rate = room ? Math.round(Number(room.nightly_rate)) : Number(listing.nightly_rate);
+      const rate = room ? Math.round(Number(room.nightly_rate)) : layout ? layout.rate : Number(listing.nightly_rate);
       const roomTotal = rate * nights;
       // How many guests the nightly rate covers and what each extra one
       // pays per night: the host's own — the room's for a Resort, the
@@ -662,7 +715,8 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       return { detail: {
         listingId: listing.id,
         roomId: room ? room.id : null,
-        suite: room ? `${listing.property_name} — ${room.room_name || 'Room'}` : listing.property_name,
+        suite: room ? `${listing.property_name} — ${room.room_name || 'Room'}` : layout ? `${listing.property_name} · ${layout.label}` : listing.property_name,
+        layoutKey: layout ? layout.key : null, layoutLabel: layout ? layout.label : null,
         arrival: s.arrival,
         departure: s.departure,
         guests,
@@ -797,6 +851,7 @@ async function priceExperience(sql, ex, i, { at = null } = {}) {
 }
 
 module.exports = {
+  layoutsOf, cleanLayouts, layoutLabel,
   EXTRA_GUEST_RATE, BASE_OCCUPANCY, BASE_COMMISSION_RATE, AMENITY_COMMISSION_RATE, GUEST_SERVICE_FEE_RATE,
   MAX_STAYS, MAX_EXPERIENCES, MAX_AMENITIES_PER_STAY,
   calculateNights, addDaysToDateStr, getNightsInRange, toDateStr, validateAndPriceAmenities,

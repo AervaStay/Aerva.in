@@ -408,6 +408,8 @@ async function runTierSnapshot({ asOf, prev, hosts, guests, listings }) {
       reviewCount: x.n, cutoffs: cutoffsForCity(cityCuts, x.city)
     });
     if (r.changed) changes.listing++;
+    // A rise opens Arya's envelope for the host and co-hosts (owner, 7 Dec 2026).
+    if (r.changed) await require('./_celebrations').onTierChange(sql, 'listing', x.listingId, r, { score: Number(reviewScore(x.factors, REVIEW_FACTORS).toFixed(2)), reviewCount: x.n });
   }
 
   // A live listing that USED to hold a badge but now has no counted
@@ -486,6 +488,7 @@ async function runTierSnapshot({ asOf, prev, hosts, guests, listings }) {
       reviewCount: n, metric: Number(h.payout) || 0
     });
     if (r.changed) changes.host++;
+    if (r.changed) await require('./_celebrations').onTierChange(sql, 'host', h.host_id, r, { score: factors ? Number(reviewScore(factors, REVIEW_FACTORS).toFixed(2)) : null, reviewCount: n });
   }
 
   // Guests: quarterly, like hosts, against a ROLLING twelve months.
@@ -543,6 +546,7 @@ async function runTierSnapshot({ asOf, prev, hosts, guests, listings }) {
       reviewCount: n, metric: Number(g.spend) || 0
     });
     if (r.changed) changes.guest++;
+    if (r.changed) await require('./_celebrations').onTierChange(sql, 'guest', g.guest_id, r, { score: factors ? Number(reviewScore(factors, GUEST_FACTORS).toFixed(2)) : null, reviewCount: n });
   }
   return changes;
 }
@@ -2306,7 +2310,9 @@ module.exports = async (req, res) => {
         COALESCE((to_jsonb(listings)->>'included_guests')::int, 2) AS included_guests,
         COALESCE((to_jsonb(listings)->>'extra_guest_fee')::int, 1500) AS extra_guest_fee,
         COALESCE((to_jsonb(listings)->>'same_day_until')::int, 24) AS same_day_until,
-        to_jsonb(listings)->'delivery_info' AS delivery_info
+        to_jsonb(listings)->'delivery_info' AS delivery_info,
+        -- smaller layouts of the home (2026-12-07-02-layouts.sql); missing = none
+        to_jsonb(listings)->'layouts' AS layouts
       FROM listings
       WHERE status = 'approved' AND listing_type = 'stay'
         AND (${effectiveCityFilter}::text IS NULL OR city ILIKE ${effectiveCityFilter} OR area ILIKE ${effectiveCityFilter})
@@ -2737,6 +2743,8 @@ module.exports = async (req, res) => {
       filtered.forEach(l => { const x = rates[l.id] || { rate: 0, bookings: 0 }; l.host_cancel_rate = x.rate; l.host_cancel_bookings = Number(x.bookings) || 0; });
     } catch (err) { /* left out: the card then shows nothing rather than a made-up 0% */ }
     // host_id is internal — never send it to a browser.
+    // Smaller layouts of the home, cleaned (_pricing.js layoutsOf): [] when none.
+    { const { layoutsOf } = require('./_pricing'); filtered.forEach(l => { try { l.layouts = l.property_type === 'Resort' ? [] : layoutsOf(l); } catch (e) { l.layouts = []; } }); }
     filtered.forEach(l => { delete l.host_id; });
 
     await attachLikeCounts(filtered);

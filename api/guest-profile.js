@@ -614,6 +614,11 @@ module.exports = async (req, res) => {
       // 6 Dec 2026: "clicking on this is not opening the review window").
       // Only the booking's guest, or its host (or a co-host working for
       // them); null when it is already written or the window is closed.
+      // One of Arya's envelopes, for the email link (owner, 7 Dec 2026).
+      if (mode === 'envelope') {
+        const env = await require('./_celebrations').one(sql, guestId, Number(req.query.id) || 0);
+        return res.status(env ? 200 : 404).json(env ? { envelope: env } : { error: 'Envelope not found.' });
+      }
       if (mode === 'reviewPromptFor') {
         const orderId = Number(req.query.orderId) || 0;
         const as = req.query.as === 'host' ? 'host' : 'guest';
@@ -1168,9 +1173,29 @@ module.exports = async (req, res) => {
         // get an empty list AND a reason, so the host is told why rather
         // than left looking at a blank panel.
         let confirmed = false;
+        let stayOver = false;
         if (conv.order_id) {
-          const o = (await sql`SELECT status FROM orders WHERE id = ${conv.order_id}`)[0];
+          const o = (await sql`SELECT o.status, o.departure, to_jsonb(l)->>'check_out_time' AS check_out_time, to_jsonb(l)->>'timezone' AS timezone
+                               FROM orders o LEFT JOIN listings l ON l.id = o.listing_id WHERE o.id = ${conv.order_id}`)[0];
           confirmed = !!(o && o.status === 'paid');
+          // NOT AFTER CHECK-OUT EITHER (owner, 6 Dec 2026: "why these auto
+          // messages showing ... when the guest has already checked out").
+          // Templates carry check-in steps, the door code, WiFi — all for a
+          // stay that is coming up or running. From the listing's check-out
+          // time on the departure day, none are offered.
+          if (confirmed) {
+            try {
+              const { stayEndsAt } = require('./_message-guard');
+              const end = stayEndsAt(o);
+              stayOver = !!end && Date.now() >= end;
+            } catch (e) { stayOver = false; }
+          }
+        }
+        if (confirmed && stayOver) {
+          return res.status(200).json({
+            templates: [], locked: 'checked_out',
+            why: 'This stay has ended, so templates are hidden. You can still write to the guest directly.'
+          });
         }
         if (!confirmed) {
           return res.status(200).json({
@@ -2358,6 +2383,12 @@ module.exports = async (req, res) => {
       // Cancel a scheduled message before it goes out.
       // Ollie's tour seen or skipped: remembered on the account so it never
       // starts by itself again on another device (owner, 6 Dec 2026).
+      // Arya's envelope opened (owner, 7 Dec 2026).
+      if (mode === 'envelopeOpened') {
+        if (actingCtx) return res.status(200).json({ success: true });
+        await require('./_celebrations').markOpened(sql, guestId, Number((req.body || {}).id) || 0);
+        return res.status(200).json({ success: true });
+      }
       if (mode === 'tourSeen') {
         if (actingCtx) return res.status(200).json({ success: true });
         try { await sql`UPDATE guests SET tour_seen_at = COALESCE(tour_seen_at, now()) WHERE id = ${guestId}`; }

@@ -340,6 +340,7 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
   const amenityIds = [...new Set((Array.isArray(input.amenityIds) ? input.amenityIds : []).map(Number).filter(Boolean))];
   const s = {
     listingId: o.listing_id, roomId: o.room_id || null, arrival, departure, guests, adults, keepArrival: keep,
+    layoutKey: o.layout_key || null,   // a smaller layout of the home stays that layout (2026-12-07-02)
     pets: Math.max(0, Math.floor(Number(input.pets) || 0)), petTypes: Array.isArray(input.petTypes) ? input.petTypes : [],
     serviceAnimals: Array.isArray(o.service_animal_types) ? o.service_animal_types : [], youngLitterCount: 0,
     selectedAmenities: amenityIds.map(id => ({ amenityId: id, dates: nights }))

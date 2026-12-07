@@ -110,6 +110,24 @@
   ],
   "headers": [
     {
+      "source": "/aerva.min.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/aerva.css",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
       "source": "/admin-e75a6e8cd0cf8f34bc57cf65.html",
       "headers": [
         {

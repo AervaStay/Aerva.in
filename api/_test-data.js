@@ -345,6 +345,14 @@ async function clear(sql, keep) {
       steps.unshift(['cohost_coupon_requests', sql`DELETE FROM cohost_coupon_requests WHERE order_id = ANY(${O}) OR host_id = ANY(${H}) OR cohost_guest_id = ANY(${G})`]);
     }
   } catch (e) { /* table not there: nothing to remove */ }
+  // Arya's envelopes (_celebrations.js), once their database update has run:
+  // they go with the account, home or host they were about (7 Dec 2026).
+  try {
+    if ((await sql`SELECT to_regclass('public.celebrations') AS t`)[0].t) {
+      steps.unshift(['celebrations', sql`DELETE FROM celebrations WHERE guest_id = ANY(${G})
+        OR (kind = 'listing' AND subject_id = ANY(${L})) OR (kind = 'host' AND subject_id = ANY(${H})) OR (kind = 'guest' AND subject_id = ANY(${G}))`]);
+    }
+  } catch (e) { /* table not there: nothing to remove */ }
   // RETURNING counts would need every statement rewritten; count first instead.
   const before = await counts(sql);
   try {

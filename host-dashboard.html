@@ -851,6 +851,7 @@
   .ht-head span{ color:#3d342a; }
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="aerva-places.js?v=2026-12-07c"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500&family=Jost:wght@400;500&display=swap" rel="stylesheet">
@@ -1911,14 +1912,10 @@
 
   window.initGoogleMaps = function(){
     const searchInput = document.getElementById('expLocationSearch');
-    if(!searchInput || !window.google || !window.google.maps || !window.google.maps.places) return;
-    const autocomplete = new google.maps.places.Autocomplete(searchInput, {
-      fields: ['geometry', 'formatted_address', 'address_components'],
-      types: ['geocode', 'establishment']
-    });
-    autocomplete.addListener('place_changed', function(){
-      applyExpLocationResult(autocomplete.getPlace());
-    });
+    if(!searchInput || !window.google || !window.google.maps) return;
+    // Google's newer Places API, with the old widget as a fallback
+    // (aerva-places.js; owner, 7 Dec 2026).
+    if(window.AervaPlaces) window.AervaPlaces.attach(searchInput, function(place){ applyExpLocationResult(place); });
   };
 
   // "Which property hosts the stay" only matters — and only shows — once
@@ -3337,6 +3334,7 @@
         badgeEl.textContent = data.hostBadge;
         badgeEl.style.display = 'inline-block';
       }
+      mgSetDown(data.listings || []);
       renderListings(data.listings || []);
       loadHostReviews(data.listings || []);
       allHostBookings = data.bookings || [];
@@ -3657,8 +3655,18 @@
   // What each listing still needs, on the listing itself (owner, 25 Nov
   // 2026: "Highlight this against each listing"). The same checks the
   // Today page lists, with the likely gain in bookings where it is known.
+  // ---- Taken-down homes get no "do this next" prompts (owner, 8 Dec 2026) ----
+  // A home that is inactive (deactivated), blocked by Aerva or removed is not
+  // something to finish or improve, and neither is a draft or sent-back copy
+  // of that same home. Matched by the listing itself, or by the same name.
+  const MG_DOWN = ['deactivated', 'blocked', 'removed'];
+  const mgKey = (l) => String((l && l.property_name) || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  let mgDownKeys = new Set();
+  function mgSetDown(list){ mgDownKeys = new Set((list || []).filter(l => MG_DOWN.includes(String(l.status))).map(mgKey).filter(Boolean)); }
+  function mgIsDown(l){ return !l || MG_DOWN.includes(String(l.status)) || (mgKey(l) && mgDownKeys.has(mgKey(l))); }
   function mgNeeds(item, isExp){
     const st = item.status, out = [];
+    if(mgIsDown(item)) return out;
     if(isExp) { if(st === 'draft') out.push({ text: 'Not sent for review yet.', lift: 'From 0 bookings to bookable', why: 'live' }); return out; }
     const photos = (Array.isArray(item.exterior_photo_urls) ? item.exterior_photo_urls.length : 0) + (Array.isArray(item.interior_photo_urls) ? item.interior_photo_urls.length : 0);
     if(st === 'draft') out.push({ text: 'Not sent for review yet: finish it to go live.', lift: 'From 0 bookings to bookable', why: 'live' });
@@ -3803,7 +3811,9 @@
   // listing sent back, guests whose details are missing).
   function renderHostToday(data){
     const box = document.getElementById('hostToday'); if(!box) return;
-    const t = data.today || {}, list = data.listings || [], bookings = data.bookings || [];
+    const t = data.today || {}, bookings = data.bookings || [];
+    mgSetDown(data.listings || []);
+    const list = (data.listings || []).filter(l => !mgIsDown(l));   // no prompts for taken-down homes
     const n = (a) => (Array.isArray(a) ? a.length : 0);
     const names = (a) => (Array.isArray(a) ? a : []).map(x => String(x.guest_name || x.guestName || '').trim().split(/\s+/)[0]).filter(Boolean).slice(0, 2).join(', ');
     const day = (d) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); return isNaN(x) ? null : x; };

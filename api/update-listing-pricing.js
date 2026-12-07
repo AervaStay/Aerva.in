@@ -334,6 +334,7 @@ module.exports = async (req, res) => {
                -- its fixed ₹ price per booking (2026-11-10-07-free-cancel-fee.sql); missing = none set
                (to_jsonb(listings)->>'free_cancel_fee')::int AS free_cancel_fee,
                COALESCE((to_jsonb(listings)->>'same_day_until')::int, 24) AS same_day_until,
+               to_jsonb(listings)->'layouts' AS layouts,
                COALESCE(to_jsonb(listings)->'walkthrough', '[]'::jsonb) AS walkthrough,
                to_jsonb(listings)->>'checkin_send_trigger' AS checkin_send_trigger,
                (to_jsonb(listings)->>'checkin_send_offset_minutes')::int AS checkin_send_offset_minutes,
@@ -511,7 +512,7 @@ module.exports = async (req, res) => {
               latitude, longitude, formattedAddress, city, area, pincode, maxGuests,
               petFriendly, maxPetsAllowed, allowedPetTypes, petFee, securityDeposit, experiencePriceUnit,
               checkInTime, checkOutTime, wifiName, wifiPassword, accessCode,
-              customFields, autoSendCheckinInstructions, checkinSendTrigger, checkinSendOffsetMinutes, checkinSendAlsoOnConfirm, checkinSendAtTime, checkinPhotos, rooms, bedrooms, cancellationPolicy, sameDayUntil, promotionsLoadedIds } = req.body || {};
+              customFields, autoSendCheckinInstructions, checkinSendTrigger, checkinSendOffsetMinutes, checkinSendAlsoOnConfirm, checkinSendAtTime, checkinPhotos, rooms, bedrooms, cancellationPolicy, sameDayUntil, promotionsLoadedIds, layouts } = req.body || {};
       // "Sent" means the key is in the request at all. A page that saves
       // only part of the form (the dashboard's calendar sidebar, the
       // experience calendar) must never wipe what it didn't send.
@@ -881,6 +882,18 @@ module.exports = async (req, res) => {
       // paid booking keeps the policy it was bought under (_cancellations.js).
       // Separate from the save above so the save still works before
       // migration_cancellation_policy.sql has run.
+      // Smaller layouts of the home (owner, 7 Dec 2026): price and guest
+      // limit for each, checked against the whole home as just saved. Like
+      // the nightly rate, they apply at once, to new bookings.
+      if (layouts !== undefined) {
+        const cur = (await sql`SELECT bedrooms, max_guests, nightly_rate, property_type FROM listings WHERE id = ${listingId}`)[0] || {};
+        if (cur.property_type !== 'Resort') {
+          const c = require('./_pricing').cleanLayouts(layouts, cur);
+          if (c.error) return res.status(400).json({ error: c.error });
+          try { await sql`UPDATE listings SET layouts = ${JSON.stringify(c.value)}::jsonb WHERE id = ${listingId}`; }
+          catch (err) { if (err.code === '42703') return res.status(400).json({ error: 'Layouts need a database update first (Admin → Database updates: 2026-12-07-02-layouts).' }); throw err; }
+        }
+      }
       // Until what time tonight can be booked (6 PM … 12 AM; _booking-rules.js).
       if ([18, 19, 20, 21, 22, 23, 24].includes(Number(sameDayUntil))) {
         try { await sql`UPDATE listings SET same_day_until = ${Number(sameDayUntil)} WHERE id = ${listingId}`; }
