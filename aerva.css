@@ -5437,3 +5437,13 @@ html.env-open{ overflow:hidden; }
 .layout-opt.is-on{ border:2px solid var(--ink); padding:10px 13px; }
 .layout-opt:focus-visible{ outline:2px solid var(--gold-deep, #8a6c39); outline-offset:2px; }
 .layout-warn{ font-size:12.5px; color:#a3402f; margin:8px 0 0; }
+
+/* Long weekends at the top of the page (8 Dec 2026) */
+#suites > #longWeekends{ padding-bottom:28px; }
+/* The photo band below it no longer needs its own room for the header. */
+#longWeekends:not([hidden]) ~ #heroSplit{ margin-top:0 !important; }
+
+/* Bookings switched off (8 Dec 2026) */
+body.bookings-closed #listingBookingAction, body.bookings-closed #resortBookingAction, body.bookings-closed #expBookingAction{ display:none !important; }
+.bk-closed{ background:#f6efe3; border:1px solid #e0cda8; border-radius:12px; padding:12px 14px; margin:0 0 14px; font-size:14px; line-height:1.5; color:#1c1a17; }
+.bk-closed strong{ display:block; font-family:'Bodoni Moda', Georgia, serif; font-size:17px; font-weight:500; margin-bottom:2px; }

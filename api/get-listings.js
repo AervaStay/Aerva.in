@@ -1897,6 +1897,12 @@ module.exports = async (req, res) => {
     // party API being slow/down/CORS-blocked no longer affects guests at
     // all, since they're reading from our own database, not the source
     // directly).
+    // Bookings on or off (owner, 8 Dec 2026; _bookings-switch.js), for the site's notice.
+    if (req.query.bookingsSwitch === '1') {
+      const sw = await require('./_bookings-switch').get(sql);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({ open: sw.open, message: sw.open ? null : sw.message });
+    }
     if (req.query.currencyRates === '1') {
       try {
         const rows = await sql`SELECT value, updated_at FROM site_settings WHERE key = 'currency_rates'`;

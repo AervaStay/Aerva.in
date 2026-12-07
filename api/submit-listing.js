@@ -622,7 +622,10 @@ module.exports = async (req, res) => {
               return !r.isBedroom && isAervaBlobUrl(r.url);
             })
           : [];
-        const MANDATORY_FIXED_SPACES = propertyType === 'Resort' ? [] : ['Kitchen', 'Washroom', 'Living Room'];
+        // Kinds of stay that often have no kitchen or living room of their own
+        // (owner, 8 Dec 2026): only the washroom is required (aerva.js WASHROOM_ONLY_TYPES).
+        const WASHROOM_ONLY_TYPES = ['Private Room in a Home', 'Homestay', 'Guest House', 'Treehouse', 'Glamping / Tent', 'Houseboat', 'Camp / Eco Stay', 'Boutique Hotel (one unit)'];
+        const MANDATORY_FIXED_SPACES = propertyType === 'Resort' ? [] : WASHROOM_ONLY_TYPES.includes(propertyType) ? ['Washroom'] : ['Kitchen', 'Washroom', 'Living Room'];
         const providedSpaceNames = safeRoomPhotosForValidation.filter(r => !r.isBedroom).map(r => r.roomName);
         const missingFixedSpaces = MANDATORY_FIXED_SPACES.filter(name => !providedSpaceNames.includes(name));
         const bedroomPhotoCount = safeRoomPhotosForValidation.filter(r => r.isBedroom).length;

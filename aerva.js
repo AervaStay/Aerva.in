@@ -2050,10 +2050,18 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // where the photo sorter puts what it is not sure about.
     { key: 'additional', name: 'Additional Photos', mandatory: false }
   ];
+  // Kinds of stay that often have no kitchen or living room of their own
+  // (owner, 8 Dec 2026, more property types): only the washroom is required
+  // there; the kitchen and living room stay optional. Same list on the
+  // server (api/submit-listing.js WASHROOM_ONLY_TYPES).
+  const WASHROOM_ONLY_TYPES = ['Private Room in a Home', 'Homestay', 'Guest House', 'Treehouse', 'Glamping / Tent', 'Houseboat', 'Camp / Eco Stay', 'Boutique Hotel (one unit)'];
   function currentFixedRoomSpaces(){
     // A resort has no shared kitchen / washroom / living room to show
     // (see the comment above) — only the amenity spaces.
-    return document.getElementById('listType').value === 'Resort' ? AMENITY_SPACES : [...FIXED_ROOM_SPACES_STAY, ...AMENITY_SPACES];
+    const t = document.getElementById('listType').value;
+    if(t === 'Resort') return AMENITY_SPACES;
+    const fixed = WASHROOM_ONLY_TYPES.includes(t) ? FIXED_ROOM_SPACES_STAY.map(x => (x.key === 'kitchen' || x.key === 'living_room') ? { ...x, mandatory: false } : x) : FIXED_ROOM_SPACES_STAY;
+    return [...fixed, ...AMENITY_SPACES];
   }
   let roomSpaceRows = currentFixedRoomSpaces().map(s => ({ ...s, isBedroom: false, photos: [] }));
 
@@ -2730,7 +2738,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // "Additional Photos" after switching from Resort and back.
     const oldFixedRows = roomSpaceRows.filter(r => !r.isBedroom);
     const fixedRows = currentFixedRoomSpaces()
-      .map(s => oldFixedRows.find(r => r.key === s.key) || ({ ...s, isBedroom: false, photos: [] }));
+      .map(s => { const old = oldFixedRows.find(r => r.key === s.key); return old ? Object.assign(old, { mandatory: s.mandatory }) : ({ ...s, isBedroom: false, photos: [] }); });   // required or not follows the new type
     roomSpaceRows = [...roomSpaceRows.filter(r => r.isBedroom), ...fixedRows];
     renderRoomSpaces(); // toggles the bedroom price/occupancy fields on or off to match
   });
@@ -6598,7 +6606,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const update = () => {
       const barSeen = barOn && !covered(bar, 40);
       const heroSeen = heroOn && !covered(hero, hero.getBoundingClientRect().height * 0.85);
-      const show = !barSeen && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
+      // Only once the search has been scrolled PAST (above the screen), not
+      // while it is still further down the page: the long weekends now sit
+      // above it (owner, 8 Dec 2026).
+      const barAbove = bar.getBoundingClientRect().top < headerBottom();
+      const show = !barSeen && barAbove && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
       if(show){ fill(); pin.style.top = headerBottom() + 'px'; }
       pin.hidden = !show;
       document.body.classList.toggle('hero-frozen', !heroSeen);
@@ -7082,7 +7094,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
             <img ${aervaImgAttrs(d.photo, i === 0 ? 1080 : 640)} alt="" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>
             <span class="dest-tag">${[when, `${d.homes} home${d.homes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span>
             <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b><span>${escapeMessageHtml(b.property_name || '')}${b.nightly_rate ? ` · ${fmtGuest(Number(b.nightly_rate))} a night` : ''}</span></span>
-            ${d.homes > 1 ? `<button type="button" class="dest-all" data-dest="${escapeMessageHtml(d.name)}">All ${d.homes} homes ›</button>` : ''}</div>`;
+            ${d.homes > 1 ? `<button type="button" class="dest-all" data-dest="${escapeMessageHtml(d.name)}">All homes ›</button>` : ''}</div>`;   // no count on the button (owner, 8 Dec 2026)
         }).join('')}</div>`;
       // Arya's line comes alive once her guide for that city is in.
       if(!foxGuideNow(pick.name)) foxGuide(pick.name).then(g => { if(g && box.isConnected){ const s = box.querySelector('.dest-say'); if(s) s.textContent = destAryaLine(pick.name); } }).catch(() => {});
@@ -7224,13 +7236,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const sec = document.getElementById('longWeekends');
     if(!sec) return;
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
-    // A calmer first visit (owner, 24 Nov 2026): long weekends show once a
-    // guest is signed in or has searched before, like "Picked for you".
-    let known = !!guestAuthToken();
-    if(!known){ try{ const r = JSON.parse(safeStorage.get(accountKey(RECENT_SEARCHES_KEY)) || '[]'); known = Array.isArray(r) && r.length > 0; }catch(e){} }
-    const list = (searching || !known || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
+    // At the top of the page for every visitor while nothing is searched
+    // (owner, 8 Dec 2026: "This should be shown at top when there is no
+    // search happened"). Before: only once signed in or searched before.
+    const list = (searching || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
     sec.hidden = !list.length;
     if(!list.length) return;
+    // First on the page: clear of the fixed header (owner, 8 Dec 2026).
+    try{ const hd = document.querySelector('header'); sec.style.paddingTop = ((hd ? hd.offsetHeight : 80) + 24) + 'px'; }catch(e){}
     const key = list.map(w => w.arrival).join(',');
     const grid = document.getElementById('lwGrid');
     grid.innerHTML = list.map(w => {
@@ -18753,7 +18766,13 @@ function aervaAmenityGridHtml(list, opts = {}){
   function renderTodaySummary(data){
     let box = document.getElementById('todaySummary');
     if(!box){ const list = document.getElementById('todayList'); if(!list) return; box = document.createElement('div'); box.id = 'todaySummary'; box.className = 'host-today'; list.parentNode.insertBefore(box, list); }
-    const t = data.today || {}, list = data.listings || [], bookings = data.bookings || [];
+    const t = data.today || {}, bookings = data.bookings || [];
+    // No prompts for a home that is inactive, blocked or removed, nor for a
+    // draft or sent-back copy of that same home (owner, 8 Dec 2026).
+    const DOWN = ['deactivated', 'blocked', 'removed'];
+    const key = (l) => String((l && l.property_name) || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const downKeys = new Set((data.listings || []).filter(l => DOWN.includes(String(l.status))).map(key).filter(Boolean));
+    const list = (data.listings || []).filter(l => !DOWN.includes(String(l.status)) && !(key(l) && downKeys.has(key(l))));
     const n = (a) => (Array.isArray(a) ? a.length : 0);
     const names = (a) => (Array.isArray(a) ? a : []).map(x => String(x.guest_name || x.guestName || '').trim().split(/\s+/)[0]).filter(Boolean).slice(0, 2).join(', ');
     const day = (d) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); return isNaN(x) ? null : x; };
@@ -23386,6 +23405,7 @@ function aervaOpenGiftForm(b, opts){
       // "From ₹3,700/night" reads as "₹3,700 a night"; the refund rule under it (owner, 7 Dec 2026).
       priceText = priceText.replace(/^From\s+/i, '').replace(/\s*\/\s*night$/i, ' a night');
       subText = col.getAttribute('data-refund') || '';
+      if(document.body.classList.contains('bookings-closed')) subText = 'Bookings open soon';   // bookings switched off (owner, 8 Dec 2026)
       var action = col.querySelector('#listingBookingAction, #resortBookingAction');
       var cal = col.querySelector('#availabilityCalendar');
       var t = window.aervaBarTotal;
@@ -23454,4 +23474,38 @@ function supFilesHtml(files){
   }
   document.addEventListener('click', function(e){ var s = e.target.closest && e.target.closest('.ts-score'); if(s) go(s); });
   document.addEventListener('keydown', function(e){ if(e.key !== 'Enter' && e.key !== ' ') return; var s = e.target.closest && e.target.closest('.ts-score'); if(s){ e.preventDefault(); go(s); } });
+})();
+
+// ---- Bookings switched off by Aerva (owner, 8 Dec 2026; api/_bookings-switch.js) ----
+// Guests browse, search, check prices and save homes; the step that asks for
+// their details and payment is hidden, and a notice says bookings open soon.
+// The server refuses a booking anyway (create-order), so this is the
+// courtesy, not the guarantee.
+(function(){
+  var msg = null;
+  function place(){
+    if(!msg) return;
+    var acts = document.querySelectorAll('#listingBookingAction, #resortBookingAction, #expBookingAction');
+    for(var i = 0; i < acts.length; i++){
+      var col = acts[i].closest('.listing-col-booking') || acts[i].parentElement;
+      if(!col || col.querySelector(':scope > .bk-closed')) continue;
+      var n = document.createElement('div');
+      n.className = 'bk-closed'; n.setAttribute('role', 'status');
+      n.innerHTML = '<strong>Bookings open soon</strong><span></span>';
+      n.querySelector('span').textContent = msg;
+      col.insertBefore(n, col.firstChild);
+    }
+  }
+  function start(open, message){
+    if(open) return;
+    msg = message || 'Bookings open soon.';
+    document.body.classList.add('bookings-closed');
+    place();
+    new MutationObserver(function(){ place(); }).observe(document.body, { childList: true, subtree: true });
+  }
+  try{
+    var base = (typeof SUITES_API_BASE !== 'undefined' && SUITES_API_BASE) || window.AERVA_API || 'https://aerva-in.vercel.app';
+    fetch(base + '/api/get-listings?bookingsSwitch=1').then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if(d && d.open === false) start(false, d.message); }).catch(function(){});
+  }catch(e){}
 })();

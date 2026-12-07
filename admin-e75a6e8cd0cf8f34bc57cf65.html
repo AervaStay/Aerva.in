@@ -1029,6 +1029,12 @@
       <p>Block temporarily pauses a listing (reversible); Remove is a more final takedown. Either way, guests stop seeing it immediately and nothing already booked is affected — this never deletes the listing's history.</p>
       <div id="liveListingsContainer"><p class="empty">Loading…</p></div>
     </div>
+    <!-- Bookings on or off for the whole site (owner, 8 Dec 2026). -->
+    <div class="deposit-section" id="bookingsSwitchSection">
+      <h3>Bookings on the site</h3>
+      <p>While bookings are off, guests can browse, search, check prices and save homes, but nobody can pay for a new booking. Bookings already made, their changes and refunds carry on as usual. Only a super admin can change this.</p>
+      <div id="bsBox"><p class="empty">Loading…</p></div>
+    </div>
     <div class="deposit-section" id="launchCheckSection">
       <h3>Before launch</h3>
       <p>Every live stay checked for what a guest sees first: a real price, a cover photo, a name that is not a test, and a cover that is not too dark or too washed out. Brightness is measured here in your browser. Whether a photo is straight cannot be measured: look at each cover below and fix any that lean.</p>
@@ -3683,6 +3689,39 @@
     }).join('');
     box.innerHTML = sum + (rows || '<p class="lc-ok">Every live stay is ready.</p>');
   }
+  // ---- Bookings on or off (api/_bookings-switch.js) ----
+  async function loadBookingsSwitch(){
+    const box = document.getElementById('bsBox'); if(!box) return;
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings?bookingsSwitch=1', { headers: authHeaders() });
+      const d = await res.json(); if(!res.ok) throw new Error(d.error || 'failed');
+      drawBookingsSwitch(d);
+    }catch(err){ box.innerHTML = '<p class="error">Could not load the bookings switch. Please refresh.</p>'; }
+  }
+  function drawBookingsSwitch(d){
+    const box = document.getElementById('bsBox');
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const when = d.at ? new Date(d.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    box.innerHTML = `<p style="font-size:16px; margin:6px 0 10px;"><strong style="color:${d.open ? '#2f5c2a' : '#a3402f'};">${d.open ? 'Bookings are ON' : 'Bookings are OFF'}</strong>${when ? ` <span style="opacity:.65; font-size:13px;">· changed ${esc(when)}${d.by ? ' by ' + esc(d.by) : ''}</span>` : ''}</p>
+      <label for="bsMsg" style="display:block; font-size:13px; margin-bottom:4px;">What guests see while bookings are off</label>
+      <textarea id="bsMsg" rows="2" style="width:100%; max-width:640px;"${d.superAdmin ? '' : ' disabled'}>${esc(d.message || '')}</textarea>
+      <div class="lc-bar">${d.superAdmin
+        ? `<button type="button" class="approve-btn" id="bsToggle" data-open="${d.open ? '0' : '1'}">${d.open ? 'Turn bookings off' : 'Turn bookings on'}</button>${d.open ? '' : ' <button type="button" class="approve-btn" id="bsSaveMsg">Save message</button>'}`
+        : '<span style="opacity:.7;">Only a super admin can change this.</span>'} <span id="bsNote" style="font-size:13px;"></span></div>`;
+  }
+  document.addEventListener('click', async e => {
+    const t = e.target; if(!t || (t.id !== 'bsToggle' && t.id !== 'bsSaveMsg')) return;
+    const open = t.id === 'bsToggle' ? t.dataset.open === '1' : false;
+    if(t.id === 'bsToggle' && !confirm(open ? 'Turn bookings ON? Guests will be able to pay for bookings.' : 'Turn bookings OFF? Nobody will be able to pay for a new booking until you turn them on again.')) return;
+    t.disabled = true;
+    try{
+      const res = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+        body: JSON.stringify({ bookingsSwitch: { open, message: (document.getElementById('bsMsg') || {}).value || '' } }) });
+      const d = await res.json(); if(!res.ok) throw new Error(d.error || 'failed');
+      drawBookingsSwitch(d);
+      const n = document.getElementById('bsNote'); if(n) n.textContent = 'Saved.';
+    }catch(err){ const n = document.getElementById('bsNote'); if(n){ n.textContent = err.message || 'Could not save.'; n.style.color = '#a3402f'; } t.disabled = false; }
+  });
   async function loadLaunchCheck(){
     const box = document.getElementById('launchCheckContainer');
     box.innerHTML = '<p class="empty">Checking…</p>';
@@ -3789,6 +3828,7 @@
     loadPhotoRemovals();
     loadAryaReviews();
     loadLaunchCheck();
+    loadBookingsSwitch();
     const container = document.getElementById('liveListingsContainer');
     try{
       const res = await fetch(API_BASE + '/api/get-pending-listings?liveListings=1', {
@@ -7689,7 +7729,7 @@ async function lkReport(id, status){
           : d.hostMode === 'before-live' ? `<strong>Before Go live:</strong> a host rate can take effect today, at once (choose today’s date). The same notice is sent. After Go live (Admin → Data safety) it is 33 days, and sooner only with the Board of Directors’ approval.`
           : `Host commission: earliest ${E(day(d.earliestHostDate))} — ${E(d.minHostDays)} days from now (31 days’ notice + 2 days for time zones). Hosts with listings of that type are informed at once, by email and in their dashboard.${d.superAdmin ? ' To make it take effect today, ask the Board of Directors below.' : ''}`}</p>
         ${d.hostMode === 'live' && d.superAdmin ? `<details id="frBoard" style="margin-top:10px;"><summary style="cursor:pointer;">Ask the Board of Directors to let a host rate take effect today</summary>
-          <p class="tds-sub">Uses the rate and property type above. Every director (${E((d.board.members || []).map(m => m.name).join(', '))}) gets an email; ${d.board.approvalsNeeded === 'all' ? 'all must approve' : E(d.board.approvalsNeeded) + ' must approve'}, and one decline ends it. Edit the board in the Company portal.</p>
+          <p class="tds-sub">Uses the rate and property type above. Every director (${E((d.board.members || []).map(m => m.name).join(', '))}) gets an email; ${d.board.approvalsNeeded === 'all' ? 'all must approve' : d.board.approvalsNeeded === 'majority' ? 'a majority must approve' : E(d.board.approvalsNeeded) + ' must approve'}, then ${E(((d.board.members || []).find(m => String(m.email).toLowerCase() === String(d.board.finalApprover || '').toLowerCase()) || {}).name || 'the final approver')} gives the final approval. Edit the board in the Company portal.</p>
           <label style="display:block;">Reason for the Board<br><textarea id="frBoardWhy" rows="3" maxlength="1000" style="width:100%;" placeholder="Why this cannot wait 33 days"></textarea></label>
           <button type="button" class="approve-btn" id="frBoardSend" style="margin-top:8px;">Send to the Board</button></details>` : ''}
         ${(d.boardRequests || []).length ? `<div class="tds-sub" style="margin-top:10px;"><strong>Board requests:</strong> ${(d.boardRequests || []).map(q => `#${E(q.id)} ${E(q.params && q.params.rate)}% · ${E(q.status)} (${Object.values(q.decisions || {}).filter(x => x.decision === 'approved').length}/${E(q.need)} approved)`).join(' · ')}</div>` : ''}

@@ -742,6 +742,23 @@ module.exports = async (req, res) => {
   }
 
   // ---- Company portal (company-8d9f6ed07893f62c535661cd.html, _company.js) ----
+  // ---- Bookings on or off for the whole site (owner, 8 Dec 2026) ----
+  // GET ?bookingsSwitch=1 (any admin) · POST { bookingsSwitch: { open, message } } (super admin only).
+  if ((req.method === 'GET' && req.query.bookingsSwitch === '1') || (req.method === 'POST' && req.body && req.body.bookingsSwitch)) {
+    const BS = require('./_bookings-switch');
+    try {
+      if (req.method === 'GET') return res.status(200).json(Object.assign(await BS.get(sql, { fresh: true }), { superAdmin: await isSuperNow() }));
+      if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can turn bookings on or off.' });
+      const b = req.body.bookingsSwitch || {};
+      const out = await BS.set(sql, { open: b.open === true, message: b.message, by: ADMIN_ACTOR });
+      await logAudit(sql, { action: out.open ? 'bookings_opened' : 'bookings_closed', success: true, actorType: 'admin', ...ADMIN_AUDIT,
+        targetType: 'site', targetId: null, metadata: { message: out.message } });
+      return res.status(200).json(Object.assign(out, { superAdmin: true }));
+    } catch (err) {
+      console.error('bookingsSwitch failed:', err);
+      return res.status(500).json({ error: 'Could not change the bookings switch right now.' });
+    }
+  }
   // SUPER ADMIN ONLY (owner, 25 Nov 2026: "separate portal with Super Admin
   // having access only"). Plan to ₹1 crore, checklist, structure, people
   // (salaries), costs, growth, compliance. Anyone else gets 403.
