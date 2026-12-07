@@ -23405,6 +23405,7 @@ function aervaOpenGiftForm(b, opts){
       // "From ₹3,700/night" reads as "₹3,700 a night"; the refund rule under it (owner, 7 Dec 2026).
       priceText = priceText.replace(/^From\s+/i, '').replace(/\s*\/\s*night$/i, ' a night');
       subText = col.getAttribute('data-refund') || '';
+      if(document.body.classList.contains('bookings-closed')) subText = 'Bookings open soon';   // bookings switched off (owner, 8 Dec 2026)
       var action = col.querySelector('#listingBookingAction, #resortBookingAction');
       var cal = col.querySelector('#availabilityCalendar');
       var t = window.aervaBarTotal;
@@ -23473,4 +23474,38 @@ function supFilesHtml(files){
   }
   document.addEventListener('click', function(e){ var s = e.target.closest && e.target.closest('.ts-score'); if(s) go(s); });
   document.addEventListener('keydown', function(e){ if(e.key !== 'Enter' && e.key !== ' ') return; var s = e.target.closest && e.target.closest('.ts-score'); if(s){ e.preventDefault(); go(s); } });
+})();
+
+// ---- Bookings switched off by Aerva (owner, 8 Dec 2026; api/_bookings-switch.js) ----
+// Guests browse, search, check prices and save homes; the step that asks for
+// their details and payment is hidden, and a notice says bookings open soon.
+// The server refuses a booking anyway (create-order), so this is the
+// courtesy, not the guarantee.
+(function(){
+  var msg = null;
+  function place(){
+    if(!msg) return;
+    var acts = document.querySelectorAll('#listingBookingAction, #resortBookingAction, #expBookingAction');
+    for(var i = 0; i < acts.length; i++){
+      var col = acts[i].closest('.listing-col-booking') || acts[i].parentElement;
+      if(!col || col.querySelector(':scope > .bk-closed')) continue;
+      var n = document.createElement('div');
+      n.className = 'bk-closed'; n.setAttribute('role', 'status');
+      n.innerHTML = '<strong>Bookings open soon</strong><span></span>';
+      n.querySelector('span').textContent = msg;
+      col.insertBefore(n, col.firstChild);
+    }
+  }
+  function start(open, message){
+    if(open) return;
+    msg = message || 'Bookings open soon.';
+    document.body.classList.add('bookings-closed');
+    place();
+    new MutationObserver(function(){ place(); }).observe(document.body, { childList: true, subtree: true });
+  }
+  try{
+    var base = (typeof SUITES_API_BASE !== 'undefined' && SUITES_API_BASE) || window.AERVA_API || 'https://aerva-in.vercel.app';
+    fetch(base + '/api/get-listings?bookingsSwitch=1').then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if(d && d.open === false) start(false, d.message); }).catch(function(){});
+  }catch(e){}
 })();

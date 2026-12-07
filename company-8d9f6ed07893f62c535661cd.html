@@ -668,11 +668,12 @@ function renderGrowth(){
 // Board of Directors (owner, 6 Dec 2026). After Go live, a host commission
 // can take effect sooner than 33 days only if the board approves (_board.js).
 function renderBoard(){
-  const B = D.board || { members: [], approvalsNeeded: 'all' }, reqs = D.boardRequests || [];
+  const B = D.board || { members: [], approvalsNeeded: 'majority' }, reqs = D.boardRequests || [];
   const mode = D.hostMode === 'live' ? `<span class="pill good">Live since ${esc(String((D.liveSince || {}).at || '').slice(0, 10))}</span> Host commission changes need 33 days, or the board’s approval to take effect sooner.`
     : D.hostMode === 'before-live' ? `<span class="pill warn">Not live yet</span> Host commission changes can take effect at once. After Go live (Admin → Data safety) they need 33 days, or the board’s approval.`
     : `<span class="pill">Testing site</span> Host commission changes take effect at once here.`;
-  const opts = ['all'].concat(B.members.map((m, i) => String(i + 1)));
+  const opts = ['majority', 'all'].concat(B.members.map((m, i) => String(i + 1)));
+  const maj = Math.floor(B.members.length / 2) + 1;
   $('#p-board').innerHTML = `
   <div class="card"><h2>Board of Directors</h2><p class="muted" style="margin:6px 0 0;">${mode}</p></div>
   <div class="card"><div class="row"><h2 style="margin-right:auto; font-size:19px;">Members</h2><button class="btn ghost small" id="bdAdd">Add a director</button><button class="btn small" id="bdSave">Save</button><span id="bdSaved"></span></div>
@@ -681,16 +682,18 @@ function renderBoard(){
       <td><input data-bk="role" value="${esc(m.role || 'Director')}" style="width:130px;"></td><td><input data-bk="din" value="${esc(m.din || '')}" style="width:110px;" placeholder="8 digits"></td>
       <td><input data-bk="since" type="date" value="${esc(m.since || '')}"></td><td><button class="btn small danger" data-bdel="${i}">×</button></td></tr>`).join('')}
     </tbody></table></div>
-    <label class="f" style="max-width:320px; margin-top:12px;">Approvals needed for a board decision<select id="bdNeed">${opts.map(o => `<option value="${o}"${String(B.approvalsNeeded) === o ? ' selected' : ''}>${o === 'all' ? 'Every director' : o + ' of ' + B.members.length}</option>`).join('')}</select></label>
-    <p class="muted">One decline always ends a request. Approval links are emailed to each director and work for 7 days.</p></div>
+    <div class="row" style="gap:16px; margin-top:12px; align-items:flex-end;">
+    <label class="f" style="max-width:320px;">Approvals needed for a board decision<select id="bdNeed">${opts.map(o => `<option value="${o}"${String(B.approvalsNeeded || 'majority') === o ? ' selected' : ''}>${o === 'majority' ? `Majority (${maj} of ${B.members.length})` : o === 'all' ? 'Every director' : o + ' of ' + B.members.length}</option>`).join('')}</select></label>
+    <label class="f" style="max-width:320px;">Final approval by<select id="bdFinal">${B.members.map(m => `<option value="${esc(m.email)}"${String(B.finalApprover || '').toLowerCase() === String(m.email).toLowerCase() ? ' selected' : ''}>${esc(m.name || m.email)}</option>`).join('')}</select></label></div>
+    <p class="muted">A decision needs the approvals above; then the final approver gets a separate link, and only their final approval applies it. A request is declined once the approvals can no longer be reached, or if the final approver declines. Links are emailed and work for 7 days.</p></div>
   <div class="card"><h2 style="font-size:19px;">Requests to the board</h2>
     ${reqs.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>What</th><th>Asked by</th><th>Reason</th><th>Decisions</th><th>Status</th></tr></thead><tbody>
     ${reqs.map(q => `<tr><td>${esc(q.id)}</td><td>${q.kind === 'host_rate_now' ? `Host commission ${esc(q.params.rate)}% (${q.params.propertyType === '*' ? 'all types' : esc(q.params.propertyType)}) at once` : esc(q.kind)}</td>
       <td class="muted">${esc(q.by)}<br>${esc(String(q.at).slice(0, 16).replace('T', ' '))}</td><td class="muted">${esc(q.reason)}</td>
       <td class="muted">${(q.members || []).map(m => `${esc(m.name)}: ${q.decisions && q.decisions[m.email] ? esc(q.decisions[m.email].decision) : 'waiting'}`).join('<br>')}</td>
-      <td><span class="pill ${q.status === 'applied' ? 'good' : q.status === 'declined' || q.status === 'failed' ? 'bad' : 'warn'}">${esc(q.status)}</span>${q.error ? `<div class="err">${esc(q.error)}</div>` : ''}</td></tr>`).join('')}
+      <td><span class="pill ${q.status === 'applied' ? 'good' : q.status === 'declined' || q.status === 'failed' ? 'bad' : 'warn'}">${q.status === 'awaiting_final' ? 'waiting for final approval' : esc(q.status)}</span>${q.final ? `<div class="muted">Final: ${esc(q.final.decision)}</div>` : ''}${q.error ? `<div class="err">${esc(q.error)}</div>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">None yet. A super admin sends one from Admin → Rates after Go live.</p>'}</div>`;
-  const read = () => { $$('#p-board [data-bm]').forEach(tr => { const m = B.members[Number(tr.dataset.bm)]; $$('[data-bk]', tr).forEach(i => { m[i.dataset.bk] = i.value; }); }); B.approvalsNeeded = $('#bdNeed').value === 'all' ? 'all' : Number($('#bdNeed').value); };
+  const read = () => { $$('#p-board [data-bm]').forEach(tr => { const m = B.members[Number(tr.dataset.bm)]; $$('[data-bk]', tr).forEach(i => { m[i.dataset.bk] = i.value; }); }); const nv = $('#bdNeed').value; B.approvalsNeeded = nv === 'all' || nv === 'majority' ? nv : Number(nv); if($('#bdFinal')) B.finalApprover = $('#bdFinal').value; };
   $('#bdAdd').addEventListener('click', () => { read(); B.members.push({ name: '', email: '', role: 'Director' }); D.board = B; renderBoard(); });
   $$('[data-bdel]').forEach(b => b.addEventListener('click', () => { read(); B.members.splice(Number(b.dataset.bdel), 1); D.board = B; renderBoard(); }));
   $('#bdSave').addEventListener('click', async () => {

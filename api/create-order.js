@@ -434,6 +434,12 @@ module.exports = async (req, res) => {
     const session = getOptionalGuestId(req);
     let guestId = session.guestId;
     let agreementNote = '';
+    // Bookings switched off by Aerva (owner, 8 Dec 2026; _bookings-switch.js):
+    // prices can still be checked, nothing can be paid for.
+    if (!quoteOnly) {
+      const sw = await require('./_bookings-switch').get(sql);
+      if (!sw.open) return res.status(403).json({ error: 'Bookings open soon. ' + sw.message, bookingsClosed: true });
+    }
     if (!quoteOnly) {
       // A session that was logged out everywhere, or a deleted account,
       // is refused before anything else.
