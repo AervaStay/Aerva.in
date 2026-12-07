@@ -4827,6 +4827,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     try{
       if(!searchArrivalDate || !searchDepartureDate || !listing || !listing.nightly_rate) return null;
       if((listing.listing_type || 'stay') === 'experience' || listing.property_type === 'Resort') return null;
+      if(aervaLayouts(listing).length) return null;   // several layouts: the price depends on the one chosen
       const nights = Math.round((new Date(searchDepartureDate) - new Date(searchArrivalDate)) / 864e5);
       if(!(nights > 0)) return null;
       const g = Number((document.getElementById('searchGuests') || {}).value) || 0;
@@ -5885,6 +5886,87 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     render();
   }
 
+  // ---- One home, several layouts (owner, 7 Dec 2026) ----
+  // listing.layouts (get-listings, _pricing.js layoutsOf): the home's smaller
+  // layouts, each { key, label, bedrooms, maxGuests, rate }. The whole home
+  // is the listing itself. The guest's choice lives in LG_LAYOUT by listing.
+  const LG_LAYOUT = {};
+  function aervaLayouts(l){ return Array.isArray(l && l.layouts) ? l.layouts : []; }
+  function aervaLayoutOf(l){
+    const k = LG_LAYOUT[l && l.id];
+    return k && k !== 'whole' ? (aervaLayouts(l).find(x => x.key === k) || null) : null;
+  }
+  function aervaLayoutRate(l){ const x = aervaLayoutOf(l); return x ? Number(x.rate) : (l && l.nightly_rate ? Number(l.nightly_rate) : 0); }
+  function aervaLayoutMax(l){ const x = aervaLayoutOf(l); return x ? Number(x.maxGuests) : aervaParseMaxGuests(l && l.max_guests); }
+  function aervaLowestRate(l){ const r = [Number(l && l.nightly_rate) || 0].concat(aervaLayouts(l).map(x => Number(x.rate) || 0)).filter(Boolean); return r.length ? Math.min(...r) : 0; }
+  // "1, 2 or 3 bedrooms"
+  function aervaLayoutBedsText(l){
+    const b = aervaLayouts(l).map(x => x.bedrooms).concat(Number(l.bedrooms) || []).filter(Boolean);
+    if(b.length < 2) return '';
+    return b.slice(0, -1).join(', ') + ' or ' + b[b.length - 1] + ' bedrooms';
+  }
+  function aervaLayoutPickerHtml(l){
+    const list = aervaLayouts(l);
+    if(!list.length) return '';
+    const cur = LG_LAYOUT[l.id] || 'whole';
+    const whole = { key: 'whole', label: `Whole home${Number(l.bedrooms) ? ' · ' + Number(l.bedrooms) + ' bedrooms' : ''}`, maxGuests: aervaParseMaxGuests(l.max_guests), rate: Number(l.nightly_rate) };
+    const opts = list.map(x => Object.assign({}, x, { note: `Up to ${x.maxGuests} guest${x.maxGuests === 1 ? '' : 's'} · ${Number(l.bedrooms) - x.bedrooms === 1 ? 'the other bedroom stays' : 'the other bedrooms stay'} locked` }))
+      .concat([Object.assign(whole, { note: whole.maxGuests ? `Up to ${whole.maxGuests} guests` : 'The whole home' })]);
+    return `<div class="layout-pick" data-layout-for="${Number(l.id)}">
+      <div class="layout-pick-title">How much of the home</div>
+      <div class="layout-opts" role="radiogroup" aria-label="How much of the home">${opts.map(o => `
+        <button type="button" class="layout-opt${o.key === cur ? ' is-on' : ''}" role="radio" aria-checked="${o.key === cur}" data-layout-key="${escapeMessageHtml(o.key)}">
+          <span><b>${escapeMessageHtml(o.label)}</b><small>${escapeMessageHtml(o.note)}</small></span>
+          <span class="layout-price">${o.rate ? fmtGuest(o.rate) : ''}<small>a night</small></span>
+        </button>`).join('')}</div>
+      <p class="layout-warn" hidden></p>
+    </div>`;
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('.layout-opt[data-layout-key]'); if(!b) return;
+    const box = b.closest('.layout-pick'); const id = box && box.dataset.layoutFor; if(!id) return;
+    LG_LAYOUT[id] = b.dataset.layoutKey;
+    box.querySelectorAll('.layout-opt').forEach(x => { const on = x === b; x.classList.toggle('is-on', on); x.setAttribute('aria-checked', String(on)); });
+    const last = updateListingPriceSummary._last;
+    const l = (last && String(last.listing.id) === String(id)) ? last.listing : (listingsById[id] || null);
+    // Too many guests for the smaller layout: say so (the guest count is theirs to change).
+    const warn = box.querySelector('.layout-warn');
+    const counts = (renderAvailabilityCalendar._lgCounts || {})[id];
+    const max = l ? aervaLayoutMax(l) : 0;
+    if(warn){
+      const n = counts ? counts.adults + counts.children : 0;
+      warn.hidden = !(max && n > max);
+      warn.textContent = max && n > max ? `This layout sleeps up to ${max}. Please lower the number of guests below, or choose a larger layout.` : '';
+    }
+    if(last && String(last.listing.id) === String(id)) updateListingPriceSummary(last.listing, last.arrival, last.departure);
+  });
+  window.aervaLayoutOf = aervaLayoutOf;
+
+  // A "Studio" with a bedroom contradicts itself next to "Bedrooms: 1"
+  // (owner, 7 Dec 2026). A studio has no separate bedroom, so a listing
+  // marked Studio with 1+ bedrooms is shown as an N-bedroom apartment.
+  function aervaTypeLabel(listing){
+    const t = String((listing && listing.property_type) || '');
+    const b = Number(listing && listing.bedrooms);
+    if(/studio/i.test(t) && b >= 1) return `${b}-bedroom apartment`;
+    return t;
+  }
+  window.aervaTypeLabel = aervaTypeLabel;
+  // A short Bodoni italic catch line under a card's name (owner, 7 Dec
+  // 2026): the first sentence of the host's description, kept short. Hosts
+  // shape it by how they open their description.
+  function cardCatchOf(listing){
+    const t = String((listing && listing.description) || '').replace(/\s+/g, ' ').trim();
+    if(t.length < 20) return '';
+    const m = t.match(/^.{15,95}?[.!?](\s|$)/);
+    if(m) return m[0].trim();
+    const cut = t.slice(0, 85); const sp = cut.lastIndexOf(' ');
+    return (sp > 40 ? cut.slice(0, sp) : cut).replace(/[,;:\s]+$/, '') + '…';
+  }
+  function cardCatchHtml(listing){
+    const c = cardCatchOf(listing);
+    return c ? `<p class="suite-catch">${escapeMessageHtml(c)}</p>` : '';
+  }
   function listingStandingHtml(listing, opts){
     const n = Number(listing.review_count) || 0;
     const rated = n > 0 && listing.rating != null;
@@ -5914,7 +5996,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       : '';
 
     const scoreBlock = rated ? `
-      <div class="ts-score">
+      <div class="ts-score" role="button" tabindex="0" title="Read the reviews">
         <div class="ts-score-num">${Number(listing.rating).toFixed(1)}</div>
         <div class="ts-score-stars">${stars}</div>
         <div class="ts-score-count">${n} review${n === 1 ? '' : 's'}</div>
@@ -5933,7 +6015,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // what the PROPERTY earned sits here, what the HOST earned sits beside
     // their name under "Hosted by".
     const badgeBlock = badges.length
-      ? `<div class="ts-badge-group"><span class="ts-badge-caption">${o.type === 'experience' ? 'This experience' : 'This property'}</span><div class="ts-badges">${badges.join('')}</div></div>`
+      ? `<div class="ts-badge-group"><div class="ts-badges">${badges.join('')}</div></div>`
       : '';
     const placeBlock = placeName || placeAddress ? `
       <div class="ts-place">
@@ -6008,7 +6090,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // on the card now — a second line repeating it was exactly the kind
     // of detail that made these look busy.
     const priceLine = listing.nightly_rate
-      ? `From <strong>${fmtGuest(Number(listing.nightly_rate))}</strong>/night`
+      ? `From <strong>${fmtGuest(aervaLowestRate(listing))}</strong>/night`
       : 'Price on request';
 
     // "New" badge — driven entirely by the listing's real created_at date,
@@ -6108,7 +6190,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           // unenforced at checkout (_pricing.js parseMaxGuests).
           const nums = String(listing.max_guests || '').match(/\d+/g);
           const n = nums ? Math.max(...nums.map(Number)) : 0;
-          return n > 0 ? `Sleeps ${n}` : '';
+          // A home offered in several layouts: "1, 2 or 3 bedrooms · sleeps up to 8".
+          const beds = aervaLayoutBedsText(listing);
+          return beds ? `${beds}${n > 0 ? ' · sleeps up to ' + n : ''}` : (n > 0 ? `Sleeps ${n}` : '');
         })();
 
     card.className = 'suite-card';
@@ -6131,12 +6215,13 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       </div>
       <div class="suite-body">
         <h3>${escapeMessageHtml(listing.property_name)}</h3>
-        <div class="loc">${escapeMessageHtml([formatCityArea(listing), listing.property_type].filter(Boolean).join(', '))}${
+        ${cardCatchHtml(listing)}
+        <div class="loc">${escapeMessageHtml([formatCityArea(listing), aervaTypeLabel(listing)].filter(Boolean).join(', '))}${
           capacityText ? ` &middot; ${escapeMessageHtml(capacityText)}` : ''}</div>
         ${tasteLineFor(listing)}
         <div class="suite-line">
           ${listing.nightly_rate
-            ? `<span class="suite-price-amount">${fmtGuest(Number(listing.nightly_rate))}</span><span class="suite-price-unit"> per night</span>`
+            ? `${aervaLayouts(listing).length ? '<span class="suite-price-unit">from </span>' : ''}<span class="suite-price-amount">${fmtGuest(aervaLowestRate(listing))}</span><span class="suite-price-unit"> per night</span>`
             : '<span class="suite-price-unit">Price on request</span>'}
           ${ratingBit(listing)}
         </div>
@@ -6986,7 +7071,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       box.innerHTML = `<div class="dest-head"><div><h2>Where to this weekend?</h2><p>${sub}</p></div>
           <div class="dest-arya"><p class="dest-say">${escapeMessageHtml(destAryaLine(pick.name))}</p><span class="dest-arya-pic" aria-hidden="true">${FOX_SVG(84)}</span></div></div>
         <div class="dest-cards">${list.map((d, i) => {
-          const when = d.min == null ? '' : (near && fyNorm(d.name) === fyNorm(near)) || d.min < 12 ? 'In the city' : destFmtMin(d.min);
+          // Over 6 hours is not a weekend drive (owner, 7 Dec 2026: "26 h 20"
+          // for Jabalpur): such places say "Fly or train" instead.
+          const when = d.min == null ? '' : (near && fyNorm(d.name) === fyNorm(near)) || d.min < 12 ? 'In the city' : d.min > 360 ? 'Fly or train' : destFmtMin(d.min);
           // The picture opens the home it shows, to book (owner, 24 Nov 2026:
           // "Clicking the picture on the slider should open that listing
           // booking"); "All N homes" searches the whole place.
@@ -7030,7 +7117,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const lineEl = document.getElementById('spLine');
     lineEl.textContent = line ? `“${line}”` : ''; lineEl.hidden = !line;
     const n = Number(l.review_count) || 0;
-    document.getElementById('spFacts').innerHTML = [escapeMessageHtml(formatCityArea(l)), escapeMessageHtml(l.property_type || ''),
+    document.getElementById('spFacts').innerHTML = [escapeMessageHtml(formatCityArea(l)), escapeMessageHtml(aervaTypeLabel(l)),
       (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? 'Sleeps ' + Math.max(...m.map(Number)) : ''; })(),
       l.nightly_rate ? `from <strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : '',
       n && l.rating != null ? `★ ${Number(l.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ');
@@ -9598,7 +9685,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         ${free.length ? `<div class="ap-next"><div class="ap-label">Next free ${wantNights}-night stay${free.length > 1 ? 's' : ''}</div>${free.map((f, i) => `<button type="button" class="ap-pick${sel.arrival === f.arrival && sel.departure === f.departure ? ' is-on' : ''}" data-i="${i}">${fmt(f.arrival)} – ${fmt(f.departure)}</button>`).join('')}</div>` : `<p class="ap-note">No free ${wantNights}-night stay in the next 9 months.</p>`}
         <div class="ap-foot">
           <div class="ap-chosen">${sel.arrival ? (sel.departure ? `<strong>${fmt(sel.arrival)} – ${fmt(sel.departure)}</strong> · ${n} night${n === 1 ? '' : 's'}` : `Arriving <strong>${fmt(sel.arrival)}</strong> — now tap your departure date`) : 'No dates selected'}${sel.arrival ? ' <button type="button" class="link ap-clear">Clear</button>' : ''}</div>
-          <button type="button" class="btn ap-open" id="availPeekOpen">${sel.arrival && sel.departure ? 'Book these dates' : 'Open this home'}</button>
+          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `<div class="ap-cost"><span>${fmtGuest(Number(listing.nightly_rate))} × ${n} night${n === 1 ? '' : 's'}</span><span>${fmtGuest(Number(listing.nightly_rate) * n)}</span></div>` : ''}
+          <button type="button" class="btn solid ap-open" id="availPeekOpen">${sel.arrival && sel.departure ? (Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `Book these dates · ${fmtGuest(Number(listing.nightly_rate) * n)}` : 'Book these dates') : 'Open this home'}</button>
+          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? '<p class="ap-fees">Extra guests, fees and taxes are shown on the next step.</p>' : ''}
         </div>`;
       body.querySelectorAll('.ap-arrow').forEach(b => b.addEventListener('click', () => {
         const d = new Date(viewY, viewM + Number(b.dataset.step), 1);
@@ -10517,6 +10606,107 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // The bell links here with ?reviewFor=<order>&as=host|guest; once the
   // session is known, the review form opens by itself. Already written or
   // closed: a short note says so instead.
+  // ---- Arya's envelope: a standing that went up (owner, 7 Dec 2026) ----
+  // "when a listing got promoted, I want some envelope card to be opened ...
+  // congratulate the host and cohost ... use Arya to open that envelope",
+  // for home, host and guest standings. The server keeps one per person per
+  // rise (api/_celebrations.js); the session check lists the unopened ones.
+  // Arya walks in with it; a tap on the seal (or on her) opens it, the card
+  // rises, and it is marked opened. Waits for any other window (the tour,
+  // a gift, the profile steps) to close first, and shows one at a time.
+  const ENV_QUEUE = [];
+  let envBusy = false;
+  function envOtherOpen(){
+    if(document.documentElement.classList.contains('avail-peek-open')) return true;
+    const sel = '.tour-layer, .ag-modal, .ag-overlay, .listing-modal-overlay, #reviewModalOverlay, .agv-overlay, .inbox-overlay';
+    return [...document.querySelectorAll(sel)].some(el => el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
+  }
+  function envFmtDate(d){ try{ return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase(); }catch(e){ return ''; } }
+  function envShowNext(tries){
+    if(envBusy || !ENV_QUEUE.length) return;
+    if(envOtherOpen() && (tries || 0) < 40){ setTimeout(() => envShowNext((tries || 0) + 1), 3000); return; }
+    envBusy = true;
+    const e = ENV_QUEUE.shift();
+    const wrap = document.createElement('div');
+    wrap.className = 'env-overlay'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', 'A message from Aerva');
+    const esc = escapeMessageHtml;
+    wrap.innerHTML = `
+      <div class="env-stage">
+        <button type="button" class="env-x" aria-label="Close">×</button>
+        <div class="env-scene">
+          <div class="env-arya" aria-hidden="true">${FOX_SVG(110)}</div>
+          <button type="button" class="env-letter" aria-label="Open the envelope">
+            <span class="env-card-peek"></span>
+            <span class="env-body"></span>
+            <span class="env-flap"></span>
+            <span class="env-seal">Æ</span>
+          </button>
+        </div>
+        <p class="env-say">${esc(e.name ? e.name + ', something arrived for you…' : 'Something arrived for you…')}</p>
+        <div class="env-card" hidden>
+          <div class="env-date">AERVA · ${esc(envFmtDate(e.date))}</div>
+          <div class="env-hello">Congratulations${e.name ? ', ' + esc(e.name) : ''}</div>
+          <div class="env-lead">${esc(e.lead || '')}</div>
+          <div class="env-badge">${esc(String(e.label || '').toUpperCase())}</div>
+          <p class="env-text">${esc(e.body || '')}</p>
+          ${e.thanks ? `<p class="env-thanks">${esc(e.thanks)}</p>` : ''}
+          <div class="env-actions">
+            <a class="btn solid env-go" href="${esc(e.href || 'index.html')}">${esc(e.cta || 'Continue')}</a>
+            <button type="button" class="btn env-share">Share</button>
+          </div>
+        </div>
+        <div class="env-confetti" aria-hidden="true"></div>
+      </div>`;
+    document.body.appendChild(wrap);
+    document.documentElement.classList.add('env-open');
+    let opened = false;
+    const close = () => {
+      wrap.classList.add('is-leaving');
+      setTimeout(() => { wrap.remove(); document.documentElement.classList.remove('env-open'); envBusy = false; setTimeout(envShowNext, 800); }, 250);
+    };
+    const open = () => {
+      if(opened) return; opened = true;
+      wrap.classList.add('is-open');
+      const tok = guestAuthToken();
+      if(tok && e.id) fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'envelopeOpened', id: e.id }) }).catch(() => {});
+      const conf = wrap.querySelector('.env-confetti');
+      const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if(!reduce){
+        let h = '';
+        for(let i = 0; i < 28; i++) h += `<i style="left:${Math.round(Math.random() * 100)}%; animation-delay:${(Math.random() * 0.5).toFixed(2)}s; animation-duration:${(1.4 + Math.random()).toFixed(2)}s; transform:rotate(${Math.round(Math.random() * 360)}deg)"></i>`;
+        conf.innerHTML = h;
+      }
+      setTimeout(() => { const c = wrap.querySelector('.env-card'); c.hidden = false; wrap.classList.add('is-read'); const g = wrap.querySelector('.env-go'); if(g) g.focus(); }, reduce ? 0 : 1100);
+    };
+    wrap.querySelector('.env-letter').addEventListener('click', open);
+    wrap.querySelector('.env-arya').addEventListener('click', open);
+    wrap.querySelector('.env-x').addEventListener('click', close);
+    wrap.addEventListener('click', (ev) => { if(ev.target === wrap && opened) close(); });
+    wrap.addEventListener('keydown', (ev) => { if(ev.key === 'Escape') close(); });
+    wrap.querySelector('.env-share').addEventListener('click', async () => {
+      const text = e.kind === 'listing' ? `${e.lead.replace(/ is now$/, '')} is now ${e.label} on Aerva.` : `I'm now ${e.label} on Aerva.`;
+      const url = e.kind === 'listing' && e.href ? location.origin + e.href : location.origin;
+      try{ if(navigator.share){ await navigator.share({ text, url }); return; } }catch(err){ return; }
+      try{ await navigator.clipboard.writeText(text + ' ' + url); const b = wrap.querySelector('.env-share'); b.textContent = 'Copied'; }catch(err){}
+    });
+    setTimeout(() => { const l = wrap.querySelector('.env-letter'); if(l) l.focus(); }, 50);
+  }
+  window.aervaEnvelopes = function(list){
+    (Array.isArray(list) ? list : []).forEach(e => { if(e && e.id && !ENV_QUEUE.some(x => x.id === e.id)) ENV_QUEUE.push(e); });
+    if(ENV_QUEUE.length) setTimeout(envShowNext, 2500);
+  };
+  // The email's "Open your envelope" link: index.html?envelope=<id>. Opened
+  // before or not, the card can be read again from the link.
+  window.aervaEnvelopeFromLink = async function(token){
+    let q; try{ q = new URLSearchParams(location.search); }catch(e){ return; }
+    const id = Number(q.get('envelope')); if(!id || !token) return;
+    try{ q.delete('envelope'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }catch(e){}
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=envelope&id=' + id, { headers: { 'Authorization': 'Bearer ' + token } });
+      const d = r.ok ? await r.json() : null;
+      if(d && d.envelope){ ENV_QUEUE.unshift(d.envelope); setTimeout(envShowNext, 1200); }
+    }catch(e){}
+  };
   window.aervaReviewFromLink = async function(token){
     let q; try{ q = new URLSearchParams(location.search); }catch(e){ return; }
     const orderId = q.get('reviewFor'); if(!orderId || !token) return;
@@ -11603,6 +11793,12 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // replies so a host on a phone can answer in one tap (owner, 24 Nov
       // 2026: "quick replies to guests from a phone"). Tapping fills the box,
       // it never sends by itself.
+      // Before the booking is confirmed or after check-out: no templates
+      // and no ready replies, just the reason (owner, 6 Dec 2026).
+      if(data.locked){
+        row.innerHTML = `<span style="font-size:13px; opacity:0.6; padding:4px 2px;">${escapeMessageHtml(data.why || '')}</span>`;
+        return;
+      }
       const own = data.templates || [];
       const ready = ['Thank you for booking! Looking forward to hosting you.', 'Yes, that works for us.', 'Let me check and get back to you shortly.',
         'I will share directions and check-in details a day before you arrive.', 'Hope you are enjoying the stay! Tell me if you need anything.', 'Thank you for staying with us. Safe travels!'];
@@ -13176,7 +13372,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // Templates belong to a confirmed booking only (owner, 22 Nov 2026).
       // On an inquiry the server sends none and says why — show the host
       // that reason, or an empty strip just looks broken.
-      if(data.locked === 'not_confirmed'){
+      // Also none after check-out (owner, 6 Dec 2026).
+      if(data.locked){
         row.innerHTML = `<span style="font-size:13px; opacity:0.6; padding:4px 2px;">${escapeMessageHtml(data.why || 'Templates can be sent once the booking is confirmed.')}</span>`;
         return;
       }
@@ -14784,25 +14981,25 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
 
     const priceLine = listing.nightly_rate
-      ? `From <strong>${guestPrice(listing.nightly_rate)}</strong>/night`
+      ? `From <strong>${guestPrice(aervaLowestRate(listing))}</strong>/night`
       : 'Price on request';
     const offerLine = formatOffer(listing);
     const promoOfferLine = formatPromotionOffer(listing);
 
     return `
       <div class="listing-modal-content">
-        ${listingStandingHtml(listing, { type: 'stay', subtitle: listing.property_type || '' })}
+        ${listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) })}
         ${listingFactsHtml(listing)}
         ${aervaSpecialHereHtml(listing)}
         <div class="listing-three-col">
-          <div class="listing-col-booking">
+          <div class="listing-col-booking" data-refund="${String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm refunds' : 'Flexible refunds'}">
             <div class="price">${priceLine}</div>
             ${offerLine ? `<div class="offer" style="margin-top:4px;">${offerLine}</div>` : ''}
             ${promoOfferLine ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${promoOfferLine}</div>` : ''}
             ${formatPromotionHint(listing) ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${formatPromotionHint(listing)}</div>` : ''}
             ${listing.free_cancel_offered === true ? '<p class="fc-available" data-free-cancel-line>Free cancellation available at checkout</p>' : ''}
             ${listingTrustHtml(listing)}
-            ${bookStep(1, 'Choose your dates')}
+            ${aervaLayoutPickerHtml(listing)}${bookStep(1, 'Choose your dates')}
             <div id="availabilityCalendar" data-listing-id="${listing.id}">
               <p style="font-size:13px; opacity:0.6;">Loading availability…</p>
             </div>
@@ -15652,12 +15849,15 @@ function aervaAmenityGridHtml(list, opts = {}){
           return;
         }
         if(next < min || next > LG_MAX[type]) return;
-        if(delta > 0 && (type === 'adults' || type === 'children') && listingMaxGuests > 0){
+        const capNow = aervaLayoutOf(listing) ? aervaLayoutMax(listing) : listingMaxGuests;   // the chosen layout's limit
+        if(delta > 0 && (type === 'adults' || type === 'children') && capNow > 0){
           const otherType = type === 'adults' ? 'children' : 'adults';
-          if(next + lgCounts[otherType] > listingMaxGuests){
+          if(next + lgCounts[otherType] > capNow){
             const capNoteEl = container.parentElement.querySelector('#lgCapacityNote');
             if(capNoteEl){
-              capNoteEl.textContent = `${listing.property_name || 'This home'} sleeps up to ${listingMaxGuests} guests. For a larger group, please book an additional stay.`;
+              capNoteEl.textContent = aervaLayoutOf(listing)
+                ? `${aervaLayoutOf(listing).label} sleeps up to ${capNow} guests. For more guests, choose a larger layout above.`
+                : `${listing.property_name || 'This home'} sleeps up to ${capNow} guests. For a larger group, please book an additional stay.`;
               capNoteEl.style.display = 'block';
             }
             return;
@@ -15795,6 +15995,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(typeof renderListingExperiencesPicker === 'function') renderListingExperiencesPicker(listing);
 
     if(!arrival || !departure){
+      window.aervaBarTotal = null;
       summaryEl.style.display = 'none';
       if(actionEl) actionEl.style.display = 'none';
       // No dates chosen: the general "Free cancellation available" line is true again.
@@ -15803,7 +16004,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
 
     const nights = Math.round((new Date(departure) - new Date(arrival)) / (1000 * 60 * 60 * 24));
-    const rate = listing.nightly_rate ? Number(listing.nightly_rate) : 0;
+    const rate = aervaLayoutRate(listing);   // the chosen layout's price, or the whole home's
     if(!rate || nights <= 0){
       summaryEl.style.display = 'none';
       if(actionEl) actionEl.style.display = 'none';
@@ -15890,6 +16091,14 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
 
     const grandTotalInr = total + stayTax.gst + (listing.security_deposit ? Number(listing.security_deposit) : 0) + experienceTotal + experienceGst + experienceFee;
+    // The phone's bottom bar shows this total once dates are chosen (owner, 7 Dec 2026).
+    {
+      const dm = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      const g = counts.adults + counts.children;
+      const lay = aervaLayoutOf(listing);
+      window.aervaBarTotal = { listingId: String(listing.id), price: fmtGuest(grandTotalInr), nights,
+        line: `${lay ? lay.label + ' · ' : ''}${dm(arrival)} – ${dm(departure)} · ${g} guest${g === 1 ? '' : 's'}` };
+    }
     // Payment always actually happens in INR (see the note on fmtGuest) —
     // when showing a converted currency, say so explicitly right here,
     // not just at the final payment button, so there's no surprise later.
@@ -15954,6 +16163,8 @@ function aervaAmenityGridHtml(list, opts = {}){
       stays: [{
         listingId: listing.id, arrival: dates.arrival, departure: dates.departure,
         guests: counts.adults + counts.children, adults: counts.adults,
+        // The smaller layout chosen (api/_pricing.js layoutsOf); none = the whole home.
+        layoutKey: aervaLayoutOf(listing) ? aervaLayoutOf(listing).key : undefined,
         pets: counts.pets, petTypes, serviceAnimals: serviceTypes.map(type => ({ type })),
         youngLitterCount: counts.youngLitter > 0 ? counts.youngLitter : 0,
         selectedAmenities: Object.entries(selectedAmenities).map(([amenityId, datesSet]) => ({ amenityId: Number(amenityId), dates: [...datesSet] })),
@@ -19807,10 +20018,10 @@ function aervaAmenityGridHtml(list, opts = {}){
     // italicized accent word (see .hero-headline em), matching the
     // premium hero treatment; textContent would silently strip that
     // styling out every time the filter switches.
-    document.title = filter === 'experiences' ? 'Aerva Experience — Aerva' : 'Suites — Aerva';
+    document.title = filter === 'experiences' ? 'Aerva Experience — Aerva' : 'Stays — Aerva';
     // The grid's heading names the tab it belongs to.
     const availableHeadingEl = document.getElementById('availableHeading');
-    if(availableHeadingEl) availableHeadingEl.textContent = filter === 'experiences' ? 'Aerva Experience' : 'Suites';
+    if(availableHeadingEl) availableHeadingEl.textContent = filter === 'experiences' ? 'Aerva Experience' : 'Stays';
     if(filter === 'suites'){
       eyebrowEl.textContent = 'Where You Stay';
       headingEl.innerHTML = 'Homes, personally <em>chosen</em>.';
@@ -20094,6 +20305,8 @@ function aervaAmenityGridHtml(list, opts = {}){
           renderNavTierBadge(data.guest.tier);
           showReviewReminder(Number(data.guest.pendingReviews) || 0);
           try{ window.aervaReviewFromLink(token); }catch(e){}
+          try{ window.aervaEnvelopeFromLink(token); }catch(e){}
+          try{ window.aervaEnvelopes((data.guest.envelopes || []).filter(x => String(x.id) !== new URLSearchParams(location.search).get('envelope'))); }catch(e){}
           renderNavNotifications(data.guest.notifications || []);
           showWalletReminder(data.guest.wallet, token);
           const greeting = 'Hi, ' + (aervaFirstName(data.guest.name || data.guest.email || data.guest.phone) || 'there');
@@ -23163,31 +23376,54 @@ function aervaOpenGiftForm(b, opts){
   }
   function sync(){
     var col = window.innerWidth <= 900 ? bookingColumn() : null;
-    var show = false, priceText = '', label = 'Check availability';
+    var show = false, priceText = '', subText = '', label = 'Check dates', ready = false;
     if(col && !otherWindowOpen() && !typing()){
       var r = col.getBoundingClientRect();
       // On screen = the booking steps cover the middle of the screen.
       var onScreen = r.top < window.innerHeight * 0.55 && r.bottom > window.innerHeight * 0.45;
       var price = col.querySelector('.price');
       priceText = price ? (price.innerText || '').replace(/\s+/g, ' ').trim() : '';
+      // "From ₹3,700/night" reads as "₹3,700 a night"; the refund rule under it (owner, 7 Dec 2026).
+      priceText = priceText.replace(/^From\s+/i, '').replace(/\s*\/\s*night$/i, ' a night');
+      subText = col.getAttribute('data-refund') || '';
       var action = col.querySelector('#listingBookingAction, #resortBookingAction');
-      if(action && visible(action)) label = 'Continue booking';
+      var cal = col.querySelector('#availabilityCalendar');
+      var t = window.aervaBarTotal;
+      if(action && visible(action)){
+        label = 'Reserve'; ready = true;
+        if(t && cal && cal.getAttribute('data-listing-id') === t.listingId){
+          priceText = t.price + ' for ' + t.nights + ' night' + (t.nights === 1 ? '' : 's');
+          subText = t.line;
+        }
+      }
       show = !onScreen;
     }
     if(!show){ if(bar) bar.hidden = true; document.body.classList.remove('has-reserve-bar'); return; }
     if(!bar){
       bar = document.createElement('div');
       bar.id = 'reserveBar'; bar.className = 'reserve-bar';
-      bar.innerHTML = '<div class="reserve-bar-price"></div><button type="button" class="btn solid reserve-bar-btn"></button>';
+      bar.innerHTML = '<div class="reserve-bar-price"><div class="rb-main"></div><button type="button" class="rb-sub"></button></div><button type="button" class="btn solid reserve-bar-btn"></button>';
       document.body.appendChild(bar);
-      bar.querySelector('button').addEventListener('click', function(){
+      // Reserve goes to the booking steps; "Check dates" and the dates line go to the calendar.
+      bar.querySelector('.reserve-bar-btn').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
         var act = c.querySelector('#listingBookingAction, #resortBookingAction');
-        (act && visible(act) ? act : c).scrollIntoView({ behavior: 'smooth', block: 'start' });
+        var cal = c.querySelector('#availabilityCalendar');
+        (act && visible(act) ? act : (cal || c)).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      bar.querySelector('.rb-sub').addEventListener('click', function(){
+        var c = bookingColumn(); if(!c) return;
+        var cal = c.querySelector('#availabilityCalendar');
+        (cal || c).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
-    var key = priceText + '|' + label;
-    if(key !== lastKey){ bar.firstChild.textContent = priceText; bar.querySelector('button').textContent = label; lastKey = key; }
+    var key = priceText + '|' + subText + '|' + label;
+    if(key !== lastKey){
+      bar.querySelector('.rb-main').textContent = priceText;
+      var sub = bar.querySelector('.rb-sub');
+      sub.textContent = subText; sub.hidden = !subText; sub.classList.toggle('is-link', ready);
+      bar.querySelector('.reserve-bar-btn').textContent = label; lastKey = key;
+    }
     bar.hidden = false; document.body.classList.add('has-reserve-bar');
   }
   var queued = false;
@@ -23206,3 +23442,16 @@ function supFilesHtml(files){
     : `<a href="${escapeMessageHtml(u)}" target="_blank" rel="noopener">File ${k + 1}</a>`).join(' ') + '</div>';
 }
 
+
+// The score at the top of a stay page jumps to its reviews, further down
+// under the photos and description (owner, 7 Dec 2026: "where to read the
+// property reviews?").
+(function(){
+  function go(el){
+    var root = el.closest('.listing-modal-content, #listingModalBody, #listingFullView, body');
+    var slot = root && root.querySelector('.listing-reviews');
+    if(slot) slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.addEventListener('click', function(e){ var s = e.target.closest && e.target.closest('.ts-score'); if(s) go(s); });
+  document.addEventListener('keydown', function(e){ if(e.key !== 'Enter' && e.key !== ' ') return; var s = e.target.closest && e.target.closest('.ts-score'); if(s){ e.preventDefault(); go(s); } });
+})();

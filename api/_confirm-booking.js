@@ -277,6 +277,14 @@ async function sendHostBookingEmails(sql, stays, experiences, agreementVersion, 
   try {
     rows = await sql`SELECT id, host_email FROM listings WHERE id = ANY(${items.map(i => Number(i.listingId))})`;
   } catch (err) { console.error('host booking email lookup failed:', err.message); return; }
+  // Homes that are also on other sites (they have calendar links in Aerva):
+  // those sites read Aerva's calendar on their own timetable, so the host is
+  // asked to close the dates there now (owner, 7 Dec 2026: double bookings).
+  const elsewhere = {};
+  try {
+    const f = await sql`SELECT listing_id, name FROM calendar_feeds WHERE listing_id = ANY(${items.map(i => Number(i.listingId))})`;
+    f.forEach(x => { (elsewhere[x.listing_id] = elsewhere[x.listing_id] || []).push(String(x.name || 'another site')); });
+  } catch (e) { /* no calendar links table: nothing to add */ }
   const byHost = {};
   items.forEach(i => {
     const r = rows.find(x => Number(x.id) === Number(i.listingId));
@@ -293,6 +301,7 @@ async function sendHostBookingEmails(sql, stays, experiences, agreementVersion, 
             const code = (confirmationCodes || []).find(c => c.item === i.name);
             return `<li><strong>${esc(i.name)}</strong> — ${esc(i.when)} — ${Number(i.guests) || 0} guest(s)${i.pets ? `, ${i.pets} pet(s)` : ''}${i.service ? `, ${i.service} service/support animal(s)` : ''}${code ? `<br><span style="font-size:13px; color:#6b5222;">Confirmation code: <strong>${esc(code.code)}</strong> — the guest shows this at check-in</span>` : ''}${i.freeCancel > 0 ? `<br><span style="font-size:13px; color:#6b5222;">The guest added free cancellation: they may cancel for a full refund until ${esc(i.freeCancelUntil)} (your property’s time). You receive the add-on, ₹${i.freeCancelNet.toLocaleString('en-IN')} after Aerva’s commission, even if they cancel.</span>` : ''}</li>`;
           }).join('')}</ul>
+          ${list.filter(i => i.isStay && elsewhere[i.listingId]).map(i => `<div style="background:#fbecea; border-left:4px solid #a3402f; padding:10px 12px; margin:12px 0;"><strong>Close these dates on your other sites now:</strong> ${esc(i.name)}, ${esc(i.when)}, on ${esc([...new Set(elsewhere[i.listingId])].join(', '))}. Those sites read Aerva's calendar on their own timetable, which can take a few hours, so block the dates there yourself to stop a double booking.</div>`).join('')}
           <p><strong>Your responsibilities for this booking:</strong></p>
           <ul>
             <li>Provide the home or experience as listed, safe and clean.</li>
@@ -410,7 +419,7 @@ async function releasePaymentConfirmation(sql, razorpayOrderId) {
 // captures here — and does NOT capture one approved after its payment
 // window ended: Razorpay then gives it back by itself, with no refund to
 // make (owner, 6 Dec 2026).
-async function checkPayment(razorpay, razorpayOrderId, paymentId, sql) {
+async function checkPayment(razorpay, razorpayOrderId, paymentId, sql, beforeCapture) {
   let payment;
   try {
     payment = await razorpay.payments.fetch(paymentId);
@@ -424,6 +433,15 @@ async function checkPayment(razorpay, razorpayOrderId, paymentId, sql) {
     catch (err) { late = false; }
     if (late) return { ok: false, retry: false, notTaken: true, payment,
       reason: 'The payment was approved after the payment window had ended, so it was not taken.' };
+    // Last look at the dates before the money is taken (owner, 7 Dec 2026:
+    // double bookings with Airbnb / MakeMyTrip between syncs). If the home
+    // was booked elsewhere meanwhile, the payment is simply not captured:
+    // nothing to refund.
+    if (typeof beforeCapture === 'function') {
+      let stop = null;
+      try { stop = await beforeCapture(); } catch (err) { stop = null; }
+      if (stop) return { ok: false, retry: false, notTaken: true, datesTaken: true, payment, reason: stop };
+    }
   }
   if (payment.status === 'authorized') {
     try { payment = await razorpay.payments.capture(paymentId, payment.amount, payment.currency); }
@@ -433,6 +451,27 @@ async function checkPayment(razorpay, razorpayOrderId, paymentId, sql) {
     return { ok: false, retry: payment.status === 'authorized' || payment.status === 'created', reason: `Payment status is ${payment.status}.` };
   }
   return { ok: true, payment };
+}
+
+// Before capture: re-read the home's outside calendars (Airbnb, MakeMyTrip,
+// Booking.com…) if they are over a minute old, then check the dates again.
+// Returns a reason to stop, or null. Plain bookings only (a change or a
+// group payment has its own path). Never stops a payment because a feed
+// could not be read: the old dates stay and the usual checks apply.
+async function datesStillFreeBeforeCapture(sql, razorpay, razorpayOrderId) {
+  const order = await razorpay.orders.fetch(razorpayOrderId);
+  const n = (order && order.notes) || {};
+  if (n.type === 'booking_change' || n.type === 'group_share') return null;
+  let stays = [];
+  if (n.cartId) { const c = await loadCart(sql, String(n.cartId), razorpayOrderId); stays = c && Array.isArray(c.stays) ? c.stays : []; }
+  else if (n.stays) { try { stays = JSON.parse(n.stays); } catch (e) { stays = []; } }
+  const ids = [...new Set(stays.map(x => Number(x.listingId)).filter(Boolean))];
+  if (!ids.length) return null;
+  const { syncStaleFeeds } = require('./_calendar-sync');
+  const { decryptField } = require('./_secure-fields');
+  await syncStaleFeeds(sql, decryptField, { listingIds: ids, maxAgeMinutes: 1, deadlineMs: 4000 });
+  const clashes = await findDateConflicts(sql, stays);
+  return clashes.length ? 'The dates were booked elsewhere while the payment was being made.' : null;
 }
 
 // Is any stay's date range no longer free? Same rules as create-order.js:
@@ -558,6 +597,11 @@ async function insertRow(sql, ctx, row, cancelledReason) {
     RETURNING id
   `;
   const id = inserted[0].id;
+  // A smaller layout of the home (2026-12-07-02-layouts.sql): recorded so a
+  // change of dates is priced for the same layout. Before the update: skipped.
+  if (row.type === 'stay' && it && it.layoutKey) {
+    try { await sql`UPDATE orders SET layout_key = ${String(it.layoutKey)} WHERE id = ${id}`; } catch (e) { /* not migrated */ }
+  }
   // The free cancellation add-on (_pricing.js):
   // columns of migrations/2026-11-10-01-free-cancellation.sql. Only ever non-zero once
   // that update has run (_pricing.js offers nothing before), so this never
@@ -797,20 +841,23 @@ async function processScheduledRefunds(sql, razorpay, { deadlineMs = 4000 } = {}
 // not taken (checkPayment).
 const NOT_TAKEN_TEXT = 'Your payment was approved after the 5-minute payment window had ended, so Aerva did not take it and nothing was booked. '
   + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. You can book again.';
+const DATES_TAKEN_TEXT = 'Sorry, these dates were booked on another site while you were paying, so Aerva did not take your payment and nothing was booked. '
+  + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. Please pick other dates or another home.';
 async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source = 'browser' }) {
   const claim = await claimPaymentConfirmation(sql, razorpayOrderId);
   if (claim === 'duplicate') return { status: 'duplicate' };
   const release = async () => { if (claim === 'claimed') await releasePaymentConfirmation(sql, razorpayOrderId); };
 
   // 1. The payment itself, from Razorpay.
-  const check = await checkPayment(razorpay, razorpayOrderId, razorpayPaymentId, sql);
+  const check = await checkPayment(razorpay, razorpayOrderId, razorpayPaymentId, sql,
+    () => datesStillFreeBeforeCapture(sql, razorpay, razorpayOrderId));
   if (!check.ok && check.notTaken) {
     // Approved too late: not captured, nothing booked, nothing to refund.
     await release();
     try { await releaseHolds(sql, { razorpayOrderId, reason: 'expired' }); } catch (e) { /* already released */ }
     await logAudit(sql, { action: 'booking_payment_not_taken', success: true, actorType: 'system', targetType: 'order', targetId: null,
       metadata: { razorpayOrderId, razorpayPaymentId, reason: check.reason, source } });
-    return { status: 'not_taken', message: NOT_TAKEN_TEXT };
+    return { status: 'not_taken', message: check.datesTaken ? DATES_TAKEN_TEXT : NOT_TAKEN_TEXT };
   }
   if (!check.ok) {
     await release();

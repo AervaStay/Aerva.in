@@ -177,6 +177,8 @@ async function pricePart(sql, o, part, { first, amenities }) {
   const s = {
     listingId: part.listingId, roomId: part.roomId || null, arrival: part.arrival, departure: part.departure,
     guests: Number(o.guests), adults: Number(o.guests),
+    // The same home keeps the layout it was booked as; another home is booked whole.
+    layoutKey: Number(part.listingId) === Number(o.listing_id) ? (o.layout_key || null) : null,
     // Already under way: arrival keeps its day (and a move tonight is the host's call, not the same-day cut-off).
     keepArrival: o.started && part.arrival <= o.todayStr,
     pets, petTypes: pets ? petTypes : [],

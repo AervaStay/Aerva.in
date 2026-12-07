@@ -656,7 +656,7 @@ module.exports = async (req, res) => {
     // included stays are added, so their homes are refreshed too; not for a
     // quote, which must answer quickly.
     const stayListingIds = [...new Set(safeStays.map(x => Number(x && x.listingId)).filter(n => n > 0))];
-    if (!quoteOnly && stayListingIds.length) await syncStaleFeeds(sql, decryptField, { listingIds: stayListingIds, maxAgeMinutes: 15, deadlineMs: 6000 });
+    if (!quoteOnly && stayListingIds.length) await syncStaleFeeds(sql, decryptField, { listingIds: stayListingIds, maxAgeMinutes: 2, deadlineMs: 6000 });   // 2 min (was 15): owner, 7 Dec 2026
 
     let grandSubtotal = 0;
     let grandDiscount = 0;

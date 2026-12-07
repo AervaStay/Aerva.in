@@ -31,6 +31,25 @@ const DEFAULT_PLAN = {
 
 // What a founder has to have in place. Grouped; each can be ticked off.
 // "Check with your CA / lawyer" where the rule depends on facts only they can confirm.
+// Added 7 Dec 2026 (owner: "do all open items"). Also added once to a
+// checklist that was saved before it existed (see withNewItems), and never
+// again if the owner removes it.
+const EMAIL_ITEM = 'Company email on aerva.in: Zoho Mail Free (up to 5 mailboxes) or Cloudflare forwarding; role addresses support@, hosts@, accounts@; MX, SPF and DKIM records in GoDaddy DNS';
+const NEW_ITEMS = [{ key: 'email-2026-12-07', group: 'Company & legal', text: EMAIL_ITEM }];
+function withNewItems(c) {
+  const seeded = Array.isArray(c.seeded) ? c.seeded.slice() : [];
+  NEW_ITEMS.forEach(n => {
+    if (seeded.includes(n.key)) return;
+    seeded.push(n.key);
+    const has = c.groups.some(g => (g.items || []).some(i => String(i.text || '') === n.text));
+    if (has) return;
+    let g = c.groups.find(x => x.group === n.group);
+    if (!g) { g = { group: n.group, items: [] }; c.groups.unshift(g); }
+    g.items.push({ text: n.text, done: false, owner: '', due: '' });
+  });
+  c.seeded = seeded;
+  return c;
+}
 const DEFAULT_CHECKLIST = [
   { group: 'Company & legal', items: [
     'Incorporate Aerva Studio LLP (FiLLiP) and sign the LLP agreement',
@@ -43,7 +62,8 @@ const DEFAULT_CHECKLIST = [
     'Startup India (DPIIT) recognition',
     'Lawyer review of Terms, Privacy Policy, host and guest agreements',
     'DPDP Act: consent, data requests, breach plan, Grievance Officer named',
-    'Transfer the GitHub repository and domains to the LLP'
+    'Transfer the GitHub repository and domains to the LLP',
+    EMAIL_ITEM
   ] },
   { group: 'Money & tax', items: [
     'CA on a monthly retainer: books, GST returns, TDS (194-O on host payouts), ROC filings',
@@ -361,7 +381,7 @@ async function load(sql) {
   return {
     // Aerva's live rates (Admin → Rates) unless the plan saved its own.
     plan: Object.assign({}, DEFAULT_PLAN, act.rates || {}, plan || {}),
-    checklist: checklist && Array.isArray(checklist.groups) ? checklist : { groups: DEFAULT_CHECKLIST.map(g => ({ group: g.group, items: g.items.map(t => ({ text: t, done: false, owner: '', due: '' })) })) },
+    checklist: withNewItems(checklist && Array.isArray(checklist.groups) ? checklist : { groups: DEFAULT_CHECKLIST.map(g => ({ group: g.group, items: g.items.map(t => ({ text: t, done: false, owner: '', due: '' })) })) }),
     structure: Array.isArray(structure) ? structure : DEFAULT_STRUCTURE,
     costs: costs && Array.isArray(costs.lines) ? costs : DEFAULT_COSTS,
     growth: growth && Array.isArray(growth.cities) ? Object.assign({}, DEFAULT_GROWTH, growth) : DEFAULT_GROWTH,

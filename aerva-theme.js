@@ -139,10 +139,23 @@
     h = (h * 60 + 360) % 360;
     return h < 18 || h > 330 || (h >= 75 && h <= 175) || (h >= 185 && h <= 285);
   }
+  // SPEED (7 Dec 2026, "slim the first visit"): only what is on the page is
+  // looked at. A part that is hidden (display:none: the booking, profile and
+  // listing views, closed windows) is skipped with everything inside it; it
+  // is looked at when it is shown, because showing it changes a class, a
+  // style or `hidden`, which the observer below reports. This was the
+  // single slowest step of opening the home page: about 2,750 elements read
+  // one by one, of which about 270 are on screen.
   function markText(top) {
     if (!top || top.nodeType !== 1) return;
-    var els = [top], all = top.getElementsByTagName('*');
-    for (var i = 0; i < all.length; i++) els.push(all[i]);
+    // 0. what is on the page (display does not depend on the marks)
+    var els = [], stack = [top], i;
+    while (stack.length) {
+      var n = stack.pop();
+      if (!SKIP_TAGS[n.tagName] && getComputedStyle(n).display === 'none') continue;
+      els.push(n);
+      for (var k = n.children.length - 1; k >= 0; k--) stack.push(n.children[k]);
+    }
     // 1. clear
     for (i = 0; i < els.length; i++) { els[i].removeAttribute(TX); els[i].removeAttribute(TB); }
     // 2. read
@@ -215,6 +228,14 @@
       var start = function () {
         if (!observer) return;
         observer.observe(document.body || root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open', 'disabled'] });
+        // Parts shown by a class on <html> or by the screen size (phone /
+        // computer layouts) are looked at again too, now that hidden parts
+        // are skipped until shown.
+        try {
+          new MutationObserver(function () { queue(document.body, true); }).observe(root, { attributes: true, attributeFilter: ['class'] });
+          var rt = null;
+          window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { queue(document.body, true); }, 400); });
+        } catch (e) {}
         queue(document.body, true);
       };
       if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);

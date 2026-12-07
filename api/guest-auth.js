@@ -759,8 +759,10 @@ module.exports = async (req, res) => {
       let tourSeen = false;
       try { tourSeen = !!((await sql`SELECT tour_seen_at FROM guests WHERE id = ${guest.id}`)[0] || {}).tour_seen_at; }
       catch (err) { /* column not there yet */ }
+      // Arya's envelopes: a standing that went up, not opened yet (owner, 7 Dec 2026).
+      const envelopes = await require('./_celebrations').waitingFor(sql, guest.id);
       return res.status(200).json({ guest: { ...safeGuest(guest), profile_photo_url: guest.profile_photo_url || null,
-        hasActiveListing, isCohost, hasBookings, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting, tourSeen } });
+        hasActiveListing, isCohost, hasBookings, tier, pendingReviews, notifications, wallet, profilePrompt, giftWaiting, tourSeen, envelopes } });
     } catch (err) {
       console.error('guest-auth (GET) error:', err);
       return res.status(500).json({ error: 'Could not verify your session.' });

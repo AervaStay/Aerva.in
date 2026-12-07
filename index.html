@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="aerva-theme.js?v=2026-11-23h"></script>
+<script src="aerva-theme.js?v=2026-12-07a"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Aerva — Stay Elegant</title>
 <meta name="description" content="Hand-picked villas, apartments and boutique homes across India, each personally reviewed by Aerva. Book stays and local experiences with honest reviews and clear prices.">
@@ -114,12 +114,13 @@
      Nominatim's free API doesn't return a result), to avoid Google Maps
      API costs on the parts that have a working free alternative. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<!-- defer (7 Dec 2026): the map is drawn by aerva.min.js, which runs after it; the page no longer waits for it to paint. -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="aerva.css?v=2026-12-06k">
+<link rel="stylesheet" href="aerva.css?v=2026-12-07h">
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 </head>
 <body class="showing-hero">
@@ -144,7 +145,7 @@
       </a>
       <a href="index.html?view=suites" class="category-item active" id="catSuites">
         <svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/></svg>
-        Suites
+        Stays
       </a>
       <a href="index.html?view=experiences" class="category-item" id="catExperience">
         <svg viewBox="0 0 24 24"><path d="M12 3a5 5 0 0 1 5 5c0 3-2 5-5 8-3-3-5-5-5-8a5 5 0 0 1 5-5z"/><path d="M9 20h6M10 16l-1 4M14 16l1 4"/></svg>
@@ -589,7 +590,7 @@
 
   <div class="wrap" id="availableSectionWrap">
     <div class="browse-row-head">
-      <h3 id="availableHeading">Suites</h3>
+      <h3 id="availableHeading">Stays</h3>
     </div>
     <!-- Deliberately NOT .reveal: the grid used to start at opacity:0 and
          wait for an IntersectionObserver to fade it in, so any time that
@@ -1894,7 +1895,7 @@
       <div class="foot-col">
         <h4>Explore</h4>
         <ul>
-          <li><a href="index.html?view=suites">Suites</a></li>
+          <li><a href="index.html?view=suites">Stays</a></li>
           <li><a href="index.html?view=experiences">Aerva Experience</a></li>
           <li><a href="/stays-in/">Places to stay</a></li>
           <li><a href="/getaways-from/">Weekend getaways</a></li>
@@ -1933,7 +1934,7 @@
   </div>
 </footer>
 
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
 <script src="aerva-photo-location.js?v=2026-11-07a" defer></script>
 <script src="aerva-policies.js?v=2026-12-06a" defer></script>
@@ -1943,7 +1944,7 @@
 <script src="aerva-bank-fields.js?v=2026-10-13a" defer></script>
 <script src="aerva-special.js?v=2026-11-10a" defer></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w" defer></script>
-<script src="aerva.min.js?v=2026-12-06k" defer></script>
+<script src="aerva.min.js?v=2026-12-07g" defer></script>
 
 </body>
 </html>

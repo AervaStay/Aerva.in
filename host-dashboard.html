@@ -851,6 +851,7 @@
   .ht-head span{ color:#3d342a; }
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="aerva-places.js?v=2026-12-07c"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500&family=Jost:wght@400;500&display=swap" rel="stylesheet">
@@ -1911,14 +1912,10 @@
 
   window.initGoogleMaps = function(){
     const searchInput = document.getElementById('expLocationSearch');
-    if(!searchInput || !window.google || !window.google.maps || !window.google.maps.places) return;
-    const autocomplete = new google.maps.places.Autocomplete(searchInput, {
-      fields: ['geometry', 'formatted_address', 'address_components'],
-      types: ['geocode', 'establishment']
-    });
-    autocomplete.addListener('place_changed', function(){
-      applyExpLocationResult(autocomplete.getPlace());
-    });
+    if(!searchInput || !window.google || !window.google.maps) return;
+    // Google's newer Places API, with the old widget as a fallback
+    // (aerva-places.js; owner, 7 Dec 2026).
+    if(window.AervaPlaces) window.AervaPlaces.attach(searchInput, function(place){ applyExpLocationResult(place); });
   };
 
   // "Which property hosts the stay" only matters — and only shows — once

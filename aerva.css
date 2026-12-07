@@ -4975,7 +4975,7 @@ header nav.wrap{ max-width:min(1440px, calc(100vw - 48px)); }
 .lg-cal .calendar-day{ font-size:16px; font-weight:500; min-height:48px; height:48px; display:flex; align-items:center; justify-content:center; color:#1c1a17; border-radius:10px; }
 .lg-cal .calendar-day.disabled{ opacity:1; color:#a39888; font-weight:400; }
 .lg-cal .calendar-day.is-booked{ text-decoration:line-through; text-decoration-color:#b9ad9c; background:#f6f2ec; }
-.lg-cal .calendar-day.selected-start, .lg-cal .calendar-day.selected-end{ border-radius:50%; width:48px; justify-self:center; }
+.lg-cal .calendar-day.selected-start, .lg-cal .calendar-day.selected-end{ border-radius:50%; width:48px; justify-self:center; color:#fff; }   /* white number on the dark circle (7 Dec 2026: the number was hidden) */
 .lg-cal .cal-nav{ width:38px; height:38px; font-size:18px; }
 @media (max-width:600px){ .lg-cal .calendar-day{ height:44px; min-height:44px; font-size:15.5px; } .calendar-month-panel.lg-cal{ max-width:none; } }
 /* Nearby places: notes were 11.5–13px at 60–70% (owner: "hard to read"). */
@@ -5372,3 +5372,68 @@ body:has(.payout-overlay) .guide-btn, body:has(.payout-overlay) #guidesPocketHin
 
 /* Arya on the Experience tab: one experience and a line that sells it (owner, 6 Dec 2026). */
 .guide-bubble .guide-catch{ font-family:'Bodoni Moda', Georgia, serif; font-style:italic; font-size:16px; line-height:1.4; margin:6px 0 8px; color:#1c1a17; }
+
+/* 7 Dec 2026: stay page bottom bar, date sheet and badges */
+.reserve-bar-price .rb-main{ font-size:15px; font-weight:500; }
+.reserve-bar-price .rb-sub{ display:block; background:none; border:0; padding:0; margin-top:2px; font:inherit; font-size:12.5px; font-weight:400; color:var(--ink); opacity:0.65; text-align:left; cursor:pointer; }
+.reserve-bar-price .rb-sub.is-link{ text-decoration:underline; text-underline-offset:2px; }
+.reserve-bar-price .rb-sub[hidden]{ display:none; }
+.ap-cost{ display:flex; justify-content:space-between; font-size:13.5px; opacity:0.75; margin:8px 0 10px; }
+.ap-fees{ font-size:12px; opacity:0.6; text-align:center; margin-top:6px; }
+.ts-badges .ts-badge-type-stay, .ts-badges .ts-badge-type-experience{ background:transparent; color:var(--ink); box-shadow:inset 0 0 0 1px currentColor; }
+.ts-badges .ts-badge-tier{ background:var(--ink); color:var(--cream); }
+.ts-score{ cursor:pointer; }
+.ts-score .ts-score-count{ text-decoration:underline; text-underline-offset:2px; }
+.suite-catch{ font-family:'Bodoni Moda', 'Bodoni 72', Didot, serif; font-style:italic; font-size:14.5px; line-height:1.4; opacity:0.8; margin:2px 0 6px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+
+/* ---- Arya's envelope (7 Dec 2026) ---- */
+html.env-open{ overflow:hidden; }
+.env-overlay{ position:fixed; inset:0; z-index:1300; background:rgba(28,26,23,0.55); display:flex; align-items:center; justify-content:center; padding:16px; animation:envFade .3s ease; }
+.env-overlay.is-leaving{ opacity:0; transition:opacity .25s; }
+@keyframes envFade{ from{ opacity:0; } to{ opacity:1; } }
+.env-stage{ position:relative; width:min(420px, 100%); background:#f6f1ea; border-radius:18px; padding:26px 20px 22px; text-align:center; overflow:hidden; color:#1c1a17; }
+.env-x{ position:absolute; top:10px; right:12px; width:36px; height:36px; border-radius:50%; border:0; background:rgba(28,26,23,0.08); font-size:22px; line-height:1; cursor:pointer; color:#1c1a17; }
+.env-scene{ display:flex; align-items:flex-end; justify-content:center; gap:10px; min-height:150px; }
+.env-arya{ width:110px; cursor:pointer; animation:envWalk .9s ease-out; }
+@keyframes envWalk{ from{ transform:translateX(-60px); opacity:0; } to{ transform:none; opacity:1; } }
+.env-letter{ position:relative; width:170px; height:112px; border:0; padding:0; background:none; cursor:pointer; animation:envFloat 2.6s ease-in-out infinite; }
+@keyframes envFloat{ 0%,100%{ transform:translateY(0) rotate(-2deg); } 50%{ transform:translateY(-6px) rotate(2deg); } }
+.env-body{ position:absolute; inset:0; background:#efe3cf; border:1.5px solid #b08d57; border-radius:8px; z-index:2; }
+.env-body::after{ content:''; position:absolute; left:0; right:0; bottom:0; height:62%; background:linear-gradient(to top right, transparent 49.5%, #c9ad80 50%, transparent 51%) left/50% 100% no-repeat, linear-gradient(to top left, transparent 49.5%, #c9ad80 50%, transparent 51%) right/50% 100% no-repeat; }
+.env-flap{ position:absolute; left:0; right:0; top:0; height:60%; background:#e5d4b8; border:1.5px solid #b08d57; border-bottom:0; clip-path:polygon(0 0, 100% 0, 50% 100%); transform-origin:top center; z-index:3; transition:transform .6s ease; }
+.env-seal{ position:absolute; left:50%; top:46%; width:34px; height:34px; margin-left:-17px; border-radius:50%; background:#8a2b25; color:#f4e6c8; font-family:'Bodoni Moda', Georgia, serif; font-size:16px; line-height:34px; z-index:4; box-shadow:0 2px 0 rgba(0,0,0,0.15); animation:envSeal 1.8s ease-in-out infinite; transition:opacity .3s; }
+@keyframes envSeal{ 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.08); } }
+.env-card-peek{ position:absolute; left:12px; right:12px; top:10px; height:80px; background:#fffdf8; border:1px solid #d9cbb3; border-radius:4px; z-index:1; transition:transform .7s ease .35s; }
+.env-overlay.is-open .env-letter{ animation:none; }
+.env-overlay.is-open .env-seal{ opacity:0; }
+.env-overlay.is-open .env-flap{ transform:rotateX(180deg); z-index:0; }
+.env-overlay.is-open .env-card-peek{ transform:translateY(-70px); }
+.env-overlay.is-read .env-scene, .env-overlay.is-read .env-say{ display:none; }
+.env-say{ font-family:'Bodoni Moda', Georgia, serif; font-style:italic; font-size:17px; margin:14px 0 4px; color:#5c4a38; }
+.env-card{ background:#fffdf8; border:1px solid #d9cbb3; border-radius:10px; padding:22px 18px 18px; animation:envRise .5s ease; }
+@keyframes envRise{ from{ transform:translateY(30px); opacity:0; } to{ transform:none; opacity:1; } }
+.env-date{ font-size:11px; letter-spacing:0.18em; color:#8a6c39; }
+.env-hello{ font-family:'Bodoni Moda', Georgia, serif; font-size:26px; line-height:1.2; margin:10px 0 4px; }
+.env-lead{ font-family:'Bodoni Moda', Georgia, serif; font-style:italic; font-size:16px; color:#5c4a38; }
+.env-badge{ display:inline-block; margin:12px 0; background:#1c1a17; color:#f4ebe3; font-size:12px; letter-spacing:0.14em; padding:6px 16px; border-radius:999px; }
+.env-text{ font-family:'Bodoni Moda', Georgia, serif; font-size:15px; line-height:1.6; color:#3d342b; margin:4px 0 0; }
+.env-thanks{ font-family:'Bodoni Moda', Georgia, serif; font-style:italic; font-size:14.5px; color:#5c4a38; margin:10px 0 0; }
+.env-actions{ display:flex; gap:10px; justify-content:center; margin-top:16px; flex-wrap:wrap; }
+.env-actions .btn{ min-height:44px; padding:0 18px; display:inline-flex; align-items:center; text-decoration:none; }
+.env-confetti{ position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+.env-confetti i{ position:absolute; top:-12px; width:7px; height:11px; background:#b08d57; border-radius:2px; opacity:0; animation-name:envDrop; animation-timing-function:ease-in; animation-fill-mode:forwards; }
+.env-confetti i:nth-child(3n){ background:#8a2b25; } .env-confetti i:nth-child(4n){ background:#d9c39a; }
+@keyframes envDrop{ 0%{ opacity:1; transform:translateY(0) rotate(0); } 100%{ opacity:0; transform:translateY(520px) rotate(540deg); } }
+@media (prefers-reduced-motion: reduce){ .env-arya, .env-letter, .env-seal, .env-card{ animation:none; } .env-flap, .env-card-peek{ transition:none; } }
+
+/* ---- One home, several layouts (7 Dec 2026) ---- */
+.layout-pick{ margin:14px 0 6px; }
+.layout-pick-title{ font-size:12px; letter-spacing:0.14em; text-transform:uppercase; opacity:0.7; margin-bottom:8px; }
+.layout-opts{ display:flex; flex-direction:column; gap:8px; }
+.layout-opt{ display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; background:#fff; border:1px solid #d9cfbf; border-radius:12px; padding:11px 14px; cursor:pointer; font:inherit; color:var(--ink); min-height:52px; }
+.layout-opt b{ display:block; font-weight:500; font-size:15px; }
+.layout-opt small{ display:block; font-size:12.5px; opacity:0.65; margin-top:2px; }
+.layout-opt .layout-price{ text-align:right; font-weight:500; white-space:nowrap; }
+.layout-opt.is-on{ border:2px solid var(--ink); padding:10px 13px; }
+.layout-opt:focus-visible{ outline:2px solid var(--gold-deep, #8a6c39); outline-offset:2px; }
+.layout-warn{ font-size:12.5px; color:#a3402f; margin:8px 0 0; }

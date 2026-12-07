@@ -47,7 +47,7 @@ async function recordTierChange(sql, { subjectType, subjectId, tier, score = nul
         (${subjectType}, ${subjectId}, ${key}, ${label}, ${isFirstSight ? null : previous},
          ${score}, ${reviewCount}, ${metric}, ${cutoffs ? JSON.stringify(cutoffs) : null})
     `;
-    return { changed: true, from: isFirstSight ? null : previous, to: key };
+    return { changed: true, from: isFirstSight ? null : previous, to: key, firstSight: isFirstSight };
   } catch (err) {
     console.error('recordTierChange failed (non-fatal):', subjectType, subjectId, err);
     return { changed: false, error: true };

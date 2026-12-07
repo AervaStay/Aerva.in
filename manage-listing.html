@@ -8,6 +8,7 @@
 <script src="aerva-env.js?v=2026-10-09b"></script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23f4ebe3'/><text x='50' y='68' font-family='Georgia,serif' font-size='60' text-anchor='middle' fill='%23A9885A'>A</text></svg>">
 <meta name="robots" content="noindex, nofollow">
+<script src="aerva-places.js?v=2026-12-07c"></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
 <style>
   body{font-family:'Jost', sans-serif; background:#ffffff; color:#1c1a17; margin:0; padding:40px 20px; -webkit-font-smoothing:antialiased;}
@@ -470,6 +471,21 @@
           </div>
         </div>
         <p id="extraGuestExample" aria-live="polite" style="font-size:12.5px; opacity:0.75; margin:-4px 0 12px;"></p>
+      </div>
+
+      <!-- One home, several layouts (owner, 7 Dec 2026): a 3-bedroom home can
+           also be booked as 1 or 2 bedrooms, each with its own price and guest
+           limit. One calendar: any booking closes the whole home. -->
+      <div id="layoutsField" style="border:1px solid #e6dccb; border-radius:10px; padding:14px 16px; margin-bottom:18px; display:none;">
+        <label style="display:flex; gap:10px; align-items:center; font-size:15px; font-weight:500; cursor:pointer; text-transform:none; letter-spacing:0;">
+          <input type="checkbox" id="layoutsOn" style="width:18px; height:18px; margin:0;"> Guests can book part of this home
+        </label>
+        <p style="font-size:12.5px; opacity:0.65; margin:6px 0 10px;">For example, your 3-bedroom home also booked as 1 bedroom or 2 bedrooms. The rooms not booked stay locked, and any booking closes the home for those dates. The whole home keeps your nightly rate and guest limit above.</p>
+        <div id="layoutsRows" hidden>
+          <div style="display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:8px; font-size:12.5px; opacity:0.7; margin-bottom:4px;"><span>Bedrooms</span><span>Sleeps up to</span><span>Price a night (₹)</span></div>
+          <div id="layoutsList"></div>
+          <p id="layoutsWhole" style="font-size:12.5px; opacity:0.75; margin:8px 0 0;"></p>
+        </div>
       </div>
 
       <div class="form-row" id="discountFieldsRow">
@@ -996,17 +1012,50 @@
 
   window.initGoogleMaps = function(){
     const searchInput = document.getElementById('listLocationSearch');
-    if(!searchInput || !window.google || !window.google.maps || !window.google.maps.places) return;
-
-    const autocomplete = new google.maps.places.Autocomplete(searchInput, {
-      fields: ['geometry', 'formatted_address', 'address_components'],
-      types: ['geocode', 'establishment']
-    });
-
-    autocomplete.addListener('place_changed', function(){
-      applyLocationResult(autocomplete.getPlace(), { skipSearchBoxUpdate: true });
-    });
+    if(!searchInput || !window.google || !window.google.maps) return;
+    // Google's newer Places API, with the old widget as a fallback
+    // (aerva-places.js; owner, 7 Dec 2026).
+    if(window.AervaPlaces) window.AervaPlaces.attach(searchInput, function(place){ applyLocationResult(place, { skipSearchBoxUpdate: true }); });
   };
+  // ---- Layouts: one home booked as fewer bedrooms (owner, 7 Dec 2026) ----
+  // One row per smaller layout (1 … bedrooms−1). Rows left empty are not offered.
+  let layoutsWholeBeds = 0;
+  function layoutsDraw(saved){
+    const list = document.getElementById('layoutsList');
+    const by = {}; (saved || []).forEach(x => { by[Number(x.bedrooms)] = x; });
+    let html = '';
+    for(let b = 1; b < layoutsWholeBeds; b++){
+      const x = by[b] || {};
+      html += `<div class="layout-row" data-beds="${b}" style="display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:8px; align-items:center; margin-bottom:8px;">
+        <span style="font-size:14px;">${b === 1 ? '1 bedroom' : b + ' bedrooms'}</span>
+        <input type="number" min="1" step="1" inputmode="numeric" class="layout-guests" aria-label="${b} bedroom layout: sleeps up to" placeholder="e.g. ${b * 2}" value="${x.maxGuests || ''}">
+        <input type="number" min="100" step="1" inputmode="numeric" class="layout-rate" aria-label="${b} bedroom layout: price a night in rupees" placeholder="Not offered" value="${x.rate || ''}">
+      </div>`;
+    }
+    list.innerHTML = html;
+  }
+  function layoutsLoad(l){
+    const box = document.getElementById('layoutsField');
+    layoutsWholeBeds = Number(l.bedrooms) || 0;
+    const show = l.listing_type !== 'experience' && l.property_type !== 'Resort' && layoutsWholeBeds >= 2;
+    box.style.display = show ? '' : 'none';
+    if(!show) return;
+    let raw = l.layouts; if(typeof raw === 'string'){ try{ raw = JSON.parse(raw); }catch(e){ raw = null; } }
+    const items = raw && Array.isArray(raw.items) ? raw.items : [];
+    const on = !!(raw && raw.enabled && items.length);
+    document.getElementById('layoutsOn').checked = on;
+    document.getElementById('layoutsRows').hidden = !on;
+    layoutsDraw(items);
+    document.getElementById('layoutsWhole').textContent = `Whole home (${layoutsWholeBeds} bedrooms): your nightly rate and guest limit above.`;
+  }
+  function layoutsGet(){
+    if(!document.getElementById('layoutsOn').checked) return { enabled: false, items: [] };
+    const items = [...document.querySelectorAll('#layoutsList .layout-row')].map(r => ({
+      bedrooms: Number(r.dataset.beds), maxGuests: Number(r.querySelector('.layout-guests').value) || 0, rate: Number(r.querySelector('.layout-rate').value) || 0
+    })).filter(x => x.rate > 0 || x.maxGuests > 0);
+    return { enabled: items.length > 0, items };
+  }
+  document.getElementById('layoutsOn').addEventListener('change', (e) => { document.getElementById('layoutsRows').hidden = !e.target.checked; });
   const MAX_LISTING_PHOTOS = 20;
 
   // Pet policy detail fields only make sense once "Yes" is picked —
@@ -2184,6 +2233,7 @@
       document.getElementById('includedGuests').value = l.included_guests != null ? String(l.included_guests) : '2';
       document.getElementById('extraGuestFee').value = l.extra_guest_fee != null ? String(l.extra_guest_fee) : '1500';
       document.getElementById('extraGuestField').style.display = (l.listing_type === 'experience' || l.property_type === 'Resort') ? 'none' : '';
+      try{ layoutsLoad(l); }catch(e){ console.error('layouts', e); }
       syncExtraGuestExample();
       // Stays only: an experience has its own page for its details.
       if(window.AervaSpecial && l.listing_type !== 'experience'){
@@ -2444,6 +2494,7 @@
           freeCancelOffered: document.getElementById('freeCancelOffered').checked,
           freeCancelFee: document.getElementById('freeCancelFee').value.trim() === '' ? null : Number(document.getElementById('freeCancelFee').value),
           sameDayUntil: Number(document.getElementById('sameDayUntil').value) || 24,
+          ...(document.getElementById('layoutsField').style.display === 'none' ? {} : { layouts: layoutsGet() }),
           petFriendly: petFriendlyYes.checked ? true : (petFriendlyNo.checked ? false : null),
           maxPetsAllowed: petFriendlyYes.checked ? document.getElementById('maxPetsAllowed').value : '',
           allowedPetTypes: petFriendlyYes.checked ? Array.from(document.querySelectorAll('input[name="petType"]:checked')).map(cb => cb.value) : [],
