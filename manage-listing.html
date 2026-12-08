@@ -446,6 +446,7 @@
       <div class="field" id="nightlyRateField">
         <label for="nightlyRate"><span id="nightlyRateLabel">Nightly Rate (₹)</span></label>
         <input id="nightlyRate" type="number" min="1" required>
+        <p class="price-history-note" id="guestSeesNote" hidden></p>
         <p class="price-history-note">Every change here is recorded, so you can always see your rate history. A very large drop, a very low price or a discount above half waits for Aerva's approval before guests see it.</p>
         <div id="pendingPriceNote" class="price-pending-note" hidden></div>
       </div>
@@ -2141,6 +2142,22 @@
       }
       const data = await res.json();
       const l = data.listing;
+      // What guests see (all-in prices, owner, 8 Dec 2026): the host's price
+      // plus Aerva's guest service fee, which is what every card shows.
+      (function(){
+        const r = Number(data.guestFeeRate), inp = document.getElementById('nightlyRate'), el = document.getElementById('guestSeesNote');
+        if(!inp || !el || !(r > 0)) return;
+        const draw = () => {
+          const v = Number(inp.value);
+          const lab = (document.getElementById('nightlyRateLabel') || {}).textContent || '';
+          const sym = (lab.match(/\(([^)]+)\)/) || [])[1] || '₹';
+          el.hidden = !(v > 0);
+          if(v > 0) el.textContent = `Guests see ${sym}${Math.round(v * (1 + r / 100)).toLocaleString('en-IN')} a night: your price plus Aerva's ${r}% guest service fee, shown as one price. GST is added at checkout. Your payout is worked out from your own price.`;
+        };
+        inp.addEventListener('input', draw);
+        const cur = document.getElementById('pricingCurrency'); if(cur) cur.addEventListener('change', () => setTimeout(draw, 50));
+        setTimeout(draw, 0); setTimeout(draw, 800);
+      })();
       // Unusual price changes waiting for Aerva's approval (_price-review.js).
       (function(){
         const el = document.getElementById('pendingPriceNote');

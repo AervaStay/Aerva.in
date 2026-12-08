@@ -249,7 +249,29 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   const GUEST_SERVICE_FEE_RATE = 5;
   // The rate in force for a listing's property type, sent with each listing
   // (get-listings.js, from Admin → Commission settings); 5% if missing.
-  const guestFeeRateOf = (l) => (l && l.guest_fee_rate != null && isFinite(Number(l.guest_fee_rate))) ? Number(l.guest_fee_rate) : GUEST_SERVICE_FEE_RATE;
+  const guestFeeRateOf = (l) => {
+    if(l && l.guest_fee_rate != null && isFinite(Number(l.guest_fee_rate))) return Number(l.guest_fee_rate);
+    // Not sent with this object (a mini card, a resort room): the home's own
+    // rate when it is loaded, else the rate most homes carry.
+    const own = l && l.id != null && typeof listingsById !== 'undefined' && listingsById[l.id];
+    if(own && own.guest_fee_rate != null && isFinite(Number(own.guest_fee_rate))) return Number(own.guest_fee_rate);
+    const any = (typeof approvedListings !== 'undefined' ? approvedListings : []).find(x => x && x.guest_fee_rate != null && isFinite(Number(x.guest_fee_rate)));
+    return any ? Number(any.guest_fee_rate) : GUEST_SERVICE_FEE_RATE;
+  };
+  // ALL-IN PRICES (owner, 8 Dec 2026: "the price you see is the price you
+  // pay"). Every price a guest sees while browsing includes Aerva's guest
+  // service fee: the host's ₹5,000 at 8% shows as ₹5,400. Only GST is added
+  // on top, and the checkout total includes it. The fee is still listed on
+  // its own in the checkout breakdown, the invoice and My Bookings. The
+  // host's own screens keep the host's price. Display only: what is charged
+  // is decided by api/_pricing.js, and is the same amount as before.
+  function gx(l, amount){
+    const a = Number(amount);
+    if(!a) return 0;
+    return Math.round(a * (1 + guestFeeRateOf(l) / 100));
+  }
+  // The all-in price a night (or per person / group, for an experience).
+  function gRate(l, rate){ return gx(l, rate == null ? (l && (l.nightly_rate || l.price)) : rate); }
 
   // Populated once approved listings are fetched (see initSite() near the
   // bottom of this script) — the Suites section is built from this real
@@ -4258,7 +4280,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // Plain wording: "10% off when you stay 7 nights or more".
     const n = Number(listing.discount_min_nights) || 0;
     const minNightsNote = n > 1 ? ` when you stay ${n} nights or more` : '';
-    const amount = listing.discount_type === 'percentage' ? `${percent}%` : fmtGuest(rupees);
+    const amount = listing.discount_type === 'percentage' ? `${percent}%` : fmtGuest(gx(listing, rupees));
     return `${amount} off${minNightsNote}`;
   }
 
@@ -4326,7 +4348,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }
     // The figure only. The promotion's name and its conditions are shown in
     // the detail view and under the price, where there is room for them.
-    return promo.discountType === 'percentage' ? `${Number(promo.discountValue)}% off` : `${fmtGuest(Number(promo.discountValue))} off`;
+    return promo.discountType === 'percentage' ? `${Number(promo.discountValue)}% off` : `${fmtGuest(gx(listing, Number(promo.discountValue)))} off`;
   }
 
   // Detail-view counterpart of the "Offer" card badge: the listing runs
@@ -4357,7 +4379,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }
     const n = Number(promo.minNights) || 0;
     const minNightsNote = n > 1 ? ` when you stay ${n} nights or more` : '';
-    const amount = promo.discountType === 'percentage' ? `${percent}%` : fmtGuest(rupees);
+    const amount = promo.discountType === 'percentage' ? `${percent}%` : fmtGuest(gx(listing, rupees));
     // Shown as HTML: the promotion name is the host's own text.
     return `${escapeMessageHtml(promo.name)}: ${amount} off${minNightsNote}, until ${escapeMessageHtml(promo.endDate)}`;
   }
@@ -4392,7 +4414,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     if(!rupees) return '';
     // "3+ nights" rather than "on stays of 3+ nights": the shorter form
     // is the difference between fitting on one line and not.
-    return `Save ${fmtGuest(rupees)}${minNights > 1 ? ` · ${minNights}+ nights` : ''}`;
+    return `Save ${fmtGuest(gx(listing, rupees))}${minNights > 1 ? ` · ${minNights}+ nights` : ''}`;
   }
 
   // Straight-line ("as the crow flies") distance in km between two
@@ -4779,7 +4801,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }
 
     const priceLine = exp.price
-      ? `<span class="suite-price-amount">${fmtGuest(Number(exp.price))}</span> <span class="suite-price-unit">${exp.experience_price_unit === 'per_person' ? 'per person' : 'per group'}</span>`
+      ? `<span class="suite-price-amount">${fmtGuest(gRate(exp, exp.price))}</span> <span class="suite-price-unit">${exp.experience_price_unit === 'per_person' ? 'per person' : 'per group'}</span>`
       : '<span class="suite-price-unit">Price on request</span>';
     const durationText = exp.experience_duration_days > 1
       ? exp.experience_duration_days + ' days'
@@ -5181,7 +5203,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const isExp = l.type === 'experience';
       const href = isExp ? `index.html?experience=${Number(l.id)}` : `index.html?listing=${Number(l.id)}`;
       const unit = isExp ? (l.priceUnit === 'per_person' ? ' / person' : '') : '/night'; // a flat price has no unit (never "/ flat")
-      const price = l.price ? `${isExp ? '' : 'From '}${fmtGuest(Number(l.price))}${unit}` : '';
+      const price = l.price ? `${isExp ? '' : 'From '}${fmtGuest(gRate(l, l.price))}${unit}` : '';
       return `
         <a class="hp-listing" href="${href}" data-hp-open="${isExp ? 'experience' : 'stay'}" data-hp-id="${Number(l.id)}" data-hp-city="${esc(String(l.city || '').trim().toLowerCase())}">
           ${l.photoUrl ? `<img src="${esc(l.photoUrl)}" alt="" loading="lazy">` : '<span class="hp-listing-ph"></span>'}
@@ -5925,7 +5947,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       <div class="layout-opts" role="radiogroup" aria-label="How much of the home">${opts.map(o => `
         <button type="button" class="layout-opt${o.key === cur ? ' is-on' : ''}" role="radio" aria-checked="${o.key === cur}" data-layout-key="${escapeMessageHtml(o.key)}">
           <span><b>${escapeMessageHtml(o.label)}</b><small>${escapeMessageHtml(o.note)}</small></span>
-          <span class="layout-price">${o.rate ? fmtGuest(o.rate) : ''}<small>a night</small></span>
+          <span class="layout-price">${o.rate ? fmtGuest(gRate(l, o.rate)) : ''}<small>a night</small></span>
         </button>`).join('')}</div>
       <p class="layout-warn" hidden></p>
     </div>`;
@@ -6098,7 +6120,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // on the card now — a second line repeating it was exactly the kind
     // of detail that made these look busy.
     const priceLine = listing.nightly_rate
-      ? `From <strong>${fmtGuest(aervaLowestRate(listing))}</strong>/night`
+      ? `From <strong>${fmtGuest(gRate(listing, aervaLowestRate(listing)))}</strong>/night`
       : 'Price on request';
 
     // "New" badge — driven entirely by the listing's real created_at date,
@@ -6126,7 +6148,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           discountBadge = `${value}% off`;
         } else if(listing.discount_type === 'flat'){
           const percent = Math.round((value / baselineTotal) * 100);
-          discountBadge = `${fmtGuest(value)} off`;
+          discountBadge = `${fmtGuest(gx(listing, value))} off`;
         }
       }
     }
@@ -6229,11 +6251,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         ${tasteLineFor(listing)}
         <div class="suite-line">
           ${listing.nightly_rate
-            ? `${aervaLayouts(listing).length ? '<span class="suite-price-unit">from </span>' : ''}<span class="suite-price-amount">${fmtGuest(aervaLowestRate(listing))}</span><span class="suite-price-unit"> per night</span>`
+            ? `${aervaLayouts(listing).length ? '<span class="suite-price-unit">from </span>' : ''}<span class="suite-price-amount">${fmtGuest(gRate(listing, aervaLowestRate(listing)))}</span><span class="suite-price-unit"> per night</span>`
             : '<span class="suite-price-unit">Price on request</span>'}
           ${ratingBit(listing)}
         </div>
-        ${(() => { const q = cardTotalFor(listing); return q ? `<div class="suite-total" data-inr-total="${q.total}"><b>${fmtGuest(q.total)}</b> total for ${q.nights} night${q.nights === 1 ? '' : 's'} · taxes &amp; fees included</div>` : ''; })()}
+        ${(() => { const q = cardTotalFor(listing); return q ? `<div class="suite-total" data-inr-total="${q.total}"><b>${fmtGuest(q.total)}</b> total for ${q.nights} night${q.nights === 1 ? '' : 's'} · GST included</div>` : (listing.nightly_rate ? '<div class="suite-allin">No extra fees · GST extra</div>' : ''); })()}
         ${listing.nightly_rate && (listing.listing_type || 'stay') !== 'experience' && listing.property_type !== 'Resort' && parseInt(listing.max_guests, 10) > extraGuestTermsOf(listing).included && extraGuestTermsOf(listing).fee > 0
           ? `<div class="suite-near" data-extra-guest-note>Price for ${extraGuestTermsOf(listing).included} guest${extraGuestTermsOf(listing).included === 1 ? '' : 's'} · extra guest charges apply</div>` : ''}
         ${distanceHtml ? `<div class="suite-near">${distanceHtml}</div>` : ''}
@@ -6366,8 +6388,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const maxPriceEl = document.getElementById('maxPrice');
     const minPrice = minPriceEl ? minPriceEl.value : '';
     const maxPrice = maxPriceEl ? maxPriceEl.value : '';
-    if(minPrice && !(l.nightly_rate && Number(l.nightly_rate) >= Number(minPrice))) return false;
-    if(maxPrice && !(l.nightly_rate && Number(l.nightly_rate) <= Number(maxPrice))) return false;
+    if(minPrice && !(l.nightly_rate && gRate(l) >= Number(minPrice))) return false;
+    if(maxPrice && !(l.nightly_rate && gRate(l) <= Number(maxPrice))) return false;
     // Same pet rule as the main grid. Left out, a guest travelling with a
     // dog would still be shown homes that don't take pets in these rows
     // — the identical inconsistency, just with a different field.
@@ -6502,7 +6524,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           <span class="mr-card-drive">${mrDrive(h.min)}</span>
           <h4>${escapeMessageHtml(l.property_name || '')}</h4>
           <span class="mr-card-place">${escapeMessageHtml([formatCityArea(l), Number(l.bedrooms) >= 1 ? `${Number(l.bedrooms)} bedroom${Number(l.bedrooms) === 1 ? '' : 's'}` : l.property_type].filter(Boolean).join(' · '))}</span>
-          <span class="mr-card-price">${l.nightly_rate ? `<strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : 'Price on request'}${n && l.rating != null ? ` · ★ ${Number(l.rating).toFixed(1)}` : ' · New'}</span>
+          <span class="mr-card-price">${l.nightly_rate ? `<strong>${fmtGuest(gRate(l))}</strong> a night` : 'Price on request'}${n && l.rating != null ? ` · ★ ${Number(l.rating).toFixed(1)}` : ' · New'}</span>
         </div>`;
       card.addEventListener('mouseenter', () => mrHighlight(l.id, false));
       list.appendChild(card);
@@ -6727,12 +6749,12 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const items = g.items;
       const lat = items.reduce((s, h) => s + h.lat, 0) / items.length, lng = items.reduce((s, h) => s + h.lng, 0) / items.length;
       const ids = items.map(h => h.l.id).join(',');
-      const rates = items.map(h => Number(h.l.nightly_rate) || 0).filter(Boolean);
+      const rates = items.map(h => gRate(h.l)).filter(Boolean);
       // The range, not "from" (owner, 24 Nov 2026: "there are 3 homes with
       // Rs 5, why it says 6" — the other three cost more).
       const lo = rates.length ? Math.min(...rates) : 0, hi = rates.length ? Math.max(...rates) : 0;
       const label = items.length === 1
-        ? (items[0].l.nightly_rate ? fmtGuest(Number(items[0].l.nightly_rate)) : String(items[0].l.property_name || '').slice(0, 14))
+        ? (items[0].l.nightly_rate ? fmtGuest(gRate(items[0].l)) : String(items[0].l.property_name || '').slice(0, 14))
         : `${items.length} homes${rates.length ? ' · ' + (lo === hi ? fmtGuest(lo) + ' each' : fmtGuest(lo) + '–' + fmtGuest(hi)) : ''}`;
       const on = mrState.focus && items.some(h => String(h.l.id) === String(mrState.focus));
       const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
@@ -6774,7 +6796,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         markers.push(L.polyline([[spread.lat, spread.lng], at], { color: '#8a6c39', weight: 1, opacity: 0.6, dashArray: '3 4', interactive: false }));
         const on = String(mrState.focus) === String(h.l.id);
         const name = String(h.l.property_name || 'Home');
-        const label = `${name.length > 16 ? name.slice(0, 15) + '…' : name}${h.l.nightly_rate ? ' · ' + fmtGuest(Number(h.l.nightly_rate)) : ''}`;
+        const label = `${name.length > 16 ? name.slice(0, 15) + '…' : name}${h.l.nightly_rate ? ' · ' + fmtGuest(gRate(h.l)) : ''}`;
         const icon = L.divIcon({ className: 'mr-pin-wrap', iconSize: null,
           html: `<button type="button" class="mr-pin is-spread${on ? ' is-on' : ''}" data-mr-pins="${h.l.id}" aria-label="${escapeMessageHtml(name)}">${escapeMessageHtml(label)}</button>` });
         const m = L.marker(at, { icon, riseOnHover: true, zIndexOffset: 300 });
@@ -6827,7 +6849,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const guests = (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? Math.max(...m.map(Number)) : 0; })();
     const n = Number(l.review_count) || 0;
     const facts = [
-      ['Price', l.nightly_rate ? `<strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : 'On request'],
+      ['Price', l.nightly_rate ? `<strong>${fmtGuest(gRate(l))}</strong> a night` : 'On request'],
       guests ? ['Sleeps', String(guests)] : null,
       Number(l.bedrooms) >= 1 ? ['Bedrooms', String(Number(l.bedrooms))] : null,
       (l.check_in_time || l.check_out_time) ? ['Check-in / out', `${esc(nice(l.check_in_time) || '—')} / ${esc(nice(l.check_out_time) || '—')}`] : null,
@@ -7032,7 +7054,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const lat = x.n ? x.lat / x.n : null, lng = x.n ? x.lng / x.n : null;
       const min = origin && lat != null ? mrMinutes(haversineDistanceKm(origin.lat, origin.lng, lat, lng)) : null;
       const best = x.homes.slice().sort((a, b) => ((Number(b.rating) || 0) * Math.min(Number(b.review_count) || 0, 20)) - ((Number(a.rating) || 0) * Math.min(Number(a.review_count) || 0, 20)) || (Number(b.like_count) || 0) - (Number(a.like_count) || 0))[0];
-      const rates = x.homes.map(l => Number(l.nightly_rate) || 0).filter(Boolean);
+      const rates = x.homes.map(l => gRate(l)).filter(Boolean);
       return { name: x.name, homes: x.homes.length, min, photo: spPhoto(best), from: rates.length ? Math.min(...rates) : 0, best };
     });
     list.sort((a, b) => (a.min == null ? 1e9 : a.min) - (b.min == null ? 1e9 : b.min) || b.homes - a.homes);
@@ -7093,7 +7115,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           return `<div class="dest-card${i === 0 ? ' is-first' : ''}" role="button" tabindex="0" data-dest-home="${Number(b.id)}" aria-label="${escapeMessageHtml((b.property_name || 'Home') + ', ' + d.name)}">
             <img ${aervaImgAttrs(d.photo, i === 0 ? 1080 : 640)} alt="" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>
             <span class="dest-tag">${[when, `${d.homes} home${d.homes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span>
-            <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b><span>${escapeMessageHtml(b.property_name || '')}${b.nightly_rate ? ` · ${fmtGuest(Number(b.nightly_rate))} a night` : ''}</span></span>
+            <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b><span>${escapeMessageHtml(b.property_name || '')}${b.nightly_rate ? ` · ${fmtGuest(gRate(b))} a night` : ''}</span></span>
             ${d.homes > 1 ? `<button type="button" class="dest-all" data-dest="${escapeMessageHtml(d.name)}">All homes ›</button>` : ''}</div>`;   // no count on the button (owner, 8 Dec 2026)
         }).join('')}</div>`;
       // Arya's line comes alive once her guide for that city is in.
@@ -7131,7 +7153,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const n = Number(l.review_count) || 0;
     document.getElementById('spFacts').innerHTML = [escapeMessageHtml(formatCityArea(l)), escapeMessageHtml(aervaTypeLabel(l)),
       (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? 'Sleeps ' + Math.max(...m.map(Number)) : ''; })(),
-      l.nightly_rate ? `from <strong>${fmtGuest(Number(l.nightly_rate))}</strong> a night` : '',
+      l.nightly_rate ? `from <strong>${fmtGuest(gRate(l))}</strong> a night` : '',
       n && l.rating != null ? `★ ${Number(l.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ');
     const isFav = getFavoriteIds().includes(String(l.id));
     const heart = document.getElementById('spHeart');
@@ -7458,7 +7480,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const nights = (searchArrivalDate && searchDepartureDate) ? Math.round((new Date(searchDepartureDate) - new Date(searchArrivalDate)) / 864e5) : 0;
     const nice = (t) => { const v = String(t || '').trim(); if(!v) return '—'; if(/[ap]\.?m/i.test(v)) return v; const m = v.match(/^(\d{1,2}):(\d{2})/); if(!m) return v; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
     const best = (vals, pick) => { const ok = vals.filter(v => v != null && !isNaN(v)); if(ok.length < 2) return null; const b = pick === 'min' ? Math.min(...ok) : Math.max(...ok); return ok.filter(v => v === b).length === ok.length ? null : b; };
-    const rate = homes.map(l => Number(l.nightly_rate) || null);
+    const rate = homes.map(l => gRate(l) || null);
     const cap = homes.map(l => cmpMaxGuests(l) || null);
     const rat = homes.map(l => (Number(l.review_count) > 0 && l.rating != null) ? Number(l.rating) : null);
     const bRate = best(rate, 'min'), bCap = best(cap, 'max'), bRat = best(rat, 'max');
@@ -7476,7 +7498,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     };
     const rows = [
       ['Price a night', homes.map((l, i) => rate[i] ? fmtGuest(rate[i]) + (rate[i] === bRate ? tag('Lowest') : '') : 'On request')],
-      nights > 0 ? [`${nights} night${nights === 1 ? '' : 's'} at that rate`, homes.map((l, i) => rate[i] ? fmtGuest(rate[i] * nights) : '—'), 'Before taxes, fees and any extra-guest charge'] : null,
+      nights > 0 ? [`${nights} night${nights === 1 ? '' : 's'} at that rate`, homes.map((l, i) => rate[i] ? fmtGuest(rate[i] * nights) : '—'), 'Aerva fee included · before GST and any extra-guest charge'] : null,
       ['Where', homes.map(l => escapeMessageHtml([formatCityArea(l)].filter(Boolean).join(', ') || '—'))],
       guestLocation ? ['From you', homes.map(l => { const k = km(l); return k == null ? '—' : (k < 1 ? 'Under 1 km' : k + ' km'); })] : null,
       ['Type', homes.map(l => escapeMessageHtml(l.property_type || '—'))],
@@ -8010,7 +8032,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const s = (n ? n.s : 0) + catHits * 0.8 + hits.length * 0.9;
       return { e, n, s, catHits, hits };
     }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8).map(({ e, n, catHits, hits }) => {
-      const amt = Number(e.price || e.nightly_rate);
+      const amt = gRate(e, Number(e.price || e.nightly_rate));
       const price = amt ? `from ${fmtGuest(amt)}${e.experience_price_unit === 'per_person' ? ' a person' : ''}` : '';
       const len = Number(e.experience_duration_days) > 1 ? `${Number(e.experience_duration_days)} days` : (e.experience_duration_hours ? `${Number(e.experience_duration_hours)} hr` : '');
       return { kind: 'exp', id: e.id, title: e.property_name, sub: [fyCity(e), len, price].filter(Boolean).join(' · '),
@@ -8801,7 +8823,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const i = Math.abs(Number(st.idx) || 0) % list.length, e = list[i];
     const where = fyCity(e) || e.formatted_address || '';
     const dur = e.experience_duration_days > 1 ? e.experience_duration_days + ' days' : (e.experience_duration_hours ? e.experience_duration_hours + (Number(e.experience_duration_hours) === 1 ? ' hour' : ' hours') : '');
-    const price = e.price ? `${fmtGuest(Number(e.price))} ${e.experience_price_unit === 'per_person' ? 'a person' : 'a group'}` : '';
+    const price = e.price ? `${fmtGuest(gRate(e, Number(e.price)))} ${e.experience_price_unit === 'per_person' ? 'a person' : 'a group'}` : '';
     const more = list.filter(x => x.id !== e.id && x.experience_category === e.experience_category).slice(0, 2);
     const body = `<span class="dyk-k">${escapeMessageHtml(e.experience_category || 'An experience')}${where ? ' · ' + escapeMessageHtml(where) : ''}</span>
       <h4>${escapeMessageHtml(e.property_name || 'An experience')}</h4>
@@ -8831,7 +8853,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     sideStore('aerva_fox', { city: cities[ci].city, idx: 0 }); drawFox(true);
   }
   const foxStaysHtml = (title, list) => list.length ? `<div class="guide-stays"><span class="guide-stays-t">${title}</span>
-      ${list.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(Number(x.l.nightly_rate)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
+      ${list.map(x => `<button type="button" class="guide-stay" data-fox-home="${x.l.id}"><span>${escapeMessageHtml(x.l.property_name || '')}</span><em>${x.km < 999 ? (x.km < 1 ? 'under 1 km' : Math.round(x.km) + ' km') + ' · ' : ''}${x.l.nightly_rate ? fmtGuest(gRate(x.l)) + ' a night' : ''}</em></button>`).join('')}</div>` : '';
   async function drawFox(animate){
     const el = document.getElementById('sideFox'); if(!el) return;
     if(aryaExpMode() && drawAryaExperience(el, animate)) return;
@@ -8869,7 +8891,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         <button type="button" class="guide-link" data-fox-city="${escapeMessageHtml(c.city)}" data-fox-ids="${foxHomesIn(c.city).map(l => l.id).join(',')}">${homesHere === 1 ? 'See the' : 'All ' + homesHere} home${homesHere === 1 ? '' : 's'} in ${escapeMessageHtml(c.city)} →</button>`;
     } else if(card && card.kind !== 'stay'){
       const n = card.homes.length;
-      const from = Math.min(...card.homes.map(l => Number(l.nightly_rate) || Infinity));
+      const from = Math.min(...card.homes.map(l => gRate(l) || Infinity));
       body = `<span class="dyk-k">${card.kind === 'pick' ? 'Picked for you' : (card.far ? 'Further afield from ' : 'A getaway from ') + escapeMessageHtml(card.from)}</span>
         <h4>${escapeMessageHtml(card.town)}</h4>
         <p class="guide-meta">${card.kind === 'getaway' ? Math.round(card.km) + ' km away · ' : ''}<button type="button" class="guide-meta-link" data-fox-city="${escapeMessageHtml(card.town)}" data-fox-ids="${card.homes.map(l => l.id).join(',')}">${n} home${n === 1 ? '' : 's'}</button>${isFinite(from) ? ' from ' + fmtGuest(from) + ' a night' : ''}</p>
@@ -9348,8 +9370,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const byRating = (a, b) => ratingOf(b) - ratingOf(a) || (Number(b.review_count)||0) - (Number(a.review_count)||0);
     const byLikes = (a, b) => (Number(b.like_count) || 0) - (Number(a.like_count) || 0);
 
-    if(sortOrder === 'asc') suiteList.sort((a,b) => (Number(a.nightly_rate)||0) - (Number(b.nightly_rate)||0));
-    else if(sortOrder === 'desc') suiteList.sort((a,b) => (Number(b.nightly_rate)||0) - (Number(a.nightly_rate)||0));
+    if(sortOrder === 'asc') suiteList.sort((a,b) => (gRate(a)||0) - (gRate(b)||0));
+    else if(sortOrder === 'desc') suiteList.sort((a,b) => (gRate(b)||0) - (gRate(a)||0));
     else if(sortOrder === 'rating') suiteList.sort(byRating);
     else {
       // "Most liked" (the default): the most-liked home first, then the
@@ -9698,9 +9720,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         ${free.length ? `<div class="ap-next"><div class="ap-label">Next free ${wantNights}-night stay${free.length > 1 ? 's' : ''}</div>${free.map((f, i) => `<button type="button" class="ap-pick${sel.arrival === f.arrival && sel.departure === f.departure ? ' is-on' : ''}" data-i="${i}">${fmt(f.arrival)} – ${fmt(f.departure)}</button>`).join('')}</div>` : `<p class="ap-note">No free ${wantNights}-night stay in the next 9 months.</p>`}
         <div class="ap-foot">
           <div class="ap-chosen">${sel.arrival ? (sel.departure ? `<strong>${fmt(sel.arrival)} – ${fmt(sel.departure)}</strong> · ${n} night${n === 1 ? '' : 's'}` : `Arriving <strong>${fmt(sel.arrival)}</strong> — now tap your departure date`) : 'No dates selected'}${sel.arrival ? ' <button type="button" class="link ap-clear">Clear</button>' : ''}</div>
-          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `<div class="ap-cost"><span>${fmtGuest(Number(listing.nightly_rate))} × ${n} night${n === 1 ? '' : 's'}</span><span>${fmtGuest(Number(listing.nightly_rate) * n)}</span></div>` : ''}
-          <button type="button" class="btn solid ap-open" id="availPeekOpen">${sel.arrival && sel.departure ? (Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `Book these dates · ${fmtGuest(Number(listing.nightly_rate) * n)}` : 'Book these dates') : 'Open this home'}</button>
-          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? '<p class="ap-fees">Extra guests, fees and taxes are shown on the next step.</p>' : ''}
+          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `<div class="ap-cost"><span>${fmtGuest(gRate(listing))} × ${n} night${n === 1 ? '' : 's'}</span><span>${fmtGuest(gRate(listing) * n)}</span></div>` : ''}
+          <button type="button" class="btn solid ap-open" id="availPeekOpen">${sel.arrival && sel.departure ? (Number(listing.nightly_rate) && !aervaLayouts(listing).length ? `Book these dates · ${fmtGuest(gRate(listing) * n)}` : 'Book these dates') : 'Open this home'}</button>
+          ${n && Number(listing.nightly_rate) && !aervaLayouts(listing).length ? '<p class="ap-fees">No extra fees. GST and any extra-guest charge are added on the next step.</p>' : ''}
         </div>`;
       body.querySelectorAll('.ap-arrow').forEach(b => b.addEventListener('click', () => {
         const d = new Date(viewY, viewM + Number(b.dataset.step), 1);
@@ -14823,7 +14845,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(Number(listing.security_deposit) > 0) facts.push(['Security deposit', `${guestPrice(listing.security_deposit)}, refundable`]);
     if(!isResort){
       const t = extraGuestTermsOf(listing);
-      if(max > t.included) facts.push(['Extra guests', t.fee > 0 ? `Price covers ${t.included}; ${guestPrice(t.fee)} per extra guest, per night` : `No extra charge up to ${max}`]);
+      if(max > t.included) facts.push(['Extra guests', t.fee > 0 ? `Price covers ${t.included}; ${guestPrice(gx(listing, t.fee))} per extra guest, per night` : `No extra charge up to ${max}`]);
     }
     if(!facts.length) return '';
     return `<dl class="listing-facts" aria-label="About this stay">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
@@ -14872,7 +14894,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     const paidAmenities = Array.isArray(listing.paid_amenities) ? listing.paid_amenities : [];
     const paidAmenitiesHtml = paidAmenities.length
       ? `<div class="listing-modal-section-title">Paid Amenities</div>
-         ${paidAmenities.map(a => `<div class="listing-modal-paid-amenity"><span>${escapeMessageHtml(a.name)}</span><span>${guestPrice(a.price)}/night</span></div>`).join('')}
+         ${paidAmenities.map(a => `<div class="listing-modal-paid-amenity"><span>${escapeMessageHtml(a.name)}</span><span>${guestPrice(gx(listing, a.price))}/night</span></div>`).join('')}
          <p style="font-size:11.5px; opacity:0.55; margin-top:6px;">Availability and exact dates confirmed at booking.</p>`
       : '';
 
@@ -14889,7 +14911,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         ? `Up to ${listing.max_pets_allowed} pet${Number(listing.max_pets_allowed) === 1 ? '' : 's'}`
         : 'No stated limit on how many';
       const feeLine = listing.pet_fee && Number(listing.pet_fee) > 0
-        ? `${guestPrice(listing.pet_fee)} per pet, per stay`
+        ? `${guestPrice(gx(listing, listing.pet_fee))} per pet, per stay`
         : 'No pet fee';
       petPolicyHtml = `
         <div class="listing-modal-section-title">Pet Policy</div>
@@ -14994,7 +15016,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
 
     const priceLine = listing.nightly_rate
-      ? `From <strong>${guestPrice(aervaLowestRate(listing))}</strong>/night`
+      ? `From <strong>${guestPrice(gRate(listing, aervaLowestRate(listing)))}</strong>/night`
       : 'Price on request';
     const offerLine = formatOffer(listing);
     const promoOfferLine = formatPromotionOffer(listing);
@@ -15007,6 +15029,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         <div class="listing-three-col">
           <div class="listing-col-booking" data-refund="${String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm refunds' : 'Flexible refunds'}">
             <div class="price">${priceLine}</div>
+            ${listing.nightly_rate ? '<div class="price-allin">No extra fees · GST extra</div>' : ''}
             ${offerLine ? `<div class="offer" style="margin-top:4px;">${offerLine}</div>` : ''}
             ${promoOfferLine ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${promoOfferLine}</div>` : ''}
             ${formatPromotionHint(listing) ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${formatPromotionHint(listing)}</div>` : ''}
@@ -15058,7 +15081,7 @@ function aervaAmenityGridHtml(list, opts = {}){
             <div class="guest-row">
               <div class="guest-row-text">
                 <div class="guest-row-title">Pets</div>
-                <div class="guest-row-sub guest-row-sub-muted">${listing.pet_fee && Number(listing.pet_fee) > 0 ? guestPrice(listing.pet_fee) + ' per pet, per stay' : 'No pet fee'}</div>
+                <div class="guest-row-sub guest-row-sub-muted">${listing.pet_fee && Number(listing.pet_fee) > 0 ? guestPrice(gx(listing, listing.pet_fee)) + ' per pet, per stay' : 'No pet fee'}</div>
               </div>
               <div class="guest-stepper">
                 <button type="button" class="guest-step-btn" data-lg-type="animals" data-lg-action="dec" aria-label="Decrease pets">−</button>
@@ -15373,7 +15396,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       ${withStay.map(exp => {
         const isChecked = selected && String(selected.listingId) === String(exp.id);
         const priceLine = exp.price
-          ? `${fmtGuest(Number(exp.price))}${exp.experience_price_unit === 'per_person' ? ' / person' : ' / group'}`
+          ? `${fmtGuest(gRate(exp, exp.price))}${exp.experience_price_unit === 'per_person' ? ' / person' : ' / group'}`
           : 'Price on request';
         const days = expDays(exp);
         const last = lastStartFor(exp);
@@ -15406,7 +15429,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       ${withoutStay.map(exp => `
         <div class="listing-modal-paid-amenity">
           <span><a href="index.html?experience=${exp.id}" target="_blank" rel="noopener" style="color:var(--gold-deep); text-decoration:underline;">${escapeMessageHtml(exp.property_name)}</a></span>
-          <span>${exp.price ? fmtGuest(Number(exp.price)) + (exp.experience_price_unit === 'per_person' ? '/person' : '/group') : ''}</span>
+          <span>${exp.price ? fmtGuest(gRate(exp, exp.price)) + (exp.experience_price_unit === 'per_person' ? '/person' : '/group') : ''}</span>
         </div>
       `).join('')}
     ` : '';
@@ -15954,14 +15977,14 @@ function aervaAmenityGridHtml(list, opts = {}){
         return `<label class="amenity-night-chip${isChecked ? ' checked' : ''}"><input type="checkbox" data-lg-amenity-id="${a.id}" data-lg-amenity-date="${n}" ${isChecked ? 'checked' : ''}> ${label}</label>`;
       }).join('');
 
-      const subtotal = selected.size * Number(a.price);
+      const subtotal = gx(listing, selected.size * Number(a.price));
       const subtotalText = selected.size > 0
         ? `${selected.size} night${selected.size === 1 ? '' : 's'} selected — ${guestPrice(subtotal)}`
         : 'Tap nights to add this';
 
       return `
         <div class="stay-amenity-row">
-          <div class="stay-amenity-head"><strong>${escapeMessageHtml(a.name)}</strong><span>${guestPrice(a.price)}/night</span></div>
+          <div class="stay-amenity-head"><strong>${escapeMessageHtml(a.name)}</strong><span>${guestPrice(gx(listing, a.price))}/night</span></div>
           <div class="amenity-night-chips">${chips}</div>
           <div class="stay-amenity-subtotal">${subtotalText}</div>
         </div>
@@ -16057,17 +16080,25 @@ function aervaAmenityGridHtml(list, opts = {}){
     const stayTax = stayGstFor(beforeDiscount - discountAmount, nights, petFeeAmount + serviceAnimalFee + amenityTotal);
     const total = staySubtotal + guestServiceFee;
 
+    // All-in rows (owner, 8 Dec 2026): each charge shows with Aerva's fee in
+    // it, the same way api/create-order.js foldFeeIntoLines does; the room
+    // row takes any rounding so the rows add up to the total.
+    const fr = guestFeeRateOf(listing) / 100;
+    const ai = (v) => Math.round(v * (1 + fr));
+    const extraAI = extraTotal ? ai(extraTotal) : 0, discAI = discountAmount ? ai(discountAmount) : 0;
+    const petAI = petFeeAmount ? ai(petFeeAmount) : 0, saAI = serviceAnimalFee ? ai(serviceAnimalFee) : 0, amAI = amenityTotal ? ai(amenityTotal) : 0;
+    const roomAI = staySubtotal + guestServiceFee - extraAI + discAI - petAI - saAI - amAI;
     const rows = [];
-    rows.push(`<div class="sum-row"><span>${fmtGuest(rate)} × ${nights} night${nights === 1 ? '' : 's'}</span><span>${fmtGuest(roomTotal)}</span></div>`);
-    if(extraGuests > 0) rows.push(`<div class="sum-row"><span>${extraGuests} extra guest${extraGuests === 1 ? '' : 's'}</span><span>${fmtGuest(extraTotal)}</span></div>`);
-    if(discountAmount > 0) rows.push(`<div class="sum-row"><span>${escapeMessageHtml(discount.name || 'Offer applied')}</span><span>−${fmtGuest(discountAmount)}</span></div>`);
-    if(petFeeAmount > 0) rows.push(`<div class="sum-row"><span>Pet fee (${counts.pets} × ${fmtGuest(Number(listing.pet_fee))})</span><span>${fmtGuest(petFeeAmount)}</span></div>`);
+    rows.push(`<div class="sum-row"><span>${fmtGuest(Math.round(roomAI / nights))} × ${nights} night${nights === 1 ? '' : 's'}</span><span>${fmtGuest(roomAI)}</span></div>`);
+    if(extraGuests > 0) rows.push(`<div class="sum-row"><span>${extraGuests} extra guest${extraGuests === 1 ? '' : 's'}</span><span>${fmtGuest(extraAI)}</span></div>`);
+    if(discountAmount > 0) rows.push(`<div class="sum-row"><span>${escapeMessageHtml(discount.name || 'Offer applied')}</span><span>−${fmtGuest(discAI)}</span></div>`);
+    if(petFeeAmount > 0) rows.push(`<div class="sum-row"><span>Pet fee (${counts.pets} × ${fmtGuest(gx(listing, Number(listing.pet_fee)))})</span><span>${fmtGuest(petAI)}</span></div>`);
     // The first service/support animal is free; any more are charged at
     // the pet fee, shown as their own line so the guest sees why.
     if(counts.serviceAnimals > 0) rows.push(`<div class="sum-row"><span>1 service/support animal</span><span>No charge</span></div>`);
-    if(serviceAnimalFee > 0) rows.push(`<div class="sum-row"><span>Additional service/support animal${chargeableServiceAnimals === 1 ? '' : 's'} (${chargeableServiceAnimals} × ${fmtGuest(Number(listing.pet_fee))})</span><span>${fmtGuest(serviceAnimalFee)}</span></div>`);
+    if(serviceAnimalFee > 0) rows.push(`<div class="sum-row"><span>Additional service/support animal${chargeableServiceAnimals === 1 ? '' : 's'} (${chargeableServiceAnimals} × ${fmtGuest(gx(listing, Number(listing.pet_fee)))})</span><span>${fmtGuest(saAI)}</span></div>`);
     if(counts.youngLitter > 0) rows.push(`<div class="sum-row"><span>${counts.youngLitter} young litter pet${counts.youngLitter === 1 ? '' : 's'}</span><span>No charge</span></div>`);
-    if(amenityTotal > 0) rows.push(`<div class="sum-row"><span>Amenities (${amenityNightCount} night${amenityNightCount === 1 ? '' : 's'})</span><span>${fmtGuest(amenityTotal)}</span></div>`);
+    if(amenityTotal > 0) rows.push(`<div class="sum-row"><span>Amenities (${amenityNightCount} night${amenityNightCount === 1 ? '' : 's'})</span><span>${fmtGuest(amAI)}</span></div>`);
     // Experience add-on is priced and charged as its own separate line
     // in the same order (see create-order.js's experiences[] handling) —
     // shown here too so the total the guest sees before paying already
@@ -16083,12 +16114,12 @@ function aervaAmenityGridHtml(list, opts = {}){
         experienceTotal = exp.experience_price_unit === 'per_person'
           ? Number(exp.price) * (selectedExperience.guests || 1)
           : Number(exp.price);
-        rows.push(`<div class="sum-row"><span>${escapeMessageHtml(exp.property_name || '')}</span><span>${fmtGuest(experienceTotal)}</span></div>`);
         experienceGst = experienceGstFor(experienceTotal).gst;
         // The add-on carries its own guest service fee at checkout
         // (create-order.js). It used to be left out of this summary, so
         // the total shown was lower than the amount charged.
         experienceFee = Math.round(experienceTotal * (guestFeeRateOf(exp) / 100));
+        rows.push(`<div class="sum-row"><span>${escapeMessageHtml(exp.property_name || '')}</span><span>${fmtGuest(experienceTotal + experienceFee)}</span></div>`);
       }
     }
     // GST is always shown, zero or not (owner, 14 Nov 2026: "always show
@@ -16098,7 +16129,6 @@ function aervaAmenityGridHtml(list, opts = {}){
     const gstShown = stayTax.gst + experienceGst;
     const gstLabel = experienceGst > 0 && stayTax.rate !== GST_EXPERIENCE_RATE ? 'GST' : `GST (${stayTax.rate}%)`;
     rows.push(`<div class="sum-row"><span>${gstLabel}</span><span>${fmtGuest(gstShown)}</span></div>`);
-    rows.push(`<div class="sum-row"><span>Guest service fee</span><span>${fmtGuest(guestServiceFee + experienceFee)}</span></div>`);
     if(listing.security_deposit && Number(listing.security_deposit) > 0){
       rows.push(`<div class="sum-row" style="opacity:0.7;"><span>Refundable deposit (covers damage and extra cleaning; refunded after check-out unless damage is reported within 24 hours)</span><span>${fmtGuest(Number(listing.security_deposit))}</span></div>`);
     }
@@ -16131,6 +16161,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         <div class="sum-row" style="font-weight:600; margin-top:8px; padding-top:8px; border-top:1px solid var(--line-dark);">
           <span>Total</span><span>${fmtGuest(grandTotalInr)}</span>
         </div>
+        ${aervaFeeBreakdownHtml(staySubtotal + experienceTotal, guestServiceFee + experienceFee)}
         ${inrNote}
         <p style="font-size:11.5px; opacity:0.55; margin-top:8px;">Checking the exact total…</p>
       </div>
@@ -16621,14 +16652,14 @@ function aervaAmenityGridHtml(list, opts = {}){
           <input type="checkbox" data-room-id="${room.id}" ${room.available ? '' : 'disabled'} style="width:auto;">
           <span style="flex:1; min-width:0;">
             <strong style="display:block; font-size:14px;">${escapeMessageHtml(room.roomName || 'Room')}</strong>
-            <span style="font-size:12px; opacity:0.65;">Sleeps up to ${max} · ${fmtGuest(Number(room.price))}/night${room.available ? '' : ' · Not available these dates'}</span>
+            <span style="font-size:12px; opacity:0.65;">Sleeps up to ${max} · ${fmtGuest(gx(listing, room.price))}/night${room.available ? '' : ' · Not available these dates'}</span>
           </span>
         </label>
         <div class="resort-room-guests" data-guests-for="${room.id}" style="display:none; margin:8px 0 0 88px;">
           <label for="resortGuests${room.id}" style="font-size:12.5px; margin-right:8px;">Guests in this room</label>
           <select id="resortGuests${room.id}" data-room-guests="${room.id}" style="padding:6px 8px; font-size:14px; border:1px solid var(--line-dark);">${options}</select>
           ${(() => { const t = extraGuestTermsOf({ included_guests: room.includedGuests, extra_guest_fee: room.extraGuestFee });
-              return max > t.included && t.fee > 0 ? `<p style="font-size:11.5px; opacity:0.6; margin:4px 0 0;">Above ${t.included} guest${t.included === 1 ? '' : 's'}, ${fmtGuest(t.fee)} per extra guest per night.</p>` : ''; })()}
+              return max > t.included && t.fee > 0 ? `<p style="font-size:11.5px; opacity:0.6; margin:4px 0 0;">Above ${t.included} guest${t.included === 1 ? '' : 's'}, ${fmtGuest(gx(listing, t.fee))} per extra guest per night.</p>` : ''; })()}
         </div>
       </div>`;
     }).join('');
@@ -16832,7 +16863,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     const photosHtml = buildPhotoCollageHtml(allPhotos, exp.property_name, 'exp-' + exp.id);
 
     const priceLine = exp.price
-      ? `${fmtGuest(Number(exp.price))}${exp.experience_price_unit === 'per_person' ? ' / person' : ' / group'}`
+      ? `${fmtGuest(gRate(exp, exp.price))}${exp.experience_price_unit === 'per_person' ? ' / person' : ' / group'}`
       : 'Price on request';
     const durationDaysLine = (exp.experience_duration_days && exp.experience_duration_days > 1) ? `${exp.experience_duration_days} days` : '';
     const durationHoursLine = exp.experience_duration_hours ? `${exp.experience_duration_hours} hour${Number(exp.experience_duration_hours) === 1 ? '' : 's'}${durationDaysLine ? '/day' : ''}` : '';
@@ -16900,7 +16931,7 @@ function aervaAmenityGridHtml(list, opts = {}){
             <h4>${escapeMessageHtml(exp.hosting_property_name)}</h4>
             <div class="exp-stay-card-loc">${escapeMessageHtml(exp.hosting_area ? exp.hosting_area + ', ' + exp.hosting_city : (exp.hosting_city || ''))}</div>
           </div>
-          ${hostingIsBookable ? `<div class="exp-stay-card-price">From <strong>${fmtGuest(Number(exp.hosting_nightly_rate))}</strong>/night</div>` : ''}
+          ${hostingIsBookable ? `<div class="exp-stay-card-price">From <strong>${fmtGuest(gRate({ id: exp.hosting_listing_id }, exp.hosting_nightly_rate))}</strong>/night</div>` : ''}
         </div>
         ${hostingIsBookable ? `
           <a href="index.html?listing=${exp.hosting_listing_id}" target="_blank" rel="noopener" class="exp-view-listing-btn">
@@ -18880,7 +18911,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     document.title = listing.property_name + ' — Aerva';
     try{
       const where = formatCityArea(listing);
-      setSeoMeta(`${listing.property_name}: ${listing.property_type || 'home'} in ${where}` + (listing.nightly_rate ? `, from ₹${Math.round(Number(listing.nightly_rate)).toLocaleString('en-IN')} a night` : '') + '. Hand-picked and personally reviewed by Aerva.', stayPathFor(listing));
+      setSeoMeta(`${listing.property_name}: ${listing.property_type || 'home'} in ${where}` + (listing.nightly_rate ? `, from ₹${gRate(listing).toLocaleString('en-IN')} a night` : '') + '. Hand-picked and personally reviewed by Aerva.', stayPathFor(listing));
     }catch(e){}
     if(listing.property_type === 'Resort'){
       renderResortBookingCalendar(listing);
@@ -19641,7 +19672,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     approvedListings.forEach(l => {
       const amenities = Array.isArray(l.paid_amenities) ? l.paid_amenities : [];
       amenities.forEach(a => {
-        rows.push({ listingName: l.property_name, name: a.name, price: a.price, description: a.description });
+        rows.push({ listingName: l.property_name, name: a.name, price: gx(l, a.price), description: a.description });
       });
     });
 
@@ -20649,9 +20680,21 @@ function aervaQuote(slot, body){
 }
 // The quote's lines as summary rows. Amounts go through fmtGuest, so a
 // guest browsing in another currency sees them converted like every price.
+// "See price breakdown" under an all-in total (owner, 8 Dec 2026): the
+// host's price and Aerva's service fee, which together make the prices
+// in the rows above. The fee is kept visible here because it is not
+// refunded on a cancellation, and the invoice lists it on its own.
+function aervaFeeBreakdownHtml(hostPrice, fee){
+  if(!(Number(fee) > 0)) return '';
+  return `<details class="fee-split"><summary>See price breakdown</summary>
+    <div class="sum-row"><span>Host's price</span><span>${fmtGuest(Math.round(hostPrice))}</span></div>
+    <div class="sum-row"><span>Aerva service fee</span><span>${fmtGuest(Math.round(fee))}</span></div>
+    <p class="fee-split-note">Both are already in the prices above. The service fee isn't refunded if you cancel.</p></details>`;
+}
 function aervaQuoteRowsHtml(q){
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const lines = (q && q.lines) || [];
+  // A fee already in the prices above is not a row of its own (all-in prices).
+  const lines = ((q && q.lines) || []).filter(l => !(l.kind === 'fee' && l.included));
   const many = new Set(lines.filter(l => l.item).map(l => l.item)).size > 1;
   return lines.map(l => {
     const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -20671,8 +20714,11 @@ function aervaQuoteBodyHtml(q){
   const inrNote = currentCurrency !== 'INR' && currencyRatesLoaded && currencyRates[currentCurrency]
     ? `<p style="font-size:11.5px; opacity:0.6; margin-top:4px;">Charged as ₹${Number(q.total).toLocaleString('en-IN')} (Indian Rupees) — shown in ${currentCurrency} at today's rate. Your bank or card network sets the actual exchange rate and may apply its own fees; Aerva is not responsible for any difference between this estimate and what your bank charges.</p>`
     : '';
+  const feeLine = ((q && q.lines) || []).find(l => l.kind === 'fee' && l.included);
+  const hostPrice = feeLine ? ((q && q.lines) || []).filter(l => l.hostAmount != null).reduce((t, l) => t + Number(l.hostAmount || 0), 0) : 0;
   return `${aervaQuoteRowsHtml(q)}
     <div class="sum-row" style="font-weight:600; margin-top:8px; padding-top:8px; border-top:1px solid var(--line-dark);"><span>Total</span><span>${fmtGuest(Number(q.total) || 0)}</span></div>
+    ${feeLine ? aervaFeeBreakdownHtml(hostPrice, Number(feeLine.amount) || 0) : ''}
     ${inrNote}
     ${Number(q.creditBalance) > 0 ? `<p class="quote-credit" style="font-size:12.5px; margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--cream-2, #f4eadc);">You have ${fmtGuest(Number(q.creditBalance))} Aerva credit${Number(q.feeCredit) > 0 ? `: ${fmtGuest(Number(q.feeCredit))} is taken off this booking${Number(q.creditBalance) > Number(q.feeCredit) ? ', and the rest stays on your credit' : ''}.` : '.'} See it in My Bookings.</p>` : ''}
     <p style="font-size:11.5px; opacity:0.55; margin-top:8px;">This is the total you pay. Any coupon is taken off at payment.</p>`;

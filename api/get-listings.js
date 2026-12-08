@@ -1094,7 +1094,10 @@ module.exports = async (req, res) => {
       const data = await ask({});
       const { cleanCity } = require('./_city-names');
       const listings = (data && Array.isArray(data.listings) ? data.listings : []).filter(l => (l.listing_type || 'stay') !== 'experience')
-        .map(l => ({ ...l, city: cleanCity(l.city, l.latitude, l.longitude) })); // one page per place, even before the clean-up update
+        .map(l => ({ ...l, city: cleanCity(l.city, l.latitude, l.longitude) })) // one page per place, even before the clean-up update
+        // All-in prices (owner, 8 Dec 2026): search pages show what the site
+        // shows, the host's price with Aerva's guest fee in it.
+        .map(l => (Number(l.nightly_rate) > 0 && Number(l.guest_fee_rate) > 0 ? { ...l, host_nightly_rate: l.nightly_rate, nightly_rate: Math.round(Number(l.nightly_rate) * (1 + Number(l.guest_fee_rate) / 100)) } : l));
       const slugs = seo.slugMap(listings);
       const more = require('./_seo-pages');
       if (req.query.seo === 'sitemap') return send(200, 'application/xml; charset=utf-8', seo.sitemap(listings, slugs, more.sitemapUrls(listings)), 3600);

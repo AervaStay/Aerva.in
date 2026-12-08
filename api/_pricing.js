@@ -843,7 +843,7 @@ async function priceExperience(sql, ex, i, { at = null } = {}) {
   const expTax = experienceGst(subtotal);
   return { detail: {
     listingId: experience.id, suite: experience.property_name, date: ex.date, endDate: endDateExclusive, durationDays, guests,
-    subtotal, commissionRate, commissionAmount, guestServiceFee, gst: expTax.gst, gstRate: expTax.rate,
+    subtotal, commissionRate, commissionAmount, guestServiceFee, guestFeeRatePct: rates.guest, gst: expTax.gst, gstRate: expTax.rate,
     // broken out for the guest-facing summary
     priceUnit: experience.experience_price_unit === 'per_person' ? 'per_person' : 'group', unitPrice: price,
     subtotalBeforeDiscount, discountAmount

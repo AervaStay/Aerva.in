@@ -60,12 +60,19 @@ async function optOut(sql, guestId) {
 // A few homes worth coming back for: live stays with the most reviews, then newest.
 async function featuredHomes(sql) {
   try {
-    return await sql`
-      SELECT l.id, l.property_name, l.city, l.area, l.nightly_rate, COALESCE(l.cover_photo_url, l.photo_urls->>0) AS photo
+    const rows = await sql`
+      SELECT l.id, l.property_name, l.city, l.area, l.nightly_rate, l.property_type, l.listing_type, COALESCE(l.cover_photo_url, l.photo_urls->>0) AS photo
       FROM listings l
       WHERE l.status = 'approved' AND COALESCE(l.listing_type, 'stay') = 'stay'
       ORDER BY (SELECT count(*) FROM orders o WHERE o.listing_id = l.id AND o.status = 'paid') DESC, l.created_at DESC
       LIMIT 3`;
+    // All-in prices (owner, 8 Dec 2026): the price the site shows, with
+    // Aerva's guest fee in it. Left as the host's price if the rates can't be read.
+    try {
+      const R = require('./_rates'); const now = await R.currentRates(sql);
+      rows.forEach(h => { const g = Number(now.guest[R.rateType(h)]); if (g > 0 && Number(h.nightly_rate) > 0) h.nightly_rate = Math.round(Number(h.nightly_rate) * (1 + g / 100)); });
+    } catch (e) { /* host's price */ }
+    return rows;
   } catch (e) { return []; }
 }
 
