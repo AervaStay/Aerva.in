@@ -162,10 +162,44 @@ function plainError(message, itemCount) {
 
 // The breakdown a guest sees: the price quote, and the "prices have been
 // changed recently" answer. Amounts in rupees; the page formats them.
-function priceLines(stayDetails, experienceDetails, { gst, fee, deposit, coupon = 0, feeCredit = 0, feeGst = 0 }) {
+// ALL-IN PRICES (owner, 8 Dec 2026: "the price you see is the price you
+// pay"). The page shows every price with Aerva's guest service fee already
+// in it, so the checkout rows carry it too: "₹5,400 × 2 nights", not
+// "₹5,000 × 2 nights" plus a fee line at the end. The fee is still sent as
+// its own line, marked included, for the "See price breakdown" part; the
+// total and what is charged do not change. Each item's fee goes into the
+// lines it was charged on (room, extra guests, offer, pets, animals,
+// amenities; an experience and its offer). The room line (or the
+// experience line) takes any rounding, so the rows still add up exactly.
+const FEE_BEARING = new Set(['room', 'extra', 'discount', 'pets', 'service', 'amenities', 'experience']);
+function foldFeeIntoLines(lines, groups) {
+  const feeLine = lines.find(l => l.kind === 'fee');
+  groups.forEach(({ x, lines: made }) => {
+    const own = made.filter(l => FEE_BEARING.has(l.kind));
+    const head = own.find(l => l.kind === 'room' || l.kind === 'experience');
+    const fee = Math.round(Number(x.guestServiceFee) || 0);
+    if (!head) return;
+    const r = Number(x.guestFeeRatePct) || 0;
+    const base = own.reduce((t, l) => t + (Number(l.amount) || 0), 0);
+    own.forEach(l => {
+      l.hostAmount = l.amount;
+      if (l !== head) l.amount = Math.round(l.amount * (1 + r / 100));
+    });
+    const others = own.filter(l => l !== head).reduce((t, l) => t + l.amount, 0);
+    head.amount = base + fee - others;
+    if (head.kind === 'room') head.rate = head.nights ? Math.round(head.amount / head.nights) : head.amount;
+    if (head.kind === 'experience' && head.unitPrice) head.unitPrice = Math.round(Number(head.unitPrice) * (1 + r / 100));
+  });
+  if (feeLine) { feeLine.included = true; feeLine.label = 'Aerva service fee'; }
+  return lines;
+}
+
+function priceLines(stayDetails, experienceDetails, { gst, fee, deposit, coupon = 0, feeCredit = 0, feeGst = 0, allIn = true }) {
   const lines = [];
+  const groups = [];   // which lines each stay or experience made, for foldFeeIntoLines
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   stayDetails.forEach(x => {
+    const from = lines.length;
     const roomTotal = x.roomPortion + x.discountAmount - x.extraGuestCharge;
     lines.push({ kind: 'room', item: x.suite, label: `${x.suite} — ${plural(x.nights, 'night')}`, amount: roomTotal,
                  rate: x.nights ? Math.round(roomTotal / x.nights) : roomTotal, nights: x.nights, guests: x.guests, withExperience: !!x.withExperienceId });
@@ -181,12 +215,15 @@ function priceLines(stayDetails, experienceDetails, { gst, fee, deposit, coupon 
     // The free cancellation add-on (_pricing.js): its GST is in the GST line.
     if (x.freeCancelFee) lines.push({ kind: 'free_cancel', item: x.suite, label: `Free cancellation (until ${(x.freeCancelOffer || {}).untilLabel || ''})`, amount: x.freeCancelFee,
                                      until: (x.freeCancelOffer || {}).until || null, untilLabel: (x.freeCancelOffer || {}).untilLabel || '' });
+    groups.push({ x, lines: lines.slice(from) });
   });
   experienceDetails.forEach(x => {
+    const from = lines.length;
     const before = x.subtotalBeforeDiscount != null ? x.subtotalBeforeDiscount : x.subtotal;
     lines.push({ kind: 'experience', item: x.suite, label: x.priceUnit === 'per_person' ? `${x.suite} — ${plural(x.guests, 'guest')}` : x.suite,
                  amount: before, unitPrice: x.unitPrice, guests: x.guests, perPerson: x.priceUnit === 'per_person' });
     if (x.discountAmount) lines.push({ kind: 'discount', item: x.suite, label: 'Offer applied', amount: -x.discountAmount });
+    groups.push({ x, lines: lines.slice(from) });
   });
   // GST is listed whether or not it comes to anything (owner, 14 Nov 2026:
   // "always show GST along with other even if it is 0"), beside the guest
@@ -197,6 +234,7 @@ function priceLines(stayDetails, experienceDetails, { gst, fee, deposit, coupon 
   const rates = [...new Set([...stayDetails, ...experienceDetails].map(x => Number(x.gstRate)).filter(r => r > 0))];
   lines.push({ kind: 'gst', label: rates.length === 1 ? `GST (${rates[0]}%)` : 'GST', amount: gst });
   lines.push({ kind: 'fee', label: 'Guest service fee', amount: fee });
+  if (allIn) foldFeeIntoLines(lines, groups);
   if (deposit) lines.push({ kind: 'deposit', label: 'Refundable deposit', amount: deposit });
   if (coupon) lines.push({ kind: 'coupon', label: 'Coupon', amount: -coupon });
   if (feeCredit) lines.push({ kind: 'fee_credit', label: 'Aerva credit', amount: -feeCredit });

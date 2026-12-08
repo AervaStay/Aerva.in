@@ -413,7 +413,11 @@ module.exports = async (req, res) => {
       // Commission in force now for this listing's property type, for the
       // "what you receive" preview (Admin → Commission settings, _rates.js).
       try { listing.host_commission_rate = await require('./_rates').rateAt(sql, 'host', require('./_rates').rateType(listing)); } catch (e) { /* preview falls back */ }
-      return res.status(200).json({ listing, paidAmenities, blockedDates, promotions, customFields, rooms, bookedRanges, pendingPriceChanges, today: localTodayIn(listing.timezone) });
+      // The guest fee in force for this home, so the page can show the price
+      // guests see (all-in prices, owner, 8 Dec 2026). Never fails the load.
+      let guestFeeRate = null;
+      try { guestFeeRate = (await require('./_rates').ratesFor(sql, listing)).guest; } catch (e) { guestFeeRate = null; }
+      return res.status(200).json({ listing, paidAmenities, blockedDates, promotions, customFields, rooms, bookedRanges, pendingPriceChanges, guestFeeRate, today: localTodayIn(listing.timezone) });
     } catch (err) {
       console.error('update-listing-pricing (GET) error:', err);
       return res.status(500).json({ error: 'Could not load your listing right now. Please try again.' });
