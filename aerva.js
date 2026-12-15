@@ -4801,7 +4801,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }
 
     const priceLine = exp.price
-      ? `<span class="suite-price-amount">${fmtGuest(gRate(exp, exp.price))}</span> <span class="suite-price-unit">${exp.experience_price_unit === 'per_person' ? 'per person' : 'per group'}</span>`
+      ? `<span class="suite-price-amount">${guestPrice(gRate(exp, exp.price))}</span> <span class="suite-price-unit">${exp.experience_price_unit === 'per_person' ? 'per person' : 'per group'}</span>`
       : '<span class="suite-price-unit">Price on request</span>';
     const durationText = exp.experience_duration_days > 1
       ? exp.experience_duration_days + ' days'
@@ -5947,7 +5947,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       <div class="layout-opts" role="radiogroup" aria-label="How much of the home">${opts.map(o => `
         <button type="button" class="layout-opt${o.key === cur ? ' is-on' : ''}" role="radio" aria-checked="${o.key === cur}" data-layout-key="${escapeMessageHtml(o.key)}">
           <span><b>${escapeMessageHtml(o.label)}</b><small>${escapeMessageHtml(o.note)}</small></span>
-          <span class="layout-price">${o.rate ? fmtGuest(gRate(l, o.rate)) : ''}<small>a night</small></span>
+          <span class="layout-price">${o.rate ? guestPrice(gRate(l, o.rate)) : ''}<small>a night</small></span>
         </button>`).join('')}</div>
       <p class="layout-warn" hidden></p>
     </div>`;
@@ -6122,7 +6122,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // on the card now — a second line repeating it was exactly the kind
     // of detail that made these look busy.
     const priceLine = listing.nightly_rate
-      ? `From <strong>${fmtGuest(gRate(listing, aervaLowestRate(listing)))}</strong>/night`
+      ? `From <strong>${guestPrice(gRate(listing, aervaLowestRate(listing)))}</strong>/night`
       : 'Price on request';
 
     // "New" badge — driven entirely by the listing's real created_at date,
@@ -6253,7 +6253,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         ${tasteLineFor(listing)}
         <div class="suite-line">
           ${listing.nightly_rate
-            ? `${aervaLayouts(listing).length ? '<span class="suite-price-unit">from </span>' : ''}<span class="suite-price-amount">${fmtGuest(gRate(listing, aervaLowestRate(listing)))}</span><span class="suite-price-unit"> per night</span>`
+            ? `${aervaLayouts(listing).length ? '<span class="suite-price-unit">from </span>' : ''}<span class="suite-price-amount">${guestPrice(gRate(listing, aervaLowestRate(listing)))}</span><span class="suite-price-unit"> per night</span>`
             : '<span class="suite-price-unit">Price on request</span>'}
           ${ratingBit(listing)}
         </div>
@@ -6526,7 +6526,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           <span class="mr-card-drive">${mrDrive(h.min)}</span>
           <h4>${escapeMessageHtml(l.property_name || '')}</h4>
           <span class="mr-card-place">${escapeMessageHtml([formatCityArea(l), Number(l.bedrooms) >= 1 ? `${Number(l.bedrooms)} bedroom${Number(l.bedrooms) === 1 ? '' : 's'}` : l.property_type].filter(Boolean).join(' · '))}</span>
-          <span class="mr-card-price">${l.nightly_rate ? `<strong>${fmtGuest(gRate(l))}</strong> a night` : 'Price on request'}${n && l.rating != null ? ` · ★ ${Number(l.rating).toFixed(1)}` : ' · New'}</span>
+          <span class="mr-card-price">${l.nightly_rate ? `<strong>${guestPrice(gRate(l))}</strong> a night` : 'Price on request'}${n && l.rating != null ? ` · ★ ${Number(l.rating).toFixed(1)}` : ' · New'}</span>
         </div>`;
       card.addEventListener('mouseenter', () => mrHighlight(l.id, false));
       list.appendChild(card);
@@ -6626,13 +6626,13 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // them (#belowHero, aerva.css), so "out of sight" means covered, not
     // scrolled away.
     const below = document.getElementById('belowHero');
-    const covered = (el, by) => !!(below && el && getComputedStyle(hero).position === 'sticky' && below.getBoundingClientRect().top < el.getBoundingClientRect().bottom - by);
+    const covered = (el, by) => !!(below && el && getComputedStyle(hero).position === 'sticky' && (el === hero || hero.contains(el)) && below.getBoundingClientRect().top < el.getBoundingClientRect().bottom - by);
     const update = () => {
       // On a computer the search never scrolls above the header: it stays
       // put with the photos and the results slide up over it. There,
       // "past" means covered (found 15 Dec 2026: the pinned bar never came
       // and the search was simply hidden under the results).
-      const sticky = getComputedStyle(hero).position === 'sticky';
+      const sticky = getComputedStyle(hero).position === 'sticky' && hero.contains(bar);
       const barSeen = barOn && !covered(bar, 40);
       const heroSeen = heroOn && !covered(hero, hero.getBoundingClientRect().height * 0.85);
       // Only once the search has been scrolled PAST (above the screen), not
@@ -6653,6 +6653,16 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     pin.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pin]'); if(!b) return;
       const which = b.dataset.pin;
+      // Phones: the search is a sheet — open it where you are.
+      if(document.body.classList.contains('sb-phone') && window.aervaOpenSearchSheet){
+        window.aervaOpenSearchSheet();
+        setTimeout(() => {
+          if(which === 'when'){ const d = document.getElementById('dateRangeBtn'); if(d) d.click(); }
+          else if(which === 'who'){ const g = document.getElementById('guestsTriggerBtn'); if(g) g.click(); }
+          else { const c = document.getElementById('searchCity'); if(c) c.focus(); }
+        }, 60);
+        return;
+      }
       if(getComputedStyle(hero).position === 'sticky') window.scrollTo({ top: 0, behavior: 'smooth' });
       else bar.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setTimeout(() => {
@@ -6856,7 +6866,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const guests = (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? Math.max(...m.map(Number)) : 0; })();
     const n = Number(l.review_count) || 0;
     const facts = [
-      ['Price', l.nightly_rate ? `<strong>${fmtGuest(gRate(l))}</strong> a night` : 'On request'],
+      ['Price', l.nightly_rate ? `<strong>${guestPrice(gRate(l))}</strong> a night` : 'On request'],
       guests ? ['Sleeps', String(guests)] : null,
       Number(l.bedrooms) >= 1 ? ['Bedrooms', String(Number(l.bedrooms))] : null,
       (l.check_in_time || l.check_out_time) ? ['Check-in / out', `${esc(nice(l.check_in_time) || '—')} / ${esc(nice(l.check_out_time) || '—')}`] : null,
@@ -6995,6 +7005,20 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const first = (t.match(/^.{20,160}?[.!?](\s|$)/) || [t.slice(0, 140) + (t.length > 140 ? '…' : '')])[0].trim();
     return first;
   };
+  // THE SEARCH AT THE TOP (owner, 16 Dec 2026: the search bar "redesign").
+  // While the photos and map are shown, the slim search sits first on the
+  // page, under the header — not inside the photos, which stay still while
+  // the page slides over them (that is what hid it on a computer). Without
+  // the photos it goes back to being the big photo band, in its old place.
+  function placeSearchBand(){
+    const bg = document.getElementById('filterBgWrap'), hero = document.getElementById('heroSplit'), suites = document.getElementById('suites');
+    if(!bg || !hero || !suites) return;
+    const top = bg.classList.contains('is-compact');
+    if(top && bg.parentElement !== suites){ suites.insertBefore(bg, suites.firstElementChild); }
+    else if(!top && bg.parentElement !== hero){ hero.appendChild(bg); }
+    try{ if(typeof renderLongWeekends === 'function') renderLongWeekends(); }catch(e){}
+  }
+  window.aervaPlaceSearchBand = placeSearchBand;
   function renderSpotlight(){
     const sec = document.getElementById('spotlight'), promise = document.getElementById('spPromise');
     if(!sec) return;
@@ -7017,6 +7041,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const bgWrap = document.getElementById('filterBgWrap');
     const wasCompact = !!(bgWrap && bgWrap.classList.contains('is-compact'));
     if(bgWrap) bgWrap.classList.toggle('is-compact', show);
+    placeSearchBand();
     if(!show && bgSlideshowState === 'waiting') startFilterBgSlideshow();
     // The occasion's effect goes where the big photo is: drawn again
     // whenever that moves (spotlight shown or hidden, band slim or not).
@@ -7122,7 +7147,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           return `<div class="dest-card${i === 0 ? ' is-first' : ''}" role="button" tabindex="0" data-dest-home="${Number(b.id)}" aria-label="${escapeMessageHtml((b.property_name || 'Home') + ', ' + d.name)}">
             <img ${aervaImgAttrs(d.photo, i === 0 ? 1080 : 640)} alt="" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>
             <span class="dest-tag">${[when, `${d.homes} home${d.homes === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span>
-            <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b><span>${escapeMessageHtml(b.property_name || '')}${b.nightly_rate ? ` · ${fmtGuest(gRate(b))} a night` : ''}</span></span>
+            <span class="dest-t"><b>${escapeMessageHtml(d.name)}</b><span>${escapeMessageHtml(b.property_name || '')}${b.nightly_rate ? ` · ${guestPrice(gRate(b))} a night` : ''}</span></span>
             ${d.homes > 1 ? `<button type="button" class="dest-all" data-dest="${escapeMessageHtml(d.name)}">All homes ›</button>` : ''}</div>`;   // no count on the button (owner, 8 Dec 2026)
         }).join('')}</div>`;
       // Arya's line comes alive once her guide for that city is in.
@@ -7160,7 +7185,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const n = Number(l.review_count) || 0;
     document.getElementById('spFacts').innerHTML = [escapeMessageHtml(formatCityArea(l)), escapeMessageHtml(aervaTypeLabel(l)),
       (() => { const m = String(l.max_guests || '').match(/\d+/g); return m ? 'Sleeps ' + Math.max(...m.map(Number)) : ''; })(),
-      l.nightly_rate ? `from <strong>${fmtGuest(gRate(l))}</strong> a night` : '',
+      l.nightly_rate ? `from <strong>${guestPrice(gRate(l))}</strong> a night` : '',
       n && l.rating != null ? `★ ${Number(l.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ');
     const isFav = getFavoriteIds().includes(String(l.id));
     const heart = document.getElementById('spHeart');
@@ -7271,8 +7296,13 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const list = (searching || currentCategoryFilter === 'experiences') ? [] : longWeekendsAhead();
     sec.hidden = !list.length;
     if(!list.length) return;
-    // First on the page: clear of the fixed header (owner, 8 Dec 2026).
-    try{ const hd = document.querySelector('header'); sec.style.paddingTop = ((hd ? hd.offsetHeight : 80) + 24) + 'px'; }catch(e){}
+    // First on the page: clear of the fixed header (owner, 8 Dec 2026) —
+    // unless the search sits above it (16 Dec 2026), which clears it.
+    try{
+      const prev = sec.previousElementSibling;
+      if(prev && prev.id === 'filterBgWrap') sec.style.paddingTop = '8px';
+      else { const hd = document.querySelector('header'); sec.style.paddingTop = ((hd ? hd.offsetHeight : 80) + 24) + 'px'; }
+    }catch(e){}
     const key = list.map(w => w.arrival).join(',');
     const grid = document.getElementById('lwGrid');
     grid.innerHTML = list.map(w => {
@@ -15438,7 +15468,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       ${withoutStay.map(exp => `
         <div class="listing-modal-paid-amenity">
           <span><a href="index.html?experience=${exp.id}" target="_blank" rel="noopener" style="color:var(--gold-deep); text-decoration:underline;">${escapeMessageHtml(exp.property_name)}</a></span>
-          <span>${exp.price ? fmtGuest(gRate(exp, exp.price)) + (exp.experience_price_unit === 'per_person' ? '/person' : '/group') : ''}</span>
+          <span>${exp.price ? guestPrice(gRate(exp, exp.price)) + (exp.experience_price_unit === 'per_person' ? '/person' : '/group') : ''}</span>
         </div>
       `).join('')}
     ` : '';
@@ -16665,7 +16695,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           <input type="checkbox" data-room-id="${room.id}" ${room.available ? '' : 'disabled'} style="width:auto;">
           <span style="flex:1; min-width:0;">
             <strong style="display:block; font-size:14px;">${escapeMessageHtml(room.roomName || 'Room')}</strong>
-            <span style="font-size:12px; opacity:0.65;">Sleeps up to ${max} · ${fmtGuest(gx(listing, room.price))}/night${room.available ? '' : ' · Not available these dates'}</span>
+            <span style="font-size:12px; opacity:0.65;">Sleeps up to ${max} · ${guestPrice(gx(listing, room.price))}/night${room.available ? '' : ' · Not available these dates'}</span>
           </span>
         </label>
         <div class="resort-room-guests" data-guests-for="${room.id}" style="display:none; margin:8px 0 0 88px;">
@@ -16944,7 +16974,7 @@ function aervaAmenityGridHtml(list, opts = {}){
             <h4>${escapeMessageHtml(exp.hosting_property_name)}</h4>
             <div class="exp-stay-card-loc">${escapeMessageHtml(exp.hosting_area ? exp.hosting_area + ', ' + exp.hosting_city : (exp.hosting_city || ''))}</div>
           </div>
-          ${hostingIsBookable ? `<div class="exp-stay-card-price">From <strong>${fmtGuest(gRate({ id: exp.hosting_listing_id }, exp.hosting_nightly_rate))}</strong>/night</div>` : ''}
+          ${hostingIsBookable ? `<div class="exp-stay-card-price">From <strong>${guestPrice(gRate({ id: exp.hosting_listing_id }, exp.hosting_nightly_rate))}</strong>/night</div>` : ''}
         </div>
         ${hostingIsBookable ? `
           <a href="index.html?listing=${exp.hosting_listing_id}" target="_blank" rel="noopener" class="exp-view-listing-btn">
@@ -19349,28 +19379,38 @@ function aervaAmenityGridHtml(list, opts = {}){
     const pos = getComputedStyle(h).position;
     return (pos === 'fixed' || pos === 'sticky') ? Math.max(0, h.getBoundingClientRect().bottom) : 0;
   }
+  // SEARCH PANELS, REBUILT (owner, 16 Dec 2026: "Redesign this to make it
+  // work without any errors"). A panel opens directly under the part of the
+  // bar that was tapped, fixed to the window (the page is held still while
+  // it is open, so it cannot drift). It never scrolls the page any more —
+  // that scroll is what pushed the guests panel 400px below "Who" when the
+  // photos stay still and the page slides over them, and what made a click
+  // on the bar jump the page. If there is not room below, it opens above,
+  // or it scrolls inside itself. Phones keep the centred sheet (CSS).
   function placeSearchPanel(el, anchor, scrollToFit){
     if(window.innerWidth <= 640 || !anchor){
       el.style.position = 'fixed'; el.style.top = ''; el.style.left = ''; el.style.maxHeight = '';
       return;
     }
-    el.style.position = 'absolute';
-    el.style.maxHeight = '';
-    const gap = 10, margin = 16, top0 = headerBottom() + 12;
-    let r = anchor.getBoundingClientRect();
-    if(scrollToFit){
-      const overflowBelow = r.bottom + gap + el.offsetHeight + margin - window.innerHeight;
-      let delta = 0;
-      if(r.top < top0) delta = r.top - top0;
-      else if(overflowBelow > 0) delta = Math.min(overflowBelow, r.top - top0);
-      if(delta) { window.scrollBy({ top: delta, left: 0, behavior: 'instant' }); r = anchor.getBoundingClientRect(); }
-    }
-    const width = el.offsetWidth;
-    const minLeft = margin, maxLeft = Math.max(margin, document.documentElement.clientWidth - width - margin);
-    el.style.top = (r.bottom + gap + window.scrollY) + 'px';
-    el.style.left = (Math.min(Math.max(r.left, minLeft), maxLeft) + window.scrollX) + 'px';
-    const room = window.innerHeight - (r.bottom + gap) - margin;
-    if(room > 200 && el.offsetHeight > room){ el.style.maxHeight = room + 'px'; el.style.overflowY = 'auto'; }
+    const seg = anchor.closest('.search-field') || anchor;
+    const gap = 10, margin = 14, top0 = headerBottom() + 8;
+    el.style.position = 'fixed';
+    el.style.maxHeight = ''; el.style.overflowY = '';
+    el.style.top = '0px'; el.style.left = '0px';
+    const r = seg.getBoundingClientRect();
+    const h = el.offsetHeight, w = el.offsetWidth;
+    const below = window.innerHeight - (r.bottom + gap) - margin;
+    const above = r.top - gap - top0;
+    let top, maxH = null;
+    if(h <= below) top = r.bottom + gap;
+    else if(h <= above) top = r.top - gap - h;
+    else if(below >= above){ top = r.bottom + gap; maxH = Math.max(160, below); }
+    else { maxH = Math.max(160, above); top = r.top - gap - maxH; }
+    const vw = document.documentElement.clientWidth;
+    const left = Math.min(Math.max(r.left, margin), Math.max(margin, vw - w - margin));
+    el.style.top = Math.round(top) + 'px';
+    el.style.left = Math.round(left) + 'px';
+    if(maxH){ el.style.maxHeight = Math.round(maxH) + 'px'; el.style.overflowY = 'auto'; }
   }
   function lockPageForPanel(){
     const root = document.documentElement;
@@ -19391,6 +19431,42 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(e.key !== 'Escape' || !openPanels.size) return;
     closeCalendar(); closeGuestsDropdown(); closeMoreFiltersDropdown();
   });
+  // PHONES: the search as one summary line that opens a full-screen sheet
+  // (owner, 16 Dec 2026). The bar's own fields, panels and Search button
+  // are used as they are; only how it is shown changes.
+  (function wireSearchSheet(){
+    const bar = document.getElementById('searchBar');
+    if(!bar || bar.dataset.sheetWired) return;
+    bar.dataset.sheetWired = '1';
+    const sum = document.createElement('button');
+    sum.type = 'button'; sum.className = 'sb-summary'; sum.id = 'sbSummary';
+    sum.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><div><b data-sb="where"></b><span data-sb="rest"></span></div>';
+    bar.parentNode.insertBefore(sum, bar);
+    const head = document.createElement('div');
+    head.className = 'sb-sheet-head';
+    head.innerHTML = '<b>Search</b><button type="button" aria-label="Close search">✕</button>';
+    bar.insertBefore(head, bar.firstChild);
+    const val = (id, ph) => { const el = document.getElementById(id); const v = el ? String(el.tagName === 'INPUT' ? el.value : el.textContent).trim() : ''; return v && !/^Add (dates|guests)$/i.test(v) ? v : ph; };
+    const fill = () => {
+      sum.querySelector('[data-sb="where"]').textContent = val('searchCity', 'Where to?').split(',')[0];
+      sum.querySelector('[data-sb="rest"]').textContent = val('dateRangeBtn', 'Any dates') + ' · ' + val('guestsTriggerBtn', 'Add guests');
+    };
+    const phone = () => window.innerWidth <= 640;
+    const sync = () => { document.body.classList.toggle('sb-phone', phone()); if(!phone()) close(); fill(); };
+    const open = () => { fill(); bar.classList.add('sb-open'); document.documentElement.classList.add('sb-sheet-lock'); };
+    function close(){ bar.classList.remove('sb-open'); document.documentElement.classList.remove('sb-sheet-lock'); fill(); }
+    sum.addEventListener('click', open);
+    head.querySelector('button').addEventListener('click', close);
+    // Searching closes the sheet and shows the results.
+    const go = document.getElementById('searchBtn');
+    if(go) go.addEventListener('click', () => { if(bar.classList.contains('sb-open')) setTimeout(close, 0); });
+    document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && bar.classList.contains('sb-open') && !document.querySelector('.calendar-dropdown.open, .guests-dropdown.open, .more-filters-dropdown.open')) close(); });
+    ['input', 'change', 'click'].forEach(ev => document.addEventListener(ev, () => setTimeout(fill, 50), true));
+    window.addEventListener('resize', sync, { passive: true });
+    sync();
+    window.aervaOpenSearchSheet = open;
+  })();
+
   // A click anywhere on a Where / When / Who segment acts on that field,
   // not just on its small text.
   document.querySelectorAll('#searchBar > .search-field').forEach(seg => {
