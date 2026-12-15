@@ -913,6 +913,10 @@ async function adminGet(sql, id) {
            (to_jsonb(o)->>'payout_rest_held_at') IS NOT NULL AS payout_rest_held,
            EXISTS (SELECT 1 FROM listing_guest_blocks bk WHERE bk.listing_id = COALESCE(t.listing_id, o.listing_id) AND bk.guest_id = o.guest_id) AS guest_blocked_here,
            (SELECT (to_jsonb(hh)->>'payouts_held_at') IS NOT NULL FROM hosts hh WHERE hh.id = l.host_id) AS host_payouts_held,
+           -- A natural disaster / government order cancellation waiting for a
+           -- decision on this booking (owner, 16 Dec 2026: CR first, then Approvals).
+           (SELECT cr.id FROM cancellation_requests cr WHERE cr.order_id = t.order_id AND cr.status = 'pending' AND cr.decided_at IS NULL
+              AND cr.reason_code IN ('environmental', 'travel_restriction') ORDER BY cr.id DESC LIMIT 1) AS disaster_request_id,
            -- "Follows on from SR-…" (23 Nov 2026), and any that follow on from this one.
            (SELECT p.ref FROM support_tickets p WHERE p.id = (to_jsonb(t)->>'follows_on_id')::int) AS follows_on_ref,
            (to_jsonb(t)->>'follows_on_id')::int AS follows_on_id,
@@ -1147,13 +1151,13 @@ async function eraseForAccount(sql, guestId) {
 // Support, and in Admin → Support (urgent first). Returns the ticket, or
 // null before the support tables exist. Never sends the generic
 // acknowledgement — the caller emails what matters.
-async function openSystemRequest(sql, { guestId, role = 'guest', category = 'cancellation_refund', subject, body, orderId = null, urgent = false }) {
+async function openSystemRequest(sql, { guestId, role = 'guest', category = 'cancellation_refund', subject, body, orderId = null, urgent = false, status = 'in_progress' }) {
   try {
     let ticket;
     for (let i = 0; i < 20 && !ticket; i++) {
       ticket = (await sql`
         INSERT INTO support_tickets (ref, guest_id, role, category, subject, order_id, status, last_support_message_at, first_response_at)
-        VALUES (${randomRef()}, ${guestId}, ${role}, ${category}, ${clean(subject, SUBJECT_MAX)}, ${orderId}, 'in_progress', now(), now())
+        VALUES (${randomRef()}, ${guestId}, ${role}, ${category}, ${clean(subject, SUBJECT_MAX)}, ${orderId}, ${['open', 'in_progress'].includes(status) ? status : 'in_progress'}, now(), now())
         ON CONFLICT (ref) DO NOTHING RETURNING *`)[0];
     }
     if (!ticket) return null;

@@ -5624,3 +5624,39 @@ html.sb-sheet-lock #searchScrim{ display:none !important; }
 .sp-arr:focus-visible{ opacity:1; outline:2px solid #8a6c39; outline-offset:2px; }
 /* Touch screens swipe the photos; no arrows there. */
 @media (hover:none){ .sp-arr{ display:none !important; } }
+/* Chat text is always plain and readable, pasted or typed (16 Dec 2026). */
+.inbox-message-bubble, .inbox-message-bubble *{ font-family:'Jost', sans-serif; font-weight:400; font-style:normal; }
+.inbox-message-row.mine .inbox-message-bubble *{ color:var(--cream); }
+.inbox-message-row.mine .inbox-message-bubble::selection, .inbox-message-row.mine .inbox-message-bubble *::selection{ background:rgba(244,235,227,0.85); color:#1c1b19; }
+.inbox-message-bubble{ overflow-wrap:anywhere; }
+/* "What would I get back?" — sections with headings (16 Dec 2026). */
+.payout-overlay .payout-sheet h3.rp-head{ font-family:'Jost', sans-serif; font-size:11.5px; font-weight:600; letter-spacing:0.12em; text-transform:uppercase; color:#8a6c39 !important; margin:18px 0 8px; padding-top:14px; border-top:1px solid #ece3d6; }
+.payout-overlay .payout-sheet #rpBody > h3.rp-head:first-child, .payout-overlay .payout-sheet #pcBody > h3.rp-head:first-child{ margin-top:0; padding-top:0; border-top:0; }
+.payout-sheet .rp-text{ font-size:14.5px; line-height:1.55; margin:0 0 10px; color:#2a2620; }
+.payout-sheet .rp-table{ width:100%; border-collapse:collapse; font-size:13.5px; margin:4px 0 10px; }
+.payout-sheet .rp-table th{ text-align:left; font-weight:600; font-size:12px; color:#6e675d; padding:6px 8px; border-bottom:1px solid #e3d8c8; }
+.payout-sheet .rp-table td{ padding:7px 8px; border-bottom:1px solid #f0e9de; }
+.payout-sheet .rp-table tr.is-now td{ background:#f6efe3; font-weight:600; }
+.payout-sheet .rp-now{ display:inline-block; margin-left:6px; font-size:10.5px; font-weight:600; letter-spacing:0.06em; text-transform:uppercase; background:#1c1a17; color:#f4eadc; padding:2px 7px; border-radius:999px; }
+.payout-sheet .rp-notes{ margin:0 0 6px; padding-left:18px; font-size:13.5px; line-height:1.55; color:#4a443c; }
+/* Every guest sheet: even spacing between parts, each figure on its own ruled line (16 Dec 2026). */
+.payout-overlay .payout-sheet h2{ margin-bottom:8px !important; }
+.payout-overlay .payout-sheet p{ margin-top:0; }
+.payout-overlay .payout-sheet .payout-muted + .payout-muted{ margin-top:10px; }
+.payout-overlay .payout-sheet .payout-line{ padding:10px 0; border-bottom:1px solid #f1ebe1; align-items:baseline; }
+.payout-overlay .payout-sheet .payout-line > span:last-child{ white-space:nowrap; text-align:right; }
+.payout-overlay .payout-sheet .payout-label{ display:block; font-size:13.5px; font-weight:600; margin:14px 0 4px; }
+.payout-overlay .payout-sheet .btn{ margin-top:18px; }
+.payout-overlay .payout-sheet .rp-notes li{ margin-bottom:6px; }
+.payout-overlay .payout-sheet .rp-head + .payout-line{ padding-top:4px; }
+.payout-overlay .payout-sheet .btn:hover:not(:disabled){ background:var(--ink); color:var(--cream) !important; }
+.payout-overlay .payout-sheet .payout-line:last-child{ border-bottom:0; }
+.payout-overlay .payout-sheet .payout-line + h3.rp-head{ border-top:0; padding-top:4px; }
+/* Change booking: the availability calendar (16 Dec 2026). */
+.payout-sheet .ch-cal{ margin:4px 0 16px; padding:14px; border:1px solid #ece3d6; border-radius:12px; background:#fffdf9; }
+.payout-sheet .ch-cal .ap-months{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+@media (max-width:560px){ .payout-sheet .ch-cal .ap-months{ grid-template-columns:1fr; } .payout-sheet .ch-cal .ap-month + .ap-month{ display:none; } }
+.ap-day.is-own:not(.is-start):not(.is-end):not(.is-in){ background:#efe3cc; color:#6b5222; }
+.ap-legend i.is-own{ background:#efe3cc; }
+/* Host-written text: a reminder to write clearly (16 Dec 2026). */
+.host-writing-hint{ font-size:12.5px; line-height:1.5; color:#6b5222; background:#faf5ec; border-left:3px solid #c9a96e; padding:8px 10px; margin:6px 0 14px; border-radius:4px; }

@@ -232,7 +232,7 @@ async function answer(sql, razorpay, { guestId, ref, accept, payment }) {
     await logAudit(sql, { action: 'host_cancel_confirmation_failed', success: false, actorType: 'host', actorIdentifier: String(guestId), targetType: 'order', targetId: c.order_id, metadata: { error: String(err.message || err).slice(0, 300), couponHeld: held ? held.id : null } });
     await mailer().sendMail(process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in', `Host confirmed, but booking #${c.order_id} could not be cancelled`,
       `<p>The host confirmed Aerva cancelling booking #${Number(c.order_id)} (request ${esc(t.ref)}), but it could not be cancelled: ${esc(String(err.message || err).slice(0, 300))}</p><p>Nothing changed; the host can confirm again${held ? ' (the coupon they paid stays held for it)' : ''}. Check Admin → Refunds.</p>`);
-    throw userError('The booking could not be cancelled right now, so nothing has changed' + (held ? ' (your coupon payment is kept for when you confirm again)' : '') + '. Please try again in a few minutes; Aerva Support has been told.', 503);
+    throw userError('The booking could not be cancelled right now, so nothing has changed' + (held ? ' (your coupon payment is kept for when you confirm again)' : '') + '. Please try again in a few minutes; Aerva Support has been informed.', 503);
   }
   // Cancelled: the coupon the host paid goes to the guest, released
   // automatically after the delay (_coupons.js) — never charged to a payout.

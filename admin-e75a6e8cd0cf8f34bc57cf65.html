@@ -810,7 +810,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-12-06a"></script>
+<script src="aerva-policies.js?v=2026-12-16a"></script>
 </head>
 <body>
 
@@ -958,14 +958,17 @@
          Price changes stayed on whatever was last loaded (owner, 22 Nov
          2026, looking at two reports that needed nothing from him). -->
     <div class="tds-bar"><label>Show <select id="apStatus" onchange="loadApprovalsFiltered()"><option value="pending">Waiting for approval</option><option value="done">Decided</option><option value="all">All</option></select></label></div>
+    <!-- Price changes first: a host is waiting on these and the section used to
+         sit fourth, under check-ins, cancellations and groups (owner, 16 Dec 2026:
+         "I see nothing on admin portal"). -->
+    <h3 style="margin:18px 0 6px;">Price changes<span class="inf" tabindex="0" role="note" aria-label="About price changes">i<span class="inf-tip" id="apPriceRules">A host's unusual change on a live listing waits here; guests keep seeing the current price until it is approved.</span></span></h3>
+    <div id="apPriceBody"><p class="lk-empty">Loading…</p></div>
     <div id="apCheckinSection"><h3 style="margin:18px 0 6px;">Check-in promise<span class="inf" tabindex="0" role="note" aria-label="About the check-in promise">i<span class="inf-tip"><strong>Urgent. Admin only.</strong> A guest reported on arrival that the place does not exist, or is not as listed or not available.<br><br>Confirm it (the host failed) or clear it (not upheld). A fake-listing report hides that listing at once; confirmed, the listing stays blocked and only Aerva unblocks it, and its future bookings appear below to move or refund.<br><br>Once confirmed: find places — same city, free, fitting the party, nearest first then closest in price — and send up to 3. The guest pays only the difference in price and GST, or gets the difference back as Aerva credit. Or refund in full: price, GST, deposit and service fee.<br><br>The host is not paid for that booking, and anything already paid out comes off their later payouts.</span></span></h3>
     <div id="apCheckinBody"><p class="lk-empty">Loading…</p></div></div>
     <h3 style="margin:18px 0 6px;">Natural disaster cancellations<span class="inf" tabindex="0" role="note" aria-label="About natural disaster cancellations">i<span class="inf-tip">A guest asked to cancel for a natural disaster or a government order or travel restriction, with proof. It comes here at once — the host cannot decline it. <strong>Check the proof.</strong><br><br><strong>Approve:</strong> the booking is cancelled, and what the guest paid — price, GST, service fee and any free-cancellation add-on — becomes ordinary Aerva credit, with the deposit refunded to the payment. They can use that credit for new dates or have it refunded to the original payment at any time. A coupon part comes back as a coupon. The host gets no payout.<br><br><strong>Reject,</strong> with a reason the guest is told: nothing changes and the booking stands.<br><br>Emergency requests sent before 10 Nov 2026 also appear here once the host has not answered. Anything still open at check-in closes by itself and the booking stands.</span></span></h3>
     <div id="apCancelBody"><p class="lk-empty">Loading…</p></div>
     <div id="apGroupSection"><h3 style="margin:18px 0 6px;">Group bookings<span class="inf" tabindex="0" role="note" aria-label="About group bookings">i<span class="inf-tip">Split payments. The organiser commits to pay for any places not paid within 2 hours.<br><br>The place is not held until the last payment: if somebody else books it first, everyone is refunded in full automatically. At 2 hours the organiser has 30 minutes to pay the rest; if they do not, nothing is booked, everyone is refunded, and the unpaid commitment is recorded on the organiser's account — shown below and in Lookup.<br><br><strong>Confirmed group bookings are non-refundable.</strong></span></span></h3>
     <div id="apGroupBody"><p class="lk-empty">Loading…</p></div></div>
-    <h3 style="margin:18px 0 6px;">Price changes<span class="inf" tabindex="0" role="note" aria-label="About price changes">i<span class="inf-tip" id="apPriceRules">A host's unusual change on a live listing waits here; guests keep seeing the current price until it is approved.</span></span></h3>
-    <div id="apPriceBody"><p class="lk-empty">Loading…</p></div>
     <h3 style="margin:22px 0 6px;">Proposed actions</h3>
     <div id="apBody"><p class="lk-empty">Loading…</p></div>
   </div>
@@ -4783,7 +4786,7 @@
         // the list in the first place.
         booking: t.order_id ? { status: t.booking_status, deposit: t.deposit_amount, depositStatus: t.deposit_status, refundable: t.refundable, payout: t.payout_amount, fee: t.guest_service_fee,
                                 payoutRestHeld: !!t.payout_rest_held, listingBlocked: t.listing_status === 'blocked', guestBlocked: !!t.guest_blocked_here,
-                                hostPayoutsHeld: !!t.host_payouts_held } : null,
+                                hostPayoutsHeld: !!t.host_payouts_held, disasterRequestId: t.disaster_request_id || null } : null,
         // WHO RAISED THIS (owner, 22 Nov 2026: "This issue is raised by
         // host"). The list below is ordered by whose problem it is — a
         // host asking for help should not be met with "Report the guest"
@@ -7432,7 +7435,8 @@ const KIND_LABEL = { cancel_refund: 'Cancel the booking with a refund', partial_
   hold_host_payouts: 'Hold this host\u2019s payouts after a finding', free_host_payouts: 'Lift the hold on this host\u2019s payouts',
   report_guest: 'Report the guest', report_host: 'Report the host', block_guest_listing: 'Block the guest from this listing',
   decline: 'Turn the request down (nothing is paid or changed)',
-  refund_payment: 'Refund a payment that did not count' };
+  refund_payment: 'Refund a payment that did not count',
+  decide_disaster: 'Decide the natural disaster / government order cancellation' };
 // Turning a request down: the ground goes on the case record, and picking
 // one fills in what the person is told, to be edited to the case
 // (owner, 12 Nov 2026 — "it can be no changes can be done per the policy").
@@ -7454,12 +7458,15 @@ function mountPropose(el, ctx){
   // an action a representative can pick and the server then refuses is
   // worse than one that was never offered.
   const kinds = (ctx.orderId
-    ? ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'ask_host',
+    ? ['decide_disaster', 'cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'ask_host',
        'unblock_listing', 'unblock_guest_listing', 'hold_host_payouts', 'free_host_payouts',
        'report_guest', 'report_host', 'block_guest_listing']
         .filter(k => k !== 'cancel_refund' || b.status === 'paid').filter(k => k !== 'deposit_refund' || ['held', 'disputed'].includes(b.depositStatus))
         .filter(k => k !== 'partial_refund' || Number(b.refundable) > 0)
         .filter(k => k !== 'release_payout' || !!b.payoutRestHeld)
+        // CR first (owner, 16 Dec 2026): the CR decides a natural disaster /
+        // government order cancellation here and sends it for approval.
+        .filter(k => k !== 'decide_disaster' || !!b.disasterRequestId)
         .filter(k => k !== 'unblock_listing' || !!b.listingBlocked)
         .filter(k => k !== 'unblock_guest_listing' || !!b.guestBlocked)
         // One or the other, never both: holding is offered when they are
@@ -7489,7 +7496,7 @@ function mountPropose(el, ctx){
     ? ['release_payout', 'free_host_payouts', 'unblock_listing', 'ask_host', 'hold_host_payouts',
        'unblock_guest_listing', 'report_guest', 'block_guest_listing', 'cancel_refund', 'partial_refund', 'deposit_refund',
        'report_host', 'escalate_admin', 'decline']
-    : ['refund_payment', 'cancel_refund', 'partial_refund', 'deposit_refund', 'ask_host', 'report_host', 'unblock_guest_listing',
+    : ['decide_disaster', 'refund_payment', 'cancel_refund', 'partial_refund', 'deposit_refund', 'ask_host', 'report_host', 'unblock_guest_listing',
        'release_payout', 'unblock_listing', 'hold_host_payouts', 'free_host_payouts',
        'report_guest', 'block_guest_listing', 'escalate_admin', 'decline'];
   kinds.sort((a, b) => {
@@ -7525,6 +7532,10 @@ function mountPropose(el, ctx){
       <!-- Owner, 22 Nov 2026: a representative lifts a hold themselves,
            and sends it for review only when they want cover. -->
       <label class="lk-check pp-f" data-for="free_host_payouts"><input type="checkbox" id="${id}fr"> Send this to a reviewer first, instead of doing it now</label>
+      <div class="lk-wide pp-f" data-for="decide_disaster"><div class="pp-lab">Outcome (check the proof on the booking first)</div>
+        <label class="lk-check"><input type="radio" name="${id}dd" value="approve" checked> Approve: cancel the booking; what the guest paid becomes Aerva credit, any deposit is refunded, and the host gets no payout</label>
+        <label class="lk-check"><input type="radio" name="${id}dd" value="reject"> Do not approve: the booking stands</label></div>
+      <label class="lk-wide pp-f" data-for="decide_disaster">Message to the guest (required if not approved; they see this word for word)<textarea id="${id}ddm" maxlength="500" placeholder="For example: the order you sent covers a different district, and the roads to the property are open."></textarea></label>
       <label class="lk-wide pp-f" data-for="ask_host">What the host is asked (they see this word for word)<textarea id="${id}ah" maxlength="1000" placeholder="For example: your guest says the keypad code did not work on 12 Nov. What code was active that night?"></textarea></label>
       <label class="lk-wide pp-f" data-for="escalate_admin">Why a super admin has to decide this<textarea id="${id}ea" maxlength="1000" placeholder="For example: the guest is asking for a refund outside policy after a death in the family, and I think we should make an exception."></textarea></label>
       <span class="pp-f" data-for="decline"><label>Why it is turned down (goes on the case record)<select id="${id}dg">${DECLINE_GROUNDS.map(([k, label]) => `<option value="${k}">${lkEsc(label)}</option>`).join('')}</select></label></span>
@@ -7606,6 +7617,12 @@ function mountPropose(el, ctx){
       params.message = v('ah');
     }
     if(kind === 'free_host_payouts') params.sendForReview = c('fr');
+    if(kind === 'decide_disaster'){
+      const pick = el.querySelector(`input[name="${id}dd"]:checked`);
+      params.approve = !pick || pick.value === 'approve';
+      params.message = v('ddm');
+      if(!params.approve && params.message.length < 15){ m.className = 'lk-msg is-err'; m.textContent = 'Write why it is not approved \u2014 the guest is told this.'; return; }
+    }
     if(kind === 'hold_host_payouts'){
       if(v('hw').length < 15){ m.className = 'lk-msg is-err'; m.textContent = 'Write what was found \u2014 the host reads it, and it is the record of why their money is kept back.'; return; }
       params.message = v('hw'); params.scope = v('hs') || 'next';

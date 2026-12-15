@@ -328,17 +328,51 @@ async function sendBookingConfirmationEmail(email, stays, experiences, pdfBuffer
     console.error('RESEND_API_KEY not set — booking confirmation email not sent.');
     return { sent: false, error: 'RESEND_API_KEY not set' };
   }
-  const itemNames = [...stays.map(s => s.suite), ...experiences.map(e => e.suite)];
-  const itemsListHtml = itemNames.map(name => `<li>${name}</li>`).join('');
+  // ONE CARD PER PROPERTY (owner, 16 Dec 2026: "In the confirmation email,
+  // booking summary for the same property should be shown along with
+  // property page"): the property's name, each booking there with its
+  // dates, nights, guests and confirmation code, and a button to the
+  // property's page. Two bookings at the same home sit in the same card.
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dayText = (v) => { const d = new Date(String(v || '').slice(0, 10) + 'T00:00:00Z'); return isNaN(d) ? String(v || '') : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  const plural = (n, w) => `${n} ${w}${Number(n) === 1 ? '' : 's'}`;
+  const codesLeft = [...(confirmationCodes || [])];
+  const takeCode = (name) => { const k = codesLeft.findIndex(c => c.item === name); return k >= 0 ? codesLeft.splice(k, 1)[0].code : null; };
+  const bookings = [
+    ...stays.map(s => {
+      const nights = Number(s.nights) || Math.max(1, Math.round((new Date(String(s.departure).slice(0, 10)) - new Date(String(s.arrival).slice(0, 10))) / 864e5)) || null;
+      return { key: 's' + (s.listingId || s.suite), name: s.suite, href: s.listingId ? `https://aerva.in/index.html?listing=${Number(s.listingId)}` : null,
+        rows: [['Check-in', dayText(s.arrival)], ['Check-out', dayText(s.departure)], ['Stay', [nights ? plural(nights, 'night') : '', s.guests ? plural(s.guests, 'guest') : ''].filter(Boolean).join(' · ')]],
+        code: takeCode(s.suite) };
+    }),
+    ...experiences.map(e => {
+      const last = e.endDate ? new Date(new Date(String(e.endDate).slice(0, 10) + 'T00:00:00Z').getTime() - 864e5).toISOString().slice(0, 10) : null;
+      const when = last && last > String(e.date).slice(0, 10) ? `${dayText(e.date)} → ${dayText(last)}` : dayText(e.date);
+      return { key: 'e' + (e.listingId || e.suite), name: e.suite, href: e.listingId ? `https://aerva.in/index.html?experience=${Number(e.listingId)}` : null,
+        rows: [['Date', when], ['Guests', e.guests ? plural(e.guests, 'guest') : '']], code: takeCode(e.suite) };
+    })
+  ];
+  const groups = [];
+  bookings.forEach(b => { const g = groups.find(x => x.key === b.key); if (g) g.list.push(b); else groups.push({ key: b.key, name: b.name, href: b.href, list: [b] }); });
+  const cardsHtml = groups.map(g => `
+      <div style="border:1px solid #e0cda8; border-radius:12px; padding:16px 18px; margin:14px 0; background:#fffdf9;">
+        <p style="margin:0 0 10px; font-family:Georgia,serif; font-size:19px; color:#1c1b19;">${g.href ? `<a href="${g.href}" style="color:#1c1b19; text-decoration:none;">${esc(g.name)}</a>` : esc(g.name)}</p>
+        ${g.list.map((b, i) => `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%; font-size:14px; ${i ? 'border-top:1px solid #efe5d3; margin-top:10px; padding-top:10px;' : ''}">
+          ${b.rows.filter(r => r[1]).map(r => `<tr><td style="padding:3px 0; color:#6b5222; width:96px;">${r[0]}</td><td style="padding:3px 0; color:#1c1b19;">${esc(r[1])}</td></tr>`).join('')}
+          ${b.code ? `<tr><td style="padding:6px 0 0; color:#6b5222;">Code</td><td style="padding:6px 0 0; font-size:18px; font-weight:600; letter-spacing:0.04em; color:#1c1b19;">${esc(b.code)}</td></tr>` : ''}
+        </table>`).join('')}
+        ${g.list.some(b => b.code) ? `<p style="margin:8px 0 0; font-size:12px; color:#6b5222;">Show the code at check-in.</p>` : ''}
+        ${g.href ? `<p style="margin:14px 0 0;"><a href="${g.href}" style="display:inline-block; background:#1c1a17; color:#f4eadc; text-decoration:none; padding:10px 18px; border-radius:999px; font-size:13px;">View the property</a></p>` : ''}
+      </div>`).join('');
 
   const html = `
     <div style="font-family:sans-serif; max-width:480px;">
       <h2 style="font-family:Georgia,serif;">Your booking is confirmed</h2>
-      <p>Thank you for booking with Aerva:</p>
-      <ul>${itemsListHtml}</ul>
-      ${(confirmationCodes || []).length ? `<div style="background:#f6efe3; border:1px solid #e0cda8; border-radius:10px; padding:14px 16px; margin:14px 0;">
-        <p style="margin:0 0 6px; font-size:13px; color:#6b5222;">Your confirmation code${confirmationCodes.length > 1 ? 's' : ''} — show this at check-in:</p>
-        ${confirmationCodes.map(c => `<p style="margin:2px 0; font-size:19px; font-weight:600; letter-spacing:0.04em; color:#1c1b19;">${c.code}${confirmationCodes.length > 1 ? ` <span style="font-size:13px; font-weight:400; color:#6b5222;">— ${c.item}</span>` : ''}</p>`).join('')}
+      <p>Thank you for booking with Aerva.</p>
+      ${cardsHtml}
+      ${codesLeft.length ? `<div style="background:#f6efe3; border:1px solid #e0cda8; border-radius:10px; padding:14px 16px; margin:14px 0;">
+        <p style="margin:0 0 6px; font-size:13px; color:#6b5222;">Your confirmation code${codesLeft.length > 1 ? 's' : ''} — show this at check-in:</p>
+        ${codesLeft.map(c => `<p style="margin:2px 0; font-size:19px; font-weight:600; letter-spacing:0.04em; color:#1c1b19;">${esc(c.code)}${codesLeft.length > 1 ? ` <span style="font-size:13px; font-weight:400; color:#6b5222;">— ${esc(c.item)}</span>` : ''}</p>`).join('')}
       </div>` : ''}
       ${extraHtml || ''}
       ${stays.filter(s => Number(s.freeCancelFee) > 0).map(s => `<p style="background:#f6efe3; border-radius:10px; padding:10px 14px; font-size:14px;"><strong>Free cancellation${stays.length > 1 ? ' — ' + String(s.suite).replace(/[&<>"']/g, '') : ''}:</strong> cancel before <strong>${String((s.freeCancelOffer || {}).untilLabel || '').replace(/[&<>"']/g, '')}</strong> (the property’s time) for a full refund of the booking price, its GST and any deposit. The free cancellation add-on (₹${Math.round(Number(s.freeCancelFee)).toLocaleString('en-IN')} + GST) and Aerva’s service fee are not refunded. After that, the listing’s refund policy applies.</p>`).join('')}

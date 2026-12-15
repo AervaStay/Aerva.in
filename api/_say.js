@@ -42,7 +42,7 @@ function nextStepText(text) {
 const steps = {
   nothingToDo: (byWhen) => `Nothing for you to do${byWhen ? ` — your refund should be in your account by ${esc(byWhen)}` : ''}.`,
   answerBy: (when, orElse) => `Please answer by ${esc(when)}${orElse ? `, or ${esc(orElse)}` : ''}.`,
-  weAnswerBy: (when) => `Aerva will come back to you by ${esc(when)}. You do not need to write again.`,
+  weAnswerBy: (when) => `Aerva will respond by ${esc(when)}. You do not need to write again.`,
   yourTurn: (when) => `Your turn: add anything else by ${esc(when)} and Aerva picks it up from there.`
 };
 

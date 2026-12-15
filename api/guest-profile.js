@@ -311,6 +311,47 @@ function unsentView(m) {
   return { id: m.id, sender_type: m.sender_type, created_at: m.created_at, display_text: '', was_redacted: false, unsent: true, unsent_at: m.unsent_at };
 }
 
+function plainMessageText(t) {
+  return String(t)
+    .normalize('NFKC')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]/g, ' ')        // odd spaces and tabs
+    .replace(/[\u00AD\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g, '') // invisible, bidi (ZWJ/ZWNJ kept: emoji and Indian scripts need them)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')         // control characters
+    .replace(/[ ]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ ]{2,}/g, ' ')
+    .trim();
+}
+
+// Before a booking is paid, does a host's message carry the listing's
+// check-in details? Returns the reason to show, or null. The WiFi
+// password, the door code and each check-in step's value (4 characters or
+// more, so "Yes" or "2" never trips it), compared without case or spaces;
+// and the check-in keywords themselves, should one arrive unfilled.
+const CHECKIN_KEYWORDS = /@(?:checkininfo|checkinsteps|wifi|wifiname|wifipassword|accesscode|guidance|maplink)(?![a-z0-9])/i;
+const CHECKIN_LOCKED_TEXT = 'Check-in details (WiFi, door code, check-in steps) can be sent once the booking is confirmed. Until then, please answer the guest\'s questions without them.';
+async function checkinDetailsBeforeBooking(sql, conv, text) {
+  try {
+    if (conv.order_id) {
+      const o = (await sql`SELECT status FROM orders WHERE id = ${conv.order_id}`)[0];
+      if (o && o.status === 'paid') return null;
+    }
+    if (CHECKIN_KEYWORDS.test(text)) return CHECKIN_LOCKED_TEXT;
+    if (!conv.listing_id) return null;
+    const l = (await sql`SELECT wifi_password, access_code FROM listings WHERE id = ${conv.listing_id}`)[0] || {};
+    let steps = [];
+    try { steps = (await sql`SELECT field_value FROM listing_custom_fields WHERE listing_id = ${conv.listing_id}`).map(r => r.field_value); } catch (e) { steps = []; }
+    const fold = (t) => String(t || '').toLowerCase().replace(/\s+/g, '');
+    const hay = fold(text);
+    const secrets = [l.wifi_password, l.access_code, ...steps].map(fold).filter(v => v.length >= 4);
+    return secrets.some(v => hay.includes(v)) ? CHECKIN_LOCKED_TEXT : null;
+  } catch (e) {
+    console.error('check-in details check failed:', e.message);
+    return null;
+  }
+}
+
 module.exports = async (req, res) => {
   const allowedOrigin = 'https://aerva.in';
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
@@ -633,7 +674,7 @@ module.exports = async (req, res) => {
         const orderId = Number(req.query.orderId) || 0;
         try {
           const o = (await sql`
-            SELECT o.*, l.listing_type, g.first_name AS g_first, g.name AS g_name
+            SELECT o.*, l.listing_type, COALESCE(NULLIF(btrim(to_jsonb(o)->>'guest_first_name'), ''), to_jsonb(g)->>'first_name') AS g_first, g.name AS g_name
             FROM orders o LEFT JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = ${guestId}
             WHERE o.id = ${orderId} AND o.status = 'paid'`)[0];
           if (!o) return res.status(404).json({ error: 'Booking not found.' });
@@ -677,6 +718,8 @@ module.exports = async (req, res) => {
           res.setHeader('Cache-Control', 'private, no-store');
           return res.status(200).send(pdf);
         } catch (err) {
+          // (16 Dec 2026: this failed on every booking — the query read
+          // guests.first_name, a column the database does not have.)
           console.error('bookingPdf failed:', err);
           return res.status(500).json({ error: 'Could not make the PDF right now. Please try again.' });
         }
@@ -1000,7 +1043,9 @@ module.exports = async (req, res) => {
           }
           delete c.area_text;
         });
-        return res.status(200).json({ conversations });
+        // Hosts only get the templates gear (owner, 16 Dec 2026: "Why guest is
+        // given an option to add template").
+        return res.status(200).json({ conversations, isHost: myHostId != null || conversations.some(c => c.my_role === 'host') });
       }
 
       // Lightweight — just a single number, meant to be called from the
@@ -2037,7 +2082,7 @@ module.exports = async (req, res) => {
           if (out.error) return res.status(out.status || 400).json({ error: out.error });
           // Free cancellation add-on, inside its window: cancelled at once.
           if (out.cancelled) return res.status(200).json({ success: true, cancelled: true, refundCash: out.cancelled.refundCash, couponBack: out.cancelled.couponBack || 0, creditBack: out.cancelled.creditBack || 0 });
-          return res.status(200).json({ success: true, requested: true });
+          return res.status(200).json({ success: true, requested: true, caseRef: out.caseRef || null, caseId: out.caseId || null });
         } catch (err) {
           console.error('cancellation request failed:', err);
           return res.status(500).json({ error: 'Could not send the request right now. Please try again.' });
@@ -2241,7 +2286,14 @@ module.exports = async (req, res) => {
 
       if (mode === 'send') {
         const { conversationId, text, role } = req.body || {};
-        const rawText = typeof text === 'string' ? text.trim().slice(0, 2000) : '';
+        // Text pasted from elsewhere arrives as plain, normal text (owner, 16
+        // Dec 2026: "when user copy text from somewhere ... It should be
+        // normal text but hide what is against the policies"): styled
+        // Unicode letters (𝐛𝐨𝐥𝐝, 𝘪𝘵𝘢𝘭𝘪𝘤, ｗｉｄｅ) become ordinary ones,
+        // invisible and direction-changing characters go, odd spaces become
+        // spaces, and runs of blank lines shrink to one. The contact check
+        // below then reads exactly what the other side will see.
+        const rawText = typeof text === 'string' ? plainMessageText(text).slice(0, 2000) : '';
         // Photos: Aerva-stored images only, up to 6 a message, and only in a
         // confirmed booking's chat until check-out (checked below).
         const { isAervaBlobUrl } = require('./_listing-rules');
@@ -2258,7 +2310,7 @@ module.exports = async (req, res) => {
           return res.status(400).json({ error: `This message needs details that are not set yet: ${missingBits.join(', ')}. Add them in Manage listing → Guest Check-In Info, or remove those parts, then send.`, missingDetails: missingBits });
         }
 
-        const convRows = await sql`SELECT id, guest_id, host_id, order_id FROM conversations WHERE id = ${conversationId}`;
+        const convRows = await sql`SELECT id, guest_id, host_id, order_id, listing_id FROM conversations WHERE id = ${conversationId}`;
         const conv = convRows[0];
         if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
         // A gift's recipient or a group booking's payer writes as the guest
@@ -2289,6 +2341,17 @@ module.exports = async (req, res) => {
           senderType = isHost ? 'host' : 'guest';
         }
 
+        // CHECK-IN DETAILS ONLY TO A CONFIRMED GUEST (owner, 16 Dec 2026:
+        // "user shouldn't be able to send check in info or any template to
+        // guest before booking"). The template strip was already locked on
+        // an inquiry, but a host could still type @checkininfo, @wifi or
+        // @accesscode (filled in by the page) or paste the details by hand.
+        // Before the booking is paid, a host message that carries the
+        // listing's WiFi password, door code or check-in steps is not sent.
+        if (senderType === 'host' && rawText) {
+          const blocked = await checkinDetailsBeforeBooking(sql, conv, rawText);
+          if (blocked) return res.status(400).json({ error: blocked, checkinLocked: true });
+        }
         if (await require('./_message-guard').messagingClosed(sql, conversationId)) {
           return res.status(400).json({ error: require('./_message-guard').MESSAGING_CLOSED_TEXT, messagingClosed: true });
         }
@@ -2532,6 +2595,8 @@ module.exports = async (req, res) => {
       }
 
       if (mode === 'saveTemplate') {
+        // Templates are a host's tool; a guest account cannot make one.
+        if (myHostId == null) return res.status(403).json({ error: 'Templates are for hosts.' });
         const { templateId, listingId, body, sendOnBookingConfirmed, autoSendListingIds, title, sendTrigger, sendOffsetDays, sendOffsetValue, sendOffsetUnit, sendAtTime, sendIfLate } = req.body || {};
         const safeBody = typeof body === 'string' ? body.trim().slice(0, 1500) : '';
         if (!safeBody) return res.status(400).json({ error: 'Template text can\'t be empty.' });

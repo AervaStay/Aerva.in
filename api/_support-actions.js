@@ -62,7 +62,13 @@ const KINDS = {
   // Aerva took that never became part of one — a group payment that did
   // not count, a payment held for an ID check — had no way to be given
   // back from a request.
-  refund_payment: 'Refund a payment that did not count'
+  refund_payment: 'Refund a payment that did not count',
+  // Owner, 16 Dec 2026: "This should be first assigned to cr and then once
+  // cr send this to approval, only then it should shown in approvals. The
+  // flow of any concerns should always goes to CR FIRST". A natural
+  // disaster / government order cancellation opens a request for the
+  // guest; the CR checks the proof there and proposes the outcome here.
+  decide_disaster: 'Decide the natural disaster / government order cancellation'
 };
 
 // Why a request is turned down. The agent picks one and the wording is
@@ -82,7 +88,7 @@ const KINDS = {
 // the payout then goes out through the ordinary run with its ordinary
 // checks. The difference matters: one hands money over now, the other
 // lets the normal machinery do it.
-const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'refund_payment',
+const MONEY_KINDS = ['cancel_refund', 'partial_refund', 'deposit_refund', 'release_payout', 'refund_payment', 'decide_disaster',
   // Keeping a host's money back is a decision about their money, so a
   // reviewer sees it and a super admin signs it off, like a refund.
   //
@@ -647,6 +653,21 @@ async function checkAndPreview(sql, kind, p) {
     return { order: null, params: { guestId: gid, source: item.source, sourceId: item.id, paymentId: item.paymentId, amount: item.amount, how },
              preview: { amount: item.amount, paymentId: item.paymentId, what: item.what, how, state: item.state, lastError: item.lastError } };
   }
+  if (kind === 'decide_disaster') {
+    if (!order) throw userError('This request is not about a booking.');
+    const rq = (await sql`SELECT * FROM cancellation_requests WHERE order_id = ${order.id} AND status = 'pending' AND decided_at IS NULL
+                          AND reason_code IN ('environmental', 'travel_restriction') ORDER BY id DESC LIMIT 1`)[0];
+    if (!rq) throw userError('There is no natural disaster or government order cancellation waiting on this booking.');
+    const approve = p.approve === true || p.approve === 'true';
+    const note = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!approve && note.length < 15) throw userError('Write why it is not approved — the guest is told this.');
+    const C = require('./_cancellations');
+    const out = approve ? await C.disasterOutcome(sql, order.id) : null;
+    return { order, params: { orderId: order.id, requestId: rq.id, approve, message: note },
+             preview: { approve, credit: out ? out.credit : 0, coupon: out ? out.coupon : 0, cash: out ? out.cash : 0, message: note,
+                        reason: rq.reason_code === 'travel_restriction' ? 'Government order or travel restriction' : 'Natural disaster',
+                        proof: Array.isArray(rq.evidence) ? rq.evidence.length : 0 } };
+  }
   if (kind === 'escalate_admin') {
     const why = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
     if (why.length < 15) throw userError('Write why a super admin has to decide this.');
@@ -786,6 +807,9 @@ function describe(kind, p, pv = {}) {
     ? `Every payout to ${pv.host || 'this host'}, on every listing, is held until somebody lifts it \u2014 including the one due now. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`
     : `The payout due now to ${pv.host || 'this host'} and the one after it are held, then payouts resume on their own. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`;
   if (kind === 'free_host_payouts') return `${pv.host || 'This host'} starts being paid again from the next run.`;
+  if (kind === 'decide_disaster') return (pv.approve || p.approve)
+    ? `Approve the ${(pv.reason || 'natural disaster').toLowerCase()} cancellation (${pv.proof || 0} proof file${pv.proof === 1 ? '' : 's'}): the booking is cancelled and the guest gets ${inr(pv.credit)} as Aerva credit${pv.coupon ? ` + ${inr(pv.coupon)} as a coupon` : ''}${pv.cash ? `; the deposit (${inr(pv.cash)}) is refunded` : ''}. No payout to the host.`
+    : `Do not approve the ${(pv.reason || 'natural disaster').toLowerCase()} cancellation: the booking stands. The guest is told: \u201c${(pv.message || p.message || '').slice(0, 300)}\u201d`;
   if (kind === 'escalate_admin') return `The request goes to a super admin to decide, because: \u201c${(pv.message || '').slice(0, 300)}\u201d`;
   // Written as what WOULD happen. It used to read "Turned down — …" on a
   // proposal nobody had approved yet, so a card marked WAITING described
@@ -1130,6 +1154,8 @@ async function review(sql, razorpay, { id, approve, action, note, changes, admin
       result = await unblockGuest(sql, { listingId: p.listingId, guestId: p.guestId, audit: { actorIdentifier: admin.email } });
     } else if (a.kind === 'release_payout') {
       result = await require('./_payouts').settleAfterPayout(sql, p.orderId, { reason: a.reason.slice(0, 300), release: true });
+    } else if (a.kind === 'decide_disaster') {
+      result = await require('./_cancellations').decideByAerva(sql, razorpay, { requestId: p.requestId, accept: p.approve === true, note: p.message || '', adminLabel: label, viaProposal: true });
     } else if (a.kind === 'ask_host') {
       // The host step and the booking conversation, so the question lands
       // where the host actually reads it and the request shows it was

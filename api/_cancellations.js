@@ -85,6 +85,18 @@ function policySummary(policy) {
     : 'Flexible: full refund 30+ days before check-in; 80% from 10 to 29 days; 50% from 5 to 9 days; 30% from 2 to 4 days; less than 2 days before, the host decides. Aerva’s service fee is non-refundable; the deposit is always refunded.';
 }
 
+// The tiers as rows: [{ when, refund, from, to }] ("10 to 29 days", "80%").
+function policyTable(policy) {
+  const tiers = POLICIES[policyKey(policy)].tiers;
+  const rows = tiers.map((t, i) => {
+    const to = i ? tiers[i - 1].minDays - 1 : null;
+    return { from: t.minDays, to, when: to == null ? `${t.minDays} days or more` : `${t.minDays} to ${to} days`, refund: t.pct === 100 ? 'Full refund' : `${t.pct}%` };
+  });
+  const last = tiers[tiers.length - 1].minDays;
+  rows.push({ from: 0, to: last - 1, when: `Less than ${last} days`, refund: 'Decided by the host' });
+  return rows;
+}
+
 // One row's split at `pct`. couponAbsorbed: the part of its booking price
 // paid by coupon (allocatePaid). All whole rupees.
 // The deposit is refunded with a cancellation only while Aerva still holds
@@ -197,6 +209,13 @@ async function cancellationQuote(sql, orderId, guestId) {
   const { main, rows } = await loadRows(sql, orderId);
   if (!main || (guestId != null && main.guest_id !== guestId)) return { error: 'Booking not found.', status: 404 };
   if (main.status !== 'paid') return { error: 'Only a confirmed booking can be cancelled.', status: 400 };
+  // A change request waiting: said as soon as the guest opens the sheet (owner, 16 Dec 2026).
+  if (guestId != null) {
+    try {
+      const openChange = await sql`SELECT 1 FROM booking_changes WHERE order_id = ${main.id} AND status IN ('pending', 'awaiting_payment') LIMIT 1`;
+      if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled until your host has answered that request. Once your host accepts or declines it, you can cancel.', status: 409, reason: 'change_open' };
+    } catch (e) { /* before the booking-changes update */ }
+  }
   // A transferred booking: the guest cannot cancel any part of it (owner's
   // rule, 9 Nov 2026). Aerva Support can look at it; Aerva decides.
   if (guestId != null && main.transfer_change_id) {
@@ -212,6 +231,8 @@ async function cancellationQuote(sql, orderId, guestId) {
   const base = {
     orderId: main.id, policy: policyKey(main.policy), policyLabel: POLICIES[policyKey(main.policy)].label,
     policySummary: groupNoRefund ? GROUP_NO_REFUND_SUMMARY : policySummary(main.policy), daysBefore: Number(main.days_before),
+    // The policy as a table, for the "What would I get back?" sheet.
+    policyTable: groupNoRefund ? [] : policyTable(main.policy),
     ...(groupNoRefund ? { groupNoRefund: true, policyLabel: 'Non-refundable group booking' } : {}),
     items: rows.map(r => r.suite_name),
     // The add-on on this booking (null without one): until when, what it cost.
@@ -666,7 +687,7 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
     `<div style="font-family:sans-serif; max-width:480px;"><h2 style="font-family:Georgia,serif;">Your booking is cancelled</h2>
       ${SAY.refBlock({ code: main.confirmation_code, listing: main.suite_name })}
       <p><strong>${escH(main.suite_name)}</strong> (${escH(when)})</p><p>${escH(reason)}.</p>
-      ${by === 'group_no_refund' ? `<p>This group booking is non-refundable, so nothing is refunded for the stay, its GST or Aerva’s service fee.${refundCash > 0 ? ` The security deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''} Everyone in the group has been told.</p>`
+      ${by === 'group_no_refund' ? `<p>This group booking is non-refundable, so nothing is refunded for the stay, its GST or Aerva’s service fee.${refundCash > 0 ? ` The security deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''} Everyone in the group has been informed.</p>`
         : disaster && groupBooking ? `<p>Each person who paid gets their own share as Aerva credit in their own account (emailed separately) — usable for new dates, or refunded to their own payment at any time from your Aerva wallet.${refundCash > 0 ? ` The security deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''}</p>`
         : disaster ? `<p>What you paid${heldAsCredit > 0 ? ` — <strong>${inr(heldAsCredit)}</strong>, including GST and Aerva’s service fee —` : ''} is held for you as Aerva credit${couponBack > 0 ? `, and ${inr(couponBack)} paid by coupon comes back as a new coupon (sent separately)` : ''}. Use it for new dates on any stay or experience on Aerva (it comes off the price automatically), or have it refunded to your original payment method at any time from your Aerva wallet.${refundCash > 0 ? ` Your security deposit of ${inr(refundCash)} is refunded to your original payment method now.` : ''}</p>`
         : asCredit && groupBooking ? `<p>Each person who paid gets their own share as Aerva credit in their own account (emailed separately): use it on another booking, or have it refunded to their own payment at any time from your Aerva wallet.${refundCash > 0 ? ` The deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''}</p>`
@@ -926,7 +947,7 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
     const open = await sql`SELECT 1 FROM checkin_reports WHERE order_id = ${orderId} AND status IN ('open', 'confirmed', 'rebooking', 'refunding') LIMIT 1`;
     if (open.length) return { error: 'Aerva is looking at the problem you reported on arrival. That decides this booking — a cancellation cannot be asked for on top of it. Anything to add goes in the booking’s Messages.', status: 409, reason: 'checkin_report_open' };
   } catch (e) { /* before the check-in promise update */ }
-  const o = (await sql`SELECT o.suite_name, o.arrival, o.departure, l.host_id,
+  const o = (await sql`SELECT o.suite_name, o.arrival, o.departure, o.guest_email, l.host_id,
                               to_jsonb(o)->>'confirmation_code' AS confirmation_code,
                               (o.departure < (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), 'Asia/Kolkata'))::date) AS ended
                        FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${orderId}`)[0];
@@ -938,7 +959,7 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
   // booking is waiting (for the host, or for payment), it cannot be cancelled.
   try {
     const openChange = await sql`SELECT 1 FROM booking_changes WHERE order_id = ${orderId} AND status IN ('pending', 'awaiting_payment') LIMIT 1`;
-    if (openChange.length) return { error: 'You have asked to change this booking. Wait for your host’s answer, or withdraw the change, before asking to cancel.', status: 409, reason: 'change_open' };
+    if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled until your host has answered that request. Once your host accepts or declines it, you can cancel.', status: 409, reason: 'change_open' };
   } catch (e) { /* before the booking-changes update */ }
   const instant = reasonCode === 'change_of_plans' && q.instant === true && !!razorpay;
   const clean = String(details || '').trim().slice(0, 800);
@@ -965,19 +986,47 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
     // can add information in the booking's thread.
     await logAudit(sql, { action: 'guest_cancellation_requested', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'order', targetId: orderId,
       metadata: { reasonCode, natural_disaster: true, daysBefore: q.daysBefore, proof: proof.length } });
-    await postThreadMessage(sql, orderId, 'guest', `I’d like to cancel this booking: ${EMERGENCY_REASONS[reasonCode]}. I have sent proof to Aerva.${clean ? ' ' + clean : ''}`);
-    await postThreadMessage(sql, orderId, 'system', 'Natural disaster: Aerva checks the proof and decides. If Aerva approves, there is no payout for this booking; if not, the booking stands. You can add anything Aerva should know here in Messages.', { audience: 'host' });
-    await postThreadMessage(sql, orderId, 'system', 'Natural disaster: Aerva checks your proof and decides. If Aerva approves, everything you paid becomes Aerva credit for you — use it for new dates, or have it refunded to your payment whenever you ask; if not, the booking stands.', { audience: 'guest' });
-    const host = (await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0];
-    const stay = `<strong>${escH(o.suite_name)}</strong> (${escH(require('./_booking-rules').niceDay(o.arrival))} → ${escH(require('./_booking-rules').niceDay(o.departure))})`;
-    await email(host && host.email, `Natural disaster: your guest asked to cancel ${o.suite_name}`,
-      `<div style="font-family:sans-serif; max-width:480px;"><p>Your guest asked to cancel ${stay} because of a natural disaster, with proof.</p>
-        <p>Aerva checks the proof and decides; there is nothing for you to accept or decline. If Aerva approves, everything the guest paid becomes Aerva credit for the guest (for new dates, or refunded to their payment whenever they ask) and there is no payout for this booking. If not, the booking stands.</p>
-        <p>You can add anything Aerva should know in the booking’s Messages.</p>
-        <p><a href="https://aerva.in/index.html?view=messages" style="color:#8a6c39;">Open Messages</a></p></div>`);
-    await email(process.env.SUPPORT_EMAIL || process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in', `DECIDE — natural disaster cancellation #${orderId}`,
-      `<p>A guest asked to cancel ${stay} because of a natural disaster and attached ${proof.length} proof file${proof.length === 1 ? '' : 's'}. Check the proof and decide in Admin → Approvals → Natural disaster cancellations before check-in.</p>`);
-    return { request };
+    await postThreadMessage(sql, orderId, 'guest', `I would like to cancel this booking. Reason: ${EMERGENCY_REASONS[reasonCode]}. I have sent proof to Aerva.${clean ? ' ' + clean : ''}`);
+    const host = (await sql`SELECT id, email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0];
+    const kindWord = reasonCode === 'travel_restriction' ? 'Government order or travel restriction' : 'Natural disaster';
+    const niceDay = require('./_booking-rules').niceDay;
+    const stayText = `${o.suite_name} (${niceDay(o.arrival)} → ${niceDay(o.departure)})`;
+    // A SERVICE REQUEST FOR EACH SIDE (owner, 16 Dec 2026: "request case
+    // number should be given to user and it should be shown now directly
+    // under issues further on that service request"). Everything about the
+    // decision goes on there — Messages → Issues — not in the booking chat;
+    // decideByAerva closes both with the outcome (_emergency-escalation.js
+    // closeEscalation, through guest_ticket_id / host_ticket_id).
+    const S = require('./_support');
+    let guestTicket = null, hostTicket = null;
+    try {
+      // 'open': it waits in Admin → Support for a customer representative.
+      guestTicket = await S.openSystemRequest(sql, { guestId, role: 'guest', category: 'cancellation_refund', orderId, urgent: true, status: 'open',
+        subject: `Cancellation request: ${o.suite_name} (${kindWord.toLowerCase()})`,
+        body: `We have received your request to cancel ${stayText}.\n\nReason: ${EMERGENCY_REASONS[reasonCode]}.${clean ? `\nYour note: “${clean}”` : ''}\nProof attached: ${proof.length} file${proof.length === 1 ? '' : 's'}.\n\nWhat happens next:\n• Aerva reviews your proof and makes the decision. Your host cannot decline the request.\n• If Aerva approves it, the amount you paid becomes Aerva credit. You can use it for new dates, or have it refunded to your original payment at any time from your Aerva wallet. Any security deposit is refunded to your original payment.\n• If Aerva does not approve it, your booking stands unchanged.\n\nWe will update you here and by email. You can add more information or documents by replying to this request.` });
+      hostTicket = host ? await S.openSystemRequest(sql, { guestId: host.id, role: 'host', category: 'cancellation_refund', orderId, status: 'open',
+        subject: `Guest cancellation request: ${o.suite_name} (${kindWord.toLowerCase()})`,
+        body: `Your guest has asked to cancel ${stayText}.\n\nReason: ${EMERGENCY_REASONS[reasonCode]}. The guest has sent proof to Aerva.\n\nAerva reviews the proof and makes the decision; there is nothing for you to accept or decline. If Aerva approves it, there is no payout for this booking and it does not count as your cancellation. If not, the booking stands.\n\nYou can add anything Aerva should know by replying to this request.` }) : null;
+      await sql`UPDATE cancellation_requests SET guest_ticket_id = ${guestTicket ? guestTicket.id : null}, host_ticket_id = ${hostTicket ? hostTicket.id : null} WHERE id = ${request.id}`;
+    } catch (e) { console.error('cancellation service request not opened:', e.message); }
+    const gRef = guestTicket ? guestTicket.ref : null, hRef = hostTicket ? hostTicket.ref : null;
+    await postThreadMessage(sql, orderId, 'system', `${kindWord}: the guest has asked to cancel this booking. Aerva reviews the proof and makes the decision; if Aerva approves it, there is no payout for this booking, and if not, the booking stands.${hRef ? ` Request number: ${hRef}. Updates will appear under Messages → Issues.` : ''}`, { audience: 'host' });
+    await postThreadMessage(sql, orderId, 'system', `${kindWord}: your cancellation request has been sent to Aerva.${gRef ? ` Request number: ${gRef}.` : ''} Aerva will review your proof and make a decision. All updates will appear under Messages → Issues${gRef ? ' on this request' : ''}.`, { audience: 'guest' });
+    const stay = `<strong>${escH(o.suite_name)}</strong> (${escH(niceDay(o.arrival))} → ${escH(niceDay(o.departure))})`;
+    await email(o.guest_email, `Cancellation request received${gRef ? ` (request ${gRef})` : ''}: ${o.suite_name}`,
+      `<div style="font-family:sans-serif; max-width:480px;"><p>We have received your request to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}).</p>
+        ${gRef ? `<p>Your request number is <strong>${escH(gRef)}</strong>.</p>` : ''}
+        <p>Aerva will review your proof and make a decision. We will update you under Messages → Issues and by email.</p>
+        <p><a href="https://aerva.in/index.html?openSupport=1" style="color:#8a6c39;">View your request</a></p></div>`);
+    await email(host && host.email, `${kindWord}: your guest asked to cancel ${o.suite_name}`,
+      `<div style="font-family:sans-serif; max-width:480px;"><p>Your guest has asked to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}) and has sent proof to Aerva.</p>
+        ${hRef ? `<p>Request number: <strong>${escH(hRef)}</strong>.</p>` : ''}
+        <p>Aerva reviews the proof and makes the decision; there is nothing for you to accept or decline. If Aerva approves it, the booking is cancelled and there is no payout for it. If not, the booking stands.</p>
+        <p>You can add anything Aerva should know by replying to the request under Messages → Issues.</p>
+        <p><a href="https://aerva.in/index.html?openSupport=1" style="color:#8a6c39;">Open the request</a></p></div>`);
+    await email(process.env.SUPPORT_EMAIL || process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in', `${gRef ? 'NEW REQUEST' : 'DECIDE'} — ${kindWord.toLowerCase()} cancellation #${orderId}${gRef ? ` (${gRef})` : ''}`,
+      `<p>A guest asked to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}) and attached ${proof.length} proof file${proof.length === 1 ? '' : 's'}.</p><p>${gRef ? `It is waiting in Admin → Support as request <strong>${escH(gRef)}</strong>${hRef ? ` (the host’s: ${escH(hRef)})` : ''}. A customer representative checks the proof and proposes the outcome (Propose an action → Decide the natural disaster / government order cancellation); it then goes to Approvals. Please do this before check-in.` : 'Check the proof and decide in Admin → Approvals → Natural disaster cancellations before check-in.'}</p>`);
+    return { request, caseRef: gRef, caseId: guestTicket ? guestTicket.id : null };
   }
   if (instant) {
     if (!(await claimRequest(sql, request.id))) return { error: 'This booking is already being cancelled.', status: 409 };
@@ -1052,7 +1101,12 @@ async function cancellationCard(sql, conversationId, role) {
       if (option.type !== 'choose') card.guestGetsBack = await guestGetsBackFor(sql, o.id, option.percent);
       return card;
     }
-    if (rq) return { orderId: o.id, pending: true, aervaDecides: isDisaster(rq) || !!rq.escalated_at };
+    if (rq) {
+      // The guest's service request for it, when there is one: its number and a way to it.
+      let caseRef = null, caseId = null;
+      if (rq.guest_ticket_id) { try { const t = (await sql`SELECT id, ref FROM support_tickets WHERE id = ${rq.guest_ticket_id}`)[0]; if (t) { caseRef = t.ref; caseId = t.id; } } catch (e) { /* support tables not there */ } }
+      return { orderId: o.id, pending: true, aervaDecides: isDisaster(rq) || !!rq.escalated_at, caseRef, caseId };
+    }
     // A transferred booking cannot be cancelled by the guest (cancellationQuote
     // checks this only when given the guest): no "Request cancellation" button.
     if (o.transfer_change_id) return null;
@@ -1152,13 +1206,17 @@ async function requestsForAerva(sql) {
   const ids = [...new Set(rows.map(r => Number(r.id)).concat(escalatedIds))];
   const out = [];
   for (const id of ids) {
-    const r = (await sql`SELECT r.id, r.order_id, r.reason_code, r.details, r.created_at, r.days_before, to_jsonb(r)->'evidence' AS evidence,
+    const r = (await sql`SELECT r.id, r.order_id, r.reason_code, r.details, r.created_at, r.days_before, to_jsonb(r)->'evidence' AS evidence, to_jsonb(r)->>'guest_ticket_id' AS guest_ticket_id,
                                 o.suite_name, o.arrival, o.departure, o.guest_email, o.guest_first_name, o.guest_last_name, o.status AS order_status, l.host_name
                          FROM cancellation_requests r JOIN orders o ON o.id = r.order_id JOIN listings l ON l.id = o.listing_id WHERE r.id = ${id}`)[0];
     if (!r || r.order_status !== 'paid' || !AERVA_REASONS[r.reason_code]) continue;
     const q = await cancellationQuote(sql, r.order_id, null);
     if (q.started) continue;
     const disaster = isDisaster(r);
+    // CR FIRST (owner, 16 Dec 2026): a disaster request with a service
+    // request goes to a customer representative, who proposes the outcome;
+    // it reaches Approvals as that proposal, not here.
+    if (disaster && r.guest_ticket_id) continue;
     const full = ready ? await E.load(sql, r.id) : null;
     const base = { requestId: r.id, orderId: r.order_id, reason: REASON_LABELS[r.reason_code] || r.reason_code, details: r.details || '',
       askedAt: r.created_at, listing: r.suite_name, arrival: r.arrival, departure: r.departure, hostName: r.host_name,
@@ -1177,10 +1235,13 @@ async function requestsForAerva(sql) {
   return out;
 }
 
-async function decideByAerva(sql, razorpay, { requestId, accept, note = '', adminLabel = null }) {
+async function decideByAerva(sql, razorpay, { requestId, accept, note = '', adminLabel = null, viaProposal = false }) {
   const err = (m, status = 400) => Object.assign(new Error(m), { isUserFacing: true, status });
   const rq = (await sql`SELECT * FROM cancellation_requests WHERE id = ${Number(requestId) || 0}`)[0];
   if (!rq) throw err('Request not found.', 404);
+  // CR first: a request with its own service request is decided only
+  // through the CR's proposal, once approved (owner, 16 Dec 2026).
+  if (!viaProposal && isDisaster(rq) && rq.guest_ticket_id) throw err('This request is handled by a customer representative first. Approve it from Approvals → Proposed actions once they send it.', 409);
   if (!AERVA_REASONS[rq.reason_code]) throw err('Only natural-disaster requests come to Aerva.');
   const review = !!rq.review_requested_at && !rq.review_decided_at;
   if (!review && (rq.status !== 'pending' || rq.decided_at)) throw err('This request has already been answered.', 409);
@@ -1230,7 +1291,7 @@ async function decideByAerva(sql, razorpay, { requestId, accept, note = '', admi
       await email(o.guest_email, `About your cancellation request for ${o.suite_name}`, `<div style="font-family:sans-serif; max-width:480px;"><p>Aerva has checked the proof you sent to cancel ${stay} and could not approve it${why ? ': ' + escH(why) : ''}. Nothing changes: your booking stands.</p><p>${binding}</p></div>`);
       await email(host && host.email, `Cancellation request closed: ${o.suite_name}`, `<div style="font-family:sans-serif; max-width:480px;"><p>Aerva did not approve your guest’s natural-disaster cancellation of ${stay}. The booking stands.</p><p>${binding}</p></div>`);
     } else {
-      await email(host && host.email, `Booking cancelled by Aerva: ${o.suite_name}`, `<div style="font-family:sans-serif; max-width:480px;"><p>Aerva checked the proof and approved your guest’s natural-disaster cancellation of ${stay}. The guest’s payment is held as Aerva credit for the guest; there is no payout for this booking, and it does not count as your cancellation. The dates are open again.</p><p>${binding}</p></div>`);
+      await email(host && host.email, `Booking cancelled by Aerva: ${o.suite_name}`, `<div style="font-family:sans-serif; max-width:480px;"><p>Aerva checked the proof and approved your guest’s natural-disaster cancellation of ${stay}. The booking is cancelled; there is no payout for it, and it does not count as your cancellation. The dates are open again.</p><p>${binding}</p></div>`);
     }
     await E.closeEscalation(sql, rq.id, {
       guestText: accept === true ? `Aerva approved your cancellation: everything you paid is held as Aerva credit — use it for new dates, or have it refunded to your original payment at any time from your Aerva wallet. ${binding}` : `Aerva did not approve your request${why ? ' — ' + why : ''}. The booking stands. ${binding}`,

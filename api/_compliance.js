@@ -24,12 +24,52 @@ require('./_email-shell');
 const { helpLine } = require('./_help-link');
 const COMPLIANCE_DEADLINE_DAYS = 15;
 
+// MANDATORY DETAILS (owner, 16 Dec 2026): "if mandatory fields are missing
+// or we introduce any new mandatory field - user first action should be to
+// update it and highlight this to user when he logs in and send
+// notification as well as send email", and the listing is hidden from
+// guests at once until it is fixed. Bookings already made are untouched and
+// stay on the rules they were made under.
+//
+// A check with hideAtOnce: true is flagged AND hidden the moment it is
+// found (the daily scan, or the host opening their dashboard); fixing it
+// brings the listing straight back. To make a new field mandatory, add one
+// entry to MANDATORY below: { key, label, what, ok(listing) }.
+const str = (v) => String(v == null ? '' : v).trim();
+const photosOf = (v) => { let a = v; if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = []; } } return Array.isArray(a) ? a.filter(x => x && (typeof x === 'string' ? x.trim() : (x.url || (Array.isArray(x.urls) && x.urls.length)))) : []; };
+const MANDATORY = [
+  { key: 'mandatory_name', label: 'Property name is missing', what: 'the property name', ok: (l) => str(l.property_name).length > 0 },
+  { key: 'mandatory_description', label: 'Description is missing', what: 'a description of the home', ok: (l) => str(l.description).length > 0 },
+  { key: 'mandatory_city_area', label: 'City or area is missing', what: 'the city and the area', ok: (l) => str(l.city).length > 0 && str(l.area).length > 0 },
+  { key: 'mandatory_pincode', label: 'PIN code is missing', what: 'the PIN code', ok: (l) => /^\s*\d{6}\s*$/.test(str(l.pincode)) },
+  { key: 'mandatory_location', label: 'Map location is missing', what: 'the location on the map (pick the address from the suggestions)', ok: (l) => Number(l.latitude) !== 0 && Number(l.longitude) !== 0 && isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && l.latitude != null && l.longitude != null },
+  { key: 'mandatory_price', label: 'Nightly price is missing', what: 'the price a night', ok: (l) => l.property_type === 'Resort' || Number(l.nightly_rate) > 0 },
+  { key: 'mandatory_photo', label: 'Photos are missing', what: 'at least one photo of the home', ok: (l) => photosOf(l.exterior_photo_urls).length > 0 || str(l.cover_photo_url).length > 0 }
+  // Only fields a host can fix in Manage listing belong here, or the
+  // listing would stay hidden with no way back.
+];
+const maxGuestsOk = (listing) => {
+  if (listing.property_type === 'Resort') return true;
+  const raw = listing.max_guests;
+  if (raw === null || raw === undefined) return false;
+  const trimmed = String(raw).trim();
+  return /^[0-9]+\+?$/.test(trimmed) && Number(trimmed.replace(/\+$/, '')) > 0;
+};
+// Every approved stay, as full rows (so a check can read any column, even
+// one added after this was written).
+async function liveStays(sql, hostId = null) {
+  return hostId == null
+    ? await sql`SELECT * FROM listings WHERE status = 'approved' AND listing_type = 'stay'`
+    : await sql`SELECT * FROM listings WHERE status = 'approved' AND listing_type = 'stay' AND host_id = ${hostId}`;
+}
+
 const COMPLIANCE_CHECKS = {
   max_guests_required: {
     label: 'Max Guests is missing',
     notDone: (f) => `The host has not set "Max Guests" on ${f.property_name || 'this listing'}: guests cannot see how many people it sleeps, and group bookings cannot be checked against it.`,
     message: 'Please set a valid "Max Guests" value for this listing from Manage listing — this is now required for every non-Resort stay.',
     deadlineDays: COMPLIANCE_DEADLINE_DAYS,
+    hideAtOnce: true,
     // Finds every listing across the platform currently failing this
     // requirement — used by the admin-triggered scan.
     findAffectedListingIds: async (sql) => {
@@ -47,15 +87,20 @@ const COMPLIANCE_CHECKS = {
     // current field values in hand) now satisfies the requirement — used
     // right after a host saves, to decide whether to auto-resolve their
     // own flag without a second database round-trip.
-    isSatisfied: (listing) => {
-      const raw = listing.max_guests;
-      if (raw === null || raw === undefined) return false;
-      const trimmed = String(raw).trim();
-      // "12+" is the listing form's top option and counts as valid.
-      return /^[0-9]+\+?$/.test(trimmed) && Number(trimmed.replace(/\+$/, '')) > 0;
-    }
+    isSatisfied: maxGuestsOk     // "12+" is the form's top option and counts as valid
   }
 };
+for (const m of MANDATORY) {
+  COMPLIANCE_CHECKS[m.key] = {
+    label: m.label,
+    notDone: (f) => `${f.property_name || 'This listing'}: immediate attention required — the host has not submitted ${m.what}.`,
+    message: `Immediate attention required: please submit ${m.what} in Manage listing. Bookings already made are not affected.`,
+    deadlineDays: 0,
+    hideAtOnce: true,
+    findAffectedListingIds: async (sql) => (await liveStays(sql)).filter(l => !m.ok(l)).map(l => l.id),
+    isSatisfied: m.ok
+  };
+}
 
 // Called after a host's save succeeds — resolves any open flags on THIS
 // listing whose requirement is now actually met, and restores the
@@ -70,10 +115,13 @@ async function resolveSatisfiedComplianceFlags(sql, listingId, updatedListingFie
     `;
     if (!openFlags.length) return;
 
+    // The listing as it is now, with whatever the caller just saved on top
+    // (a caller may pass only the fields it changed).
+    const row = Object.assign({}, (await sql`SELECT * FROM listings WHERE id = ${listingId}`)[0] || {}, updatedListingFields || {});
     let anyResolved = false;
     for (const flag of openFlags) {
       const check = COMPLIANCE_CHECKS[flag.requirement_key];
-      if (check && check.isSatisfied(updatedListingFields)) {
+      if (check && check.isSatisfied(row)) {
         await sql`UPDATE compliance_flags SET resolved_at = now() WHERE id = ${flag.id}`;
         anyResolved = true;
       }
@@ -140,6 +188,7 @@ async function openFlagsForHost(sql, hostId, makeManageLink) {
       message: r.message,
       deadline: r.deadline,
       autoBlocked: !!r.auto_blocked,
+      mustFixFirst: !!(COMPLIANCE_CHECKS[r.requirement_key] || {}).hideAtOnce,
       daysLeft: Math.ceil((new Date(r.deadline).getTime() - Date.now()) / 86400000)
     }));
   } catch (err) {
@@ -164,7 +213,9 @@ async function emailHostAboutFlag(listing, check, deadline) {
       <div style="font-family:sans-serif; max-width:520px;">
         <h2 style="font-family:Georgia,serif;">Action needed on ${esc(listing.property_name)}</h2>
         <p>${esc(check.message)}</p>
-        <p><strong>Please do this by ${esc(due)}.</strong> If it is still outstanding after that, Aerva may pause the listing until it is fixed. Bookings already confirmed are not affected.</p>
+        ${check.hideAtOnce
+          ? `<p><strong>Immediate attention required: please submit the missing details for ${esc(listing.property_name)}.</strong> Bookings already made are not affected and stay on the terms they were made under.</p>`
+          : `<p><strong>Please do this by ${esc(due)}.</strong> If it is still outstanding after that, Aerva may pause the listing until it is fixed. Bookings already confirmed are not affected.</p>`}
         <p><a href="https://aerva.in/host-dashboard.html" style="color:#8a6c39;">Open your dashboard</a></p>
         <p style="font-size:12px; opacity:0.6; margin-top:24px;">${helpLine({ category: 'listing_photos', listing: listing.id }, 'Questions?')}</p>
       </div>`;
@@ -173,7 +224,7 @@ async function emailHostAboutFlag(listing, check, deadline) {
       headers: { 'Authorization': `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from: 'Aerva <hello@aerva.in>', to: listing.host_email,
-        subject: `Action needed on ${listing.property_name} by ${due}`, html
+        subject: check.hideAtOnce ? `Immediate attention required: submit details for ${listing.property_name}` : `Action needed on ${listing.property_name} by ${due}`, html
       })
     });
     if (!res.ok) { console.error('compliance email failed:', res.status); return false; }
@@ -198,23 +249,71 @@ async function runComplianceScan(sql, key) {
     // Already flagged and unresolved: leave it alone. This is what stops
     // a daily scan raising the same flag, and mailing the same host,
     // every morning until they fix it.
-    if (await hasOpenFlag(sql, listingId, key)) continue;
-    const inserted = await sql`
-      INSERT INTO compliance_flags (listing_id, requirement_key, message, deadline)
-      VALUES (${listingId}, ${key}, ${check.message}, now() + (${check.deadlineDays}::int || ' days')::interval)
-      RETURNING id, deadline
-    `;
-    if (!inserted[0]) continue;
-    result.flagged++;
-    const lr = await sql`SELECT property_name, host_email FROM listings WHERE id = ${listingId}`;
-    if (lr[0] && await emailHostAboutFlag(lr[0], check, inserted[0].deadline)) result.emailed++;
+    if (await flagListing(sql, listingId, key)) result.flagged++, result.emailed++;
   }
   return result;
+}
+
+// Flags one listing for one requirement (once), hides it at once when the
+// requirement says so, and emails the host. Returns true when newly flagged.
+async function flagListing(sql, listingId, key) {
+  const check = COMPLIANCE_CHECKS[key];
+  if (!check) return false;
+  if (await hasOpenFlag(sql, listingId, key)) {
+    // Flagged before this rule hid at once (Max Guests had 15 days): hide it now.
+    if (check.hideAtOnce) await hideListing(sql, listingId, check, key);
+    return false;
+  }
+  const inserted = await sql`
+    INSERT INTO compliance_flags (listing_id, requirement_key, message, deadline, auto_blocked)
+    VALUES (${listingId}, ${key}, ${check.message}, now() + (${check.deadlineDays || 0}::int || ' days')::interval, ${!!check.hideAtOnce})
+    RETURNING id, deadline
+  `;
+  if (!inserted[0]) return false;
+  if (check.hideAtOnce) await hideListing(sql, listingId, check, key);
+  const lr = await sql`SELECT id, property_name, host_email FROM listings WHERE id = ${listingId}`;
+  if (lr[0]) await emailHostAboutFlag(lr[0], check, inserted[0].deadline);
+  return true;
+}
+
+// Hidden the same way an overdue listing used to be, so fixing it restores
+// it (resolveSatisfiedComplianceFlags). Only ever a live listing.
+async function hideListing(sql, listingId, check, key) {
+  await sql`UPDATE listings SET status = 'blocked', admin_status_reason = ${check.label + ' — waiting for the host to submit it'},
+              status_before_compliance_block = 'approved'
+            WHERE id = ${listingId} AND status = 'approved'`;
+  await sql`UPDATE compliance_flags SET auto_blocked = TRUE WHERE listing_id = ${listingId} AND resolved_at IS NULL AND requirement_key = ${key}`;
+}
+
+// One host's live stays, checked against every hideAtOnce requirement, and
+// their open flags checked for ones that are now fixed. Run when the host
+// opens their dashboard, so a new mandatory field reaches them on their
+// next visit, and a fix done anywhere brings the listing back.
+async function checkHostListings(sql, hostId) {
+  try {
+    const rows = await liveStays(sql, hostId);
+    for (const l of rows) {
+      for (const [key, check] of Object.entries(COMPLIANCE_CHECKS)) {
+        if (check.hideAtOnce && !check.isSatisfied(l)) await flagListing(sql, l.id, key);
+      }
+    }
+    const open = await sql`SELECT DISTINCT cf.listing_id FROM compliance_flags cf JOIN listings l ON l.id = cf.listing_id
+                           WHERE l.host_id = ${hostId} AND cf.resolved_at IS NULL`;
+    for (const r of open) await resolveSatisfiedComplianceFlags(sql, r.listing_id, {});
+  } catch (err) {
+    console.error('checkHostListings failed (non-fatal):', err.message);
+  }
 }
 
 // Every requirement, scanned in turn. What the daily job runs.
 async function runAllComplianceScans(sql) {
   const out = [];
+  // Flags fixed some other way (an admin edit, a save that did not check)
+  // are cleared first, bringing those listings back.
+  try {
+    const open = await sql`SELECT DISTINCT listing_id FROM compliance_flags WHERE resolved_at IS NULL`;
+    for (const r of open) await resolveSatisfiedComplianceFlags(sql, r.listing_id, {});
+  } catch (err) { console.error('compliance heal failed:', err.message); }
   for (const key of Object.keys(COMPLIANCE_CHECKS)) {
     try {
       out.push(await runComplianceScan(sql, key));
@@ -290,5 +389,6 @@ module.exports = {
   overdueComplianceFlags, issueOf,
   COMPLIANCE_CHECKS, COMPLIANCE_DEADLINE_DAYS, resolveSatisfiedComplianceFlags,
   hasOpenFlag, openFlagsForHost, emailHostAboutFlag, enforceComplianceDeadlines,
+  checkHostListings, flagListing, MANDATORY,
   runComplianceScan, runAllComplianceScans
 };

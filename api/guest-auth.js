@@ -646,6 +646,7 @@ module.exports = async (req, res) => {
           });
         }
         if (guest.host_id) {
+          await require('./_compliance').checkHostListings(sql, guest.host_id);
           const flags = await openFlagsForHost(sql, guest.host_id,
             (listingId) => `${SITE_BASE}/manage-listing.html?token=${createToken(listingId, 'manage-pricing', TWO_YEARS_MS)}`);
           flags.forEach(f => {
@@ -654,7 +655,8 @@ module.exports = async (req, res) => {
               kind: 'action',
               title: `${f.propertyName} — ${f.label}`,
               body: f.message,
-              due: (f.autoBlocked || f.listingStatus === 'blocked')
+              due: f.mustFixFirst ? 'Immediate attention required'
+                : (f.autoBlocked || f.listingStatus === 'blocked')
                 ? 'Taken down — fix to restore'
                 : (f.daysLeft <= 0 ? 'Due today' : `${f.daysLeft} day${f.daysLeft === 1 ? '' : 's'} left`),
               href: f.manageLink || 'host-dashboard.html'

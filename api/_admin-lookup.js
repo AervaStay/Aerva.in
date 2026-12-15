@@ -297,7 +297,7 @@ async function partialRefund(sql, razorpay, { orderId, amount, reason, hostPays,
     targetType: 'order', targetId: o.id, metadata: { amount: amt, reason, hostPays: !!hostPays, refundId, kind: kindBase } });
   // Each side reads its own side of it (owner, 12 Nov 2026): the guest what
   // came back to them, the host only whether it touches their payout.
-  await postThreadMessage(sql, o.id, 'system', `Aerva refunded ${inr(amt)} to you. Reason: ${String(reason).trim()}`, { audience: 'guest' });
+  await postThreadMessage(sql, o.id, 'system', `Aerva has refunded ${inr(amt)} to your original payment method.`, { audience: 'guest' });
   await postThreadMessage(sql, o.id, 'system', hostPays
     ? `Aerva made a refund on this booking, and your share of it (${inr(amt)}) comes off your next payout. Reason: ${String(reason).trim()}`
     : `Aerva made a refund on this booking. Your payout is not affected. Reason: ${String(reason).trim()}`, { audience: 'host' });

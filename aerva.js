@@ -161,7 +161,10 @@ window.addEventListener('error', function(e){
   const headerState = () => {
     const solid = heroSolid();
     document.body.classList.toggle('hero-solid', solid);
-    header.classList.toggle('scrolled', window.scrollY > 40 || solid);
+    // No photos above (a search, 16 Dec 2026): the slim search is the top
+    // of the page, on a light background, so the header is solid there too.
+    const slimTop = !solid && !!document.querySelector('#suites > #filterBgWrap.is-compact');
+    header.classList.toggle('scrolled', window.scrollY > 40 || solid || slimTop);
     document.documentElement.style.setProperty('--site-hdr-h', Math.round(header.getBoundingClientRect().height) + 'px');
   };
   window.addEventListener('scroll', headerState, { passive: true });
@@ -2726,7 +2729,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // Max Guests is per-room only for a Resort (see submit-listing.js,
       // which already doesn't require this field there) — removed from
       // view entirely rather than just made optional. A field a host
-      // can see but is told "not used" is still a field they have to
+      // can see but is informed "not used" is still a field they have to
       // stop and read about; not showing it at all is the more honest,
       // less cluttered version of the same fix.
       guestsRow.style.display = 'none';
@@ -6479,7 +6482,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     if(!sec) return;
     const searching = !!((document.getElementById('searchCity').value || '').trim() || (searchArrivalDate && searchDepartureDate) || specificListingMatch);
     const origins = mrOrigins();
-    if(currentCategoryFilter === 'experiences' || !origins.length || typeof L === 'undefined'){ sec.hidden = true; return; }
+    // A search shows the homes alone (owner, 16 Dec 2026: "when user clicked
+    // search - Slider section should go away and only show listings only").
+    if(searching || currentCategoryFilter === 'experiences' || !origins.length || typeof L === 'undefined'){ sec.hidden = true; return; }
     sec.hidden = false;
     // A new search moves the map to the searched place; clearing it goes back.
     const sp = mrSearchPlace(), spKey = sp ? sp.name + '@' + sp.lat + ',' + sp.lng : '';
@@ -7035,8 +7040,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // Homes not loaded yet: decide nothing (the page starts with the slim
     // bar, and must not flip to the photo band and back while loading).
     if(!approvedListings.length) return;
-    // Stays while searching too, so the photos and map do not vanish (owner, 24 Nov 2026).
-    const show = currentCategoryFilter !== 'experiences' && homes.length > 0;
+    // Gone while searching: the results are the page (owner, 16 Dec 2026:
+    // "when user clicked search - Slider section should go away and only
+    // show listings only"; it replaces 24 Nov's "stays while searching").
+    // Clearing the search brings it back.
+    const show = !searching && currentCategoryFilter !== 'experiences' && homes.length > 0;
     const wasShown = !sec.hidden;
     sec.hidden = !show; if(promise) promise.hidden = !show;
     // THE COMBINED PAGE (owner, 23 Nov 2026): "Now showing" opens it, and
@@ -7048,7 +7056,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // 2026: "filter once value added, search bar shouldn't get hide"): a
     // filter or search that leaves no photo to show used to turn it back
     // into the big photo band further down the page, so it seemed to vanish.
-    if(bgWrap) bgWrap.classList.toggle('is-compact', show || wasCompact);
+    if(bgWrap) bgWrap.classList.toggle('is-compact', show || wasCompact || searching);
     placeSearchBand();
     if(!show && bgSlideshowState === 'waiting' && !(bgWrap && bgWrap.classList.contains('is-compact'))) startFilterBgSlideshow();
     // The occasion's effect goes where the big photo is: drawn again
@@ -7102,7 +7110,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   }
   function destAryaLine(city){
     const m = new Date().getMonth(), month = new Date().toLocaleDateString('en-IN', { month: 'long' });
-    const base = m >= 5 && m <= 8 ? `${city} is lovely this month: misty and green!`
+    const base = m >= 5 && m <= 8 ? `${city} is lovely this month: misty and green.`
       : m >= 2 && m <= 4 ? `${city} is a lovely escape from the heat in ${month}.`
       : `${city} is lovely in ${month}: cool mornings and clear skies.`;
     let tip = '';
@@ -10853,7 +10861,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     box.style.display = 'block';
     const esc = escapeMessageHtml;
     const inr = (n) => moneyBoth(n);
-    if(card.pending){ box.innerHTML = card.aervaDecides ? '<strong>Cancellation request sent to Aerva</strong> · Aerva is checking your proof and will decide.' : '<strong>Cancellation request sent</strong> · waiting for your host.'; return; }
+    if(card.pending){
+      box.innerHTML = card.aervaDecides
+        ? `<strong>Cancellation request sent to Aerva</strong>${card.caseRef ? ` · Request number <strong>${escapeMessageHtml(card.caseRef)}</strong>` : ''}. Aerva is reviewing your proof and will make a decision.${card.caseId ? ` <button type="button" class="filter-clear" data-open-case="${Number(card.caseId)}" style="margin-left:6px;">View request</button>` : ''}`
+        : '<strong>Cancellation request sent</strong>. Waiting for your host to respond.';
+      const oc = box.querySelector('[data-open-case]');
+      if(oc) oc.addEventListener('click', () => { if(window.aervaOpenSupportChat) window.aervaOpenSupportChat(oc.dataset.openCase); });
+      return;
+    }
     if(card.canRequest){
       box.innerHTML = '<span>Need to cancel?</span> <button type="button" class="filter-clear" style="margin-left:8px;">Request cancellation</button>';
       box.querySelector('button').addEventListener('click', () => openPolicyCancel(card.orderId, ''));
@@ -10867,7 +10882,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // A natural disaster or government order (owner, 10 Nov 2026): Aerva
       // checks the proof and decides — nothing for the host to answer.
       const d = card.disaster || {};
-      box.innerHTML = head + `<p style="font-size:13.5px; line-height:1.55; margin:10px 0 0;"><strong>Aerva decides this request</strong> — you cannot accept or decline it. If Aerva approves, everything the guest paid${d.credit ? ` (${inr(d.credit)})` : ''} becomes Aerva credit for the guest and there is <strong>no payout</strong> for this booking; it does not count as your cancellation. If not, the booking stands. You can add anything Aerva should know in this thread.</p>`;
+      box.innerHTML = head + `<p style="font-size:13.5px; line-height:1.55; margin:10px 0 0;"><strong>Aerva decides this request.</strong> You do not need to accept or decline it. If Aerva approves it, the booking is cancelled and there is <strong>no payout</strong> for it; it does not count as your cancellation. If not, the booking stands. You can add anything Aerva should know in this thread.</p>`;
       return;
     }
     if(o.type === 'choose'){
@@ -11177,7 +11192,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const errEl = document.getElementById('reviewError');
     const btn = document.getElementById('reviewSubmitBtn');
     errEl.style.display = 'none';
-    // Checked here as well as server-side so a guest is told which rating
+    // Checked here as well as server-side so a guest is informed which rating
     // is missing, by name, instead of being handed a generic rejection
     // after they have already pressed submit.
     const missing = set.find(f => !reviewScores[f.key]);
@@ -11511,7 +11526,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           : `<button type="button" class="filter-clear" data-refund-preview="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">What would I get back?</button>`
             + `<button type="button" class="filter-clear" data-policy-cancel="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">Request cancellation</button>`;
         const destB = upcoming ? bookingDestination(b) : null;
-        const dirHtml = destB ? `<a class="filter-clear" href="${escapeMessageHtml(destB.go)}" target="_blank" rel="noopener">Get directions</a>` : '';
+        const dirHtml = destB ? `<a class="filter-clear" href="${escapeMessageHtml(destB.go)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Get directions</a>` : '';
         const chatBtnHtml = (b.status === 'paid' || b.status === 'cancelled')
           ? `<button type="button" class="filter-clear" data-order-id="${b.id}" data-listing-name="${escapeMessageHtml(b.suite_name || '')}">${upcoming ? 'Message host' : 'View messages'}</button>`
           : '';
@@ -11653,7 +11668,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // The card itself opens the booking.
       container.querySelectorAll('.booking-card').forEach(card => {
         const booking = bookings.find(x => String(x.id) === card.dataset.booking && !x.shared && !x.pending_group);
-        if(booking) card.addEventListener('click', () => showBookingPage(booking));
+        // A link or button on the card does only its own job (owner, 16 Dec
+        // 2026: "clicking on get direction opens bookings summary along with
+        // new tabs for maps location") — the card opens the summary only
+        // when the click lands on the card itself.
+        if(booking) card.addEventListener('click', (e) => {
+          if(e.target.closest('a, button, input, select, textarea, label, summary, details, [role="button"]')) return;
+          showBookingPage(booking);
+        });
       });
     } catch(err){
       container.innerHTML = '<p class="suites-empty">Could not load your bookings right now. Please refresh.</p>';
@@ -12168,6 +12190,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const data = await res.json();
       if(!res.ok) throw new Error(data.error || 'Failed to load');
       inboxConversations = data.conversations || [];
+      // The templates gear is for hosts only (owner, 16 Dec 2026).
+      const gear = document.getElementById('inboxSettingsBtn');
+      if(gear) gear.style.display = (data.isHost || inboxConversations.some(c => c.my_role === 'host')) ? '' : 'none';
       await Promise.all([loadSupportSummary(), loadSupportChats()]);
       renderInboxConversationList();
     } catch(err){
@@ -12955,7 +12980,14 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       if(inboxPicker) inboxPicker.setAllowed(!!data.photosAllowed);
       setChatClosed(document.getElementById('inboxChatInput'), !!data.messagingClosed);
       await renderInboxMessages(data.messages || []);
-      loadInboxChatTemplates(inboxCurrentConversationId);
+      // Templates are the host's; a guest sees no strip and no note about them.
+      // Guest and host tools follow the role on THIS chat, not the account
+      // (owner, 16 Dec 2026: "Guest settings and host settings should always
+      // be based on inquiry or booking by guest or based on host").
+      if(inboxCurrentRole === 'host') loadInboxChatTemplates(inboxCurrentConversationId);
+      else { const tr = document.getElementById('inboxChatTemplatesRow'); if(tr) tr.innerHTML = ''; }
+      { const gear = document.getElementById('inboxSettingsBtn'); if(gear) gear.style.display = inboxCurrentRole === 'host' ? '' : 'none'; }
+      { const ci = document.getElementById('inboxChatInput'); if(ci) ci.placeholder = inboxCurrentRole === 'host' ? 'Type a message… try @checkin' : 'Type a message…'; }
       // Read messages update their own unread_count server-side, but the
       // list in memory won't know that until the next full reload — zero
       // it locally so the unread dot clears immediately, not just after
@@ -13196,7 +13228,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           ${Number(d.guestGetsBack) > 0 ? `<li>Your guest gets back everything they paid — <strong>${inr(d.guestGetsBack)}</strong>${d.asCredit ? ' (held as Aerva credit, which they can take back to their card at any time' + (Number(d.depositRefunded) > 0 ? '; the ' + inr(d.depositRefunded) + ' deposit goes straight back' : '') + ')' : ' (refunded to the payment they used)'}.</li>` : ''}
           ${Number(d.payoutLost) > 0 ? `<li>The payout for this booking — <strong>${inr(d.payoutLost)}</strong> — does not happen. There is nothing to deduct from your other payouts.</li>` : ''}
           ${d.couponNeeded !== false ? `<li>You compensate your guest with an Aerva coupon of <strong>${inr(amount)}</strong> (10% of the ${d.isExperience ? 'booking' : 'stay'}). You pay it now, as the last step. What you pay for it is not refunded to you.</li>` : (d.pairExperience ? '<li>No coupon is needed: this cancels the experience together with its stay.</li>' : d.sameDayGrace ? '<li>No coupon is needed for this cancellation.</li>' : '<li>No coupon is needed: check-in is more than 48 hours away.</li>')}
-          <li>The guest is told the reason. This cannot be undone.</li>
+          <li>The guest is informed the reason. This cannot be undone.</li>
         </ul>
       </div>
       ${hostCancelPolicyHtml(!!d.isExperience, false)}
@@ -13284,7 +13316,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     }
     function done(r){
       body.innerHTML = `<div class="hc-done"><p class="hc-cancel-head">Booking cancelled</p>
-        <p>The booking is cancelled and your guest has been told${r.couponAmount ? `; they receive the ${inr(r.couponAmount)} coupon you paid for` : ''}.
+        <p>The booking is cancelled and your guest has been informed${r.couponAmount ? `; they receive the ${inr(r.couponAmount)} coupon you paid for` : ''}.
 </p>${r.askHost ? `<p>${r.askHost.asked ? `Your host has been asked to cover the ${inr(r.askHost.amount)} coupon. You will hear in My Earnings and by email.` : esc(r.askHost.error || 'The host could not be asked right now. You can ask from My Earnings within 30 days.')}</p>` : ''}</div>`;
       conv.booking_status = 'cancelled';
       try{ refreshInboxMessages(); loadInboxConversations(); }catch(e){}
@@ -13520,6 +13552,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     let activeIndex = -1;
 
     function findActiveMention(){
+      if(opts.hostOnly && inboxCurrentRole !== 'host') return null;   // @keywords are the host's (16 Dec 2026)
       // Only triggers on the "@word" immediately before the cursor, not
       // any "@" earlier in the text — same convention as @-mentions in
       // most chat apps.
@@ -13614,7 +13647,10 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     let text = rawText;
     if(inboxCurrentRole === 'host'){
       const conv = inboxConversations.find(c => c.id === inboxCurrentConversationId);
-      if(conv) text = resolveTemplatePlaceholders(rawText, conv);
+      // Check-in keywords are not filled in before the booking is paid
+      // (owner, 16 Dec 2026): sent as typed, the server refuses it and says why.
+      const early = conv && conv.booking_status !== 'paid' && /@(?:checkininfo|checkinsteps|wifi|wifiname|wifipassword|accesscode|guidance|maplink)(?![a-z0-9])/i.test(rawText);
+      if(conv && !early) text = resolveTemplatePlaceholders(rawText, conv);
     }
     input.disabled = true;
     try{
@@ -13753,6 +13789,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     this.style.height = Math.min(this.scrollHeight, 100) + 'px';
   });
   setupKeywordAutosuggest(document.getElementById('inboxChatInput'), document.getElementById('inboxKeywordSuggest'), {
+    hostOnly: true,
     onKeydown: (e, suggestOpen) => {
       if(!suggestOpen && e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendInboxMessage(); }
     }
@@ -14936,7 +14973,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         ${di.doorstep ? `<p class="dl-line"><b>${di.doorstep === 'door' ? '✓ ' : ''}</b>${escapeMessageHtml(DL_DOOR[di.doorstep] || '')}</p>` : ''}
         ${di.hours ? `<p class="dl-line">Deliveries: ${escapeMessageHtml(di.hours)}</p>` : ''}
         ${di.note ? `<p class="dl-line">${escapeMessageHtml(di.note)}</p>` : ''}
-        <p class="dl-src">As told by the host.</p></div>` : '';
+        <p class="dl-src">As described by the host.</p></div>` : '';
 
     const paidAmenities = Array.isArray(listing.paid_amenities) ? listing.paid_amenities : [];
     const paidAmenitiesHtml = paidAmenities.length
@@ -14965,7 +15002,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         <ul class="amen-grid amen-grid-short">
           <li class="amen">${aervaIcon('paw')}<span>${escapeMessageHtml(petTypes)} welcome</span></li>
           <li class="amen">${aervaIcon('check')}<span>${escapeMessageHtml(maxPetsLine)}</span></li>
-          <li class="amen">${aervaIcon('check')}<span>${escapeMessageHtml(feeLine)}</span></li>
+          <li class="amen">${aervaIcon('check')}<span>${feeLine}</span></li>
         </ul>
         ${more('How animals are counted', "<p>Service and emotional-support animals aren't counted toward the pet limit. The first one is free; each additional one is charged the pet fee. Young pets (under 1 year) travelling with an adult pet aren't counted either.</p>")}`;
     } else if(listing.pet_friendly === false){
@@ -18825,6 +18862,33 @@ function aervaAmenityGridHtml(list, opts = {}){
   }
 
   const BROWSE_TABS = ['catSuites', 'catExperience'];
+  // THE HEADER TAB FOLLOWS THE PAGE (owner, 16 Dec 2026: My Bookings open,
+  // and "Why it is showing under stays"). Stays or Experiences is
+  // underlined only while that list (or one of its homes) is on screen; My
+  // Bookings is underlined on My Bookings; any other page (profile, wallet,
+  // help…) underlines nothing. Watches the page views themselves, so every
+  // way of reaching a page is covered.
+  (function headerTabFollowsPage(){
+    const views = ['suites', 'listingFullView', 'experienceFullView', 'bookingView', 'my-bookings'];
+    const shown = (id) => { const el = document.getElementById(id); return !!(el && el.style.display !== 'none' && getComputedStyle(el).display !== 'none'); };
+    const set = (id, on) => { const el = document.getElementById(id); if(el){ el.classList.toggle('active', on); if(on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); } };
+    let busy = false;
+    const sync = () => {
+      if(busy) return; busy = true;
+      try{
+        const browsing = shown('suites') || shown('listingFullView') || shown('experienceFullView') || shown('bookingView');
+        const myb = shown('my-bookings');
+        if(!browsing){ set('catSuites', false); set('catExperience', false); }
+        else if(!document.querySelector('#catSuites.active, #catExperience.active')) set(typeof currentCategoryFilter !== 'undefined' && currentCategoryFilter === 'experiences' ? 'catExperience' : 'catSuites', true);
+        set('catMyBookings', myb); set('catManage', myb && !!document.getElementById('catManage') && document.getElementById('catManage').style.display !== 'none');
+      }finally{ busy = false; }
+    };
+    const mo = new MutationObserver(sync);
+    views.concat(['profileView', 'todayView', 'add-listing', 'list-experience', 'walletView', 'wishlistView', 'settingsView', 'policiesView', 'privacyView', 'termsView', 'helpView', 'groupGiftView'])
+      .forEach(id => { const el = document.getElementById(id); if(el) mo.observe(el, { attributes: true, attributeFilter: ['style', 'hidden', 'class'] }); });
+    document.addEventListener('DOMContentLoaded', sync); setTimeout(sync, 0); setTimeout(sync, 800);
+    window.aervaSyncHeaderTab = sync;
+  })();
   // The header's own way to bookings and the collection (owner, 24 Nov
   // 2026): a guest gets My Bookings; a host, Manage Collection; someone who
   // is both, Manage → Bookings / Collection. On a computer they leave the
@@ -19049,6 +19113,16 @@ function aervaAmenityGridHtml(list, opts = {}){
   // user clicks on search: show the results by scrolling to the search
   // section"). The page moves at once, so the guest sees "Searching…".
   function scrollToResults(){
+    // With the photos and map gone during a search (16 Dec 2026), the search
+    // bar sits right above the homes: show both, the bar under the header,
+    // rather than tucking the "Stays" heading under the pinned bar.
+    const bar = document.getElementById('filterBgWrap'), hd = document.querySelector('header');
+    const hero = document.getElementById('heroSplit');
+    if(bar && bar.offsetParent !== null && (!hero || hero.offsetHeight < 40)){
+      const top = bar.getBoundingClientRect().top + window.scrollY - (hd ? hd.offsetHeight : 72);
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      return;
+    }
     const el = document.getElementById('availableSectionWrap') || document.getElementById('suitesContainer');
     if(el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -20134,7 +20208,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // Opened as a direct link to one listing or experience — from a host
     // profile card, a co-host's listing slides, a shared link. BOTH kinds
     // are looked for whichever parameter was used: a card only knows what
-    // it was told, and landing on the homepage with no explanation is the
+    // it was informed, and landing on the homepage with no explanation is the
     // worst possible answer to a link someone deliberately followed.
     const linkParams = new URLSearchParams(window.location.search);
     // A group booking's share link, or a gift's link (aervaShowGroupPage / aervaShowGiftPage).
@@ -21083,23 +21157,23 @@ function aervaAryaCheers(items, opts){
   const nights = Number(it.nights) || 0, guests = Number(it.guests) || 0;
   const weekend = arrive && (arrive.getDay() === 5 || arrive.getDay() === 6) && nights > 0 && nights <= 3;
   const opening = [
-    `Great choice, by the way! ${name} is one of my favourites.`,
-    `Ooh, ${name}! You have lovely taste.`,
-    `Yay! ${name} it is. I think you're going to love it.`,
-    `Great choice, by the way. I'd have picked it too!`
+    `An excellent choice. ${name} is one of my favourites.`,
+    `${name}: you have lovely taste.`,
+    `${name} it is. I think you will love it.`,
+    `An excellent choice. I would have picked it too.`
   ];
   let first;
-  if(opts && opts.gift && opts.gift.firstName) first = `What a lovely gift! ${opts.gift.firstName} is going to be so happy.`;
-  else if(guests >= 5) first = pickOf([`Room for everyone! This is going to be a fun one.`, `${guests} of you? Great choice, by the way: there's space for all the stories.`]);
-  else if(nights >= 5) first = pickOf([`${nights} nights! Long stays are the best stays.`, `Great choice, by the way. ${nights} nights is just right to really slow down.`]);
-  else if(weekend) first = pickOf([`A weekend escape: the very best kind of plan.`, `Great choice, by the way! Weekends were made for this.`]);
+  if(opts && opts.gift && opts.gift.firstName) first = `What a lovely gift. ${opts.gift.firstName} is sure to be delighted.`;
+  else if(guests >= 5) first = pickOf([`Room for everyone. It promises to be a memorable stay.`, `${guests} of you: an excellent choice, with space for everyone.`]);
+  else if(nights >= 5) first = pickOf([`${nights} nights: long stays are the best way to unwind.`, `An excellent choice. ${nights} nights is just right to slow down.`]);
+  else if(weekend) first = pickOf([`A weekend escape: the very best kind of plan.`, `An excellent choice. Weekends were made for this.`]);
   else first = pickOf(opening);
   const tip = city && window.aervaAryaTip ? window.aervaAryaTip(city) : '';
   const second = [];
-  if(tip) second.push(`While you're in ${city}, don't miss ${tip}.`);
-  if(days != null && days >= 0 && days <= 2) second.push(days === 0 ? `And it's today! Have a wonderful time.` : days === 1 ? `Only one sleep to go!` : `Just two days to go. Time to pack!`);
-  else if(days != null && days <= 14) second.push(`Only ${days} days to go. I'm excited for you!`);
-  else if(month && city) second.push(`${city} in ${month}... I can picture it already.`);
+  if(tip) second.push(`While you are in ${city}, do not miss ${tip}.`);
+  if(days != null && days >= 0 && days <= 2) second.push(days === 0 ? `Your stay begins today. Have a wonderful time.` : days === 1 ? `Only one night to go.` : `Just two days to go. Time to pack.`);
+  else if(days != null && days <= 14) second.push(`Only ${days} days to go. I am excited for you.`);
+  else if(month && city) second.push(`${city} in ${month}: I can picture it already.`);
   if(!second.length) second.push(`Have a wonderful stay. I'll be here with ideas whenever you want them.`);
   return `<div class="bs-arya"><div class="bs-arya-pic" aria-hidden="true">${window.AERVA_ARYA_SVG(76)}</div>
     <div class="bs-arya-say"><p>${esc(first)}</p><p${!tip && city ? ` data-arya-tip-city="${esc(city)}"` : ''}>${esc(second[seed % second.length])}</p><span>Arya, your local guide</span></div></div>`;
@@ -21243,7 +21317,7 @@ function aervaShowBookingSuccess(summary, codes, opts){
   setTimeout(() => { const p = wrap.querySelector('.bs-primary'); if(p) p.focus(); }, 50);
 }
 
-// ---- After payment: what the guest is told ----
+// ---- After payment: what the guest is informed ----
 // verify-payment.js answers with the booking's confirmation code(s).
 function aervaShowPaymentResult(verifyData, { confirmEl, errorEl, btn, suggestFor = null, gift = null }){
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21605,7 +21679,7 @@ function aervaEndCheckout(reason){
   if(!state) return;
   aervaStopCheckout();
   try{ state.rzp && state.rzp.close && state.rzp.close(); }catch(e){}
-  // The server is told why: a window the guest closed can never become a
+  // The server is informed why: a window the guest closed can never become a
   // booking; one whose time ran out still can if the payment was already
   // on its way (15 seconds' grace, api/_booking-rules.js).
   if(reason === 'closed' || reason === 'failed' || reason === 'expired') aervaReleaseHold(state.orderId, reason);
@@ -21977,7 +22051,7 @@ function openReportProblem(orderId, listingName, arrivalOnly){
       const urgent = /^arrival_/.test(overlay.querySelector('#rpReason').value);
       overlay.querySelector('.payout-sheet').innerHTML = urgent
         ? '<h2 style="font-family:\'Bodoni Moda\', Georgia, serif; font-weight:500;">Aerva is on it</h2><p>Your report is urgent: Aerva is checking it with your host now. If it is confirmed, you will see other places to choose from in My Bookings (and by email), or you can have everything refunded in full.</p><button type="button" class="btn solid" style="width:100%;" onclick="this.closest(\'.payout-overlay\').remove(); if(typeof loadMyBookings === \'function\') loadMyBookings();">Close</button>'
-        : '<h2 style="font-family:\'Bodoni Moda\', Georgia, serif; font-weight:500;">Report sent</h2><p>Your host has been told, and Aerva will decide after hearing them. We will email you the outcome.</p><button type="button" class="btn solid" style="width:100%;" onclick="this.closest(\'.payout-overlay\').remove()">Close</button>';
+        : '<h2 style="font-family:\'Bodoni Moda\', Georgia, serif; font-weight:500;">Report sent</h2><p>Your host has been informed, and Aerva will decide after hearing them. We will email you the outcome.</p><button type="button" class="btn solid" style="width:100%;" onclick="this.closest(\'.payout-overlay\').remove()">Close</button>';
     }catch(err){ msg.textContent = err.message; btn.disabled = false; btn.textContent = 'Send report'; }
   });
 }
@@ -22035,7 +22109,8 @@ async function openChangeBooking(orderId, listingName, chose){
   body.innerHTML = `
     ${bookStep(1, isStay ? 'New dates' : 'New date')}
     ${o.kind === 'pair' ? '<p class="step-help">This experience includes a stay. Both move together.</p>' : ''}
-    ${o.started ? `<p class="step-help">${isStay ? `Your stay has started (from 12 AM on the check-in date), so check-in stays ${esc(new Date(o.current.arrival + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }))}. You can bring check-out forward: the check-in night stays part of your stay. <strong>Leaving early: you won’t get anything back for the nights you don’t stay.</strong>` : 'This has already started, so the date cannot move. You can change the number of guests.'}${o.windowEndsLabel ? ` Changes during a stay can be asked for until ${esc(o.windowEndsLabel)} (the property’s time).` : ''}</p>` : ''}
+    ${o.started ? `<p class="step-help">${isStay ? `Your stay has started (from 12 AM on the check-in date), so check-in stays ${esc(new Date(o.current.arrival + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }))}. You can bring check-out forward: the check-in night stays part of your stay. <strong>Leaving early: no refund is made for the nights you do not stay.</strong>` : 'This has already started, so the date cannot move. You can change the number of guests.'}${o.windowEndsLabel ? ` Changes during a stay can be asked for until ${esc(o.windowEndsLabel)} (the property’s time).` : ''}</p>` : ''}
+    ${isStay && !o.started && o.listingId ? '<div id="chCal" class="ch-cal"><p class="payout-muted">Loading availability…</p></div>' : ''}
     <label class="payout-label" for="chIn">${isStay ? 'Check-in' : 'Date'}</label>
     <input id="chIn" type="date" value="${esc(o.current.arrival)}" min="${esc(o.today)}" ${o.started ? 'disabled' : ''} style="${field}">
     ${isStay ? `<label class="payout-label" for="chOut">Check-out</label>
@@ -22049,6 +22124,20 @@ async function openChangeBooking(orderId, listingName, chose){
     <button type="button" class="btn solid" id="chQuote" style="width:100%; margin-top:16px;">See the new price</button>
     <div id="chResult"></div>
     <p id="chMsg" class="payout-muted" style="margin-top:10px; color:#a3402f;"></p>`;
+  // AVAILABILITY, SHOWN (owner, 16 Dec 2026: "you can move nights to other
+  // dates as well based on availability and it should be shown to user").
+  // The property's calendar, with this booking's own nights counted as
+  // free; tapping a check-in then a check-out fills the dates below.
+  if(isStay && !o.started && o.listingId){
+    aervaChangeCalendar(overlay.querySelector('#chCal'), {
+      listingId: o.listingId, roomId: o.roomId, own: o.current, minIso: o.today,
+      onPick: (a, d) => {
+        const i = overlay.querySelector('#chIn'), out = overlay.querySelector('#chOut');
+        i.value = a; if(out) out.value = d;
+        i.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+  }
   const read = () => ({
     arrival: overlay.querySelector('#chIn').value, departure: overlay.querySelector('#chOut') ? overlay.querySelector('#chOut').value : '',
     adults: Number(overlay.querySelector('#chAdults').value), children: Number(overlay.querySelector('#chChildren').value), infants: 0,
@@ -22071,9 +22160,9 @@ async function openChangeBooking(orderId, listingName, chose){
     if(!ok){ msg.textContent = d.error || 'Could not price this change.'; return; }
     const line = (l, v) => `<div class="payout-line"><span>${esc(l)}</span><span>${v}</span></div>`;
     const kept = Math.max(0, Number(d.couponNotReturned) || 0);
-    const diffText = d.difference > 0 ? `You pay ${inr(d.difference)} more` : d.difference < 0 ? (-d.difference - kept > 0 ? `You get back ${inr(-d.difference - kept)}` : 'Nothing is refunded') : d.leavingEarly ? 'Nothing comes back' : 'The total stays the same';
+    const diffText = d.difference > 0 ? `You pay ${inr(d.difference)} more` : d.difference < 0 ? (-d.difference - kept > 0 ? `You get back ${inr(-d.difference - kept)}` : 'No refund is due') : d.leavingEarly ? 'No refund is due' : 'The total stays the same';
     // Leaving early (owner, 10 Nov 2026 01:28): said before the guest confirms.
-    const early = d.leavingEarly ? `<p class="step-help" id="chLeavingEarly" style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; margin:10px 0;"><strong>${esc(d.leavingEarly.message || 'Leaving early: you won’t get anything back for the nights you don’t stay.')}</strong> The dates are freed, your host is paid for the original dates, and nothing is refunded or held as credit (${inr(d.leavingEarly.notRefunded)} for the nights you don’t stay).</p>` : '';
+    const early = d.leavingEarly ? `<p class="step-help" id="chLeavingEarly" style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; margin:10px 0;"><strong>${esc(d.leavingEarly.message || 'Leaving early: no refund is made for the nights you do not stay.')}</strong> The remaining nights are released, and the amount for them (${inr(d.leavingEarly.notRefunded)}) is neither refunded nor held as credit.</p>` : '';
     out.innerHTML = `${bookStep(o.limits.amenities.length ? 4 : 3, 'Check the new total')}
       <p class="step-help">${d.summary ? d.summary.split('; ').map(esc).join('<br>') : 'Nothing has changed yet.'}</p>
       ${d.lines.map(l => line(l.label, inr(l.amount))).join('')}
@@ -22086,7 +22175,7 @@ async function openChangeBooking(orderId, listingName, chose){
       ${d.summary ? '<button type="button" class="btn solid" id="chSend" style="width:100%; margin-top:10px;">Send change request to host</button>' : ''}`;
     const send = out.querySelector('#chSend');
     if(send) send.addEventListener('click', async () => {
-      if(d.leavingEarly && !confirm('Leaving early: you won’t get anything back for the nights you don’t stay. Send the request?')) return;
+      if(d.leavingEarly && !confirm('Leaving early: no refund is made for the nights you do not stay. Do you want to send this request?')) return;
       send.disabled = true;
       const res = await post({ mode: 'requestChange', orderId, change });
       if(!res.ok){ msg.textContent = res.d.error || 'Could not send the request.'; send.disabled = false; return; }
@@ -22094,6 +22183,66 @@ async function openChangeBooking(orderId, listingName, chose){
       if(typeof loadMyBookings === 'function') loadMyBookings();
     });
   });
+}
+
+// A two-month availability calendar for changing a booking's dates: booked
+// and blocked nights greyed out, this booking's own nights shown as "Your
+// booking" (and free to keep), a check-in then a check-out picked in turn.
+async function aervaChangeCalendar(box, { listingId, roomId, own, minIso, onPick }){
+  if(!box) return;
+  const nightsOf = (a, b) => { const out = []; for(let d = new Date(a + 'T00:00:00Z'); d < new Date(b + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) out.push(d.toISOString().slice(0, 10)); return out; };
+  const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const mine = new Set(own && own.arrival && own.departure ? nightsOf(own.arrival, own.departure) : []);
+  const taken = new Set();
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/get-listings?availabilityFor=' + encodeURIComponent(listingId) + (roomId ? '&roomId=' + encodeURIComponent(roomId) : ''), { cache: 'no-store' });
+    if(!r.ok) throw new Error('load');
+    const d = await r.json();
+    [...(d.bookedRanges || []), ...(d.blockedRanges || [])].forEach(x => { if(x && x.arrival && x.departure) nightsOf(String(x.arrival).slice(0, 10), String(x.departure).slice(0, 10)).forEach(n => { if(!mine.has(n)) taken.add(n); }); });
+  }catch(e){ box.innerHTML = '<p class="payout-muted">Availability could not be loaded. You can still choose dates below; your host confirms them.</p>'; return; }
+  const free = (a, b) => nightsOf(a, b).every(n => !taken.has(n));
+  const fmt = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const sel = { arrival: null, departure: null };
+  const start = new Date(((own && own.arrival && own.arrival > minIso) ? own.arrival : minIso) + 'T00:00:00Z');
+  let y = start.getUTCFullYear(), m = start.getUTCMonth();
+  const minY = new Date(minIso + 'T00:00:00Z').getUTCFullYear(), minM = new Date(minIso + 'T00:00:00Z').getUTCMonth();
+  const month = (yy, mm) => {
+    const first = new Date(Date.UTC(yy, mm, 1)), days = new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate(), lead = (first.getUTCDay() + 6) % 7;
+    let cells = '';
+    for(let i = 0; i < lead; i++) cells += '<span class="ap-day ap-blank" aria-hidden="true">&nbsp;</span>';
+    for(let dd = 1; dd <= days; dd++){
+      const iso = new Date(Date.UTC(yy, mm, dd)).toISOString().slice(0, 10);
+      const past = iso < minIso, busy = taken.has(iso), own_ = mine.has(iso);
+      const canEnd = sel.arrival && !sel.departure && iso > sel.arrival && free(sel.arrival, iso);
+      const enabled = !past && (!busy || canEnd);
+      const isStart = sel.arrival === iso, isEnd = sel.departure === iso, inSel = sel.arrival && sel.departure && iso > sel.arrival && iso < sel.departure;
+      cells += `<button type="button" class="ap-day${past ? ' is-past' : busy ? ' is-taken' : ' is-free'}${own_ ? ' is-own' : ''}${isStart ? ' is-start' : ''}${isEnd ? ' is-end' : ''}${inSel ? ' is-in' : ''}${canEnd && busy ? ' is-checkout' : ''}" data-iso="${iso}"${enabled ? '' : ' disabled'} aria-label="${fmt(iso)}${busy ? ', booked' : own_ ? ', your booking' : ''}">${dd}</button>`;
+    }
+    for(let i = lead + days; i < 42; i++) cells += '<span class="ap-day ap-blank" aria-hidden="true">&nbsp;</span>';
+    return `<div class="ap-month"><div class="ap-mname">${first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</div><div class="ap-grid"><b>M</b><b>T</b><b>W</b><b>T</b><b>F</b><b>S</b><b>S</b>${cells}</div></div>`;
+  };
+  const draw = () => {
+    const n2 = new Date(Date.UTC(y, m + 1, 1)), atStart = y === minY && m === minM;
+    const n = sel.arrival && sel.departure ? nightsOf(sel.arrival, sel.departure).length : 0;
+    box.innerHTML = `<h3 class="rp-head" style="border-top:0; padding-top:0; margin-top:0;">Available dates</h3>
+      <p class="rp-text" style="font-size:13.5px;">Tap your new check-in date, then your new check-out date.</p>
+      <div class="ap-nav"><button type="button" class="ap-arrow" data-step="-1" aria-label="Earlier months"${atStart ? ' disabled' : ''}>‹</button><button type="button" class="ap-arrow" data-step="1" aria-label="Later months">›</button></div>
+      <div class="ap-months">${month(y, m)}${month(n2.getUTCFullYear(), n2.getUTCMonth())}</div>
+      <div class="ap-legend"><span><i class="is-free"></i>Free</span><span><i class="is-taken"></i>Booked or blocked</span><span><i class="is-own"></i>Your booking</span><span><i class="is-sel"></i>Selected</span></div>
+      <p class="rp-text" style="font-size:13.5px; margin-top:8px;">${sel.arrival ? (sel.departure ? `New dates: <strong>${fmt(sel.arrival)} – ${fmt(sel.departure)}</strong> · ${n} night${n === 1 ? '' : 's'}` : `Check-in <strong>${fmt(sel.arrival)}</strong>. Now tap your check-out date.`) : ''}</p>`;
+    box.querySelectorAll('.ap-arrow').forEach(b => b.addEventListener('click', () => {
+      const d = new Date(Date.UTC(y, m + Number(b.dataset.step), 1));
+      if(d < new Date(Date.UTC(minY, minM, 1))) return;
+      y = d.getUTCFullYear(); m = d.getUTCMonth(); draw();
+    }));
+    box.querySelectorAll('.ap-day:not([disabled])').forEach(b => b.addEventListener('click', () => {
+      const iso = b.dataset.iso;
+      if(sel.arrival && !sel.departure && iso > sel.arrival && free(sel.arrival, iso)){ sel.departure = iso; onPick && onPick(sel.arrival, sel.departure); }
+      else if(!taken.has(iso)){ sel.arrival = iso; sel.departure = null; }
+      draw();
+    }));
+  };
+  draw();
 }
 
 // ---- Guest: move nights to another property of the same host ----
@@ -22114,10 +22263,16 @@ function aervaTransferForm(body, o, orderId, { esc, inr, field, auth }){
     <label class="payout-label" for="trLast">Last night at the other property</label>
     <input id="trLast" type="date" value="${esc(o.lastNight)}" min="${esc(firstAllowed)}" max="${esc(o.lastNight)}" style="${field}">
     <button type="button" class="btn solid" id="trFind" style="width:100%; margin-top:6px;">Find available properties</button>
+    ${o.started ? '' : `<p class="step-help" style="margin-top:12px;">Would you rather move your stay to other dates at this property? <button type="button" class="link" id="trToDates">See available dates</button></p>`}
     <div id="trTargets"></div>
     <div id="trResult"></div>
     <p id="trMsg" class="payout-muted" style="margin-top:10px; color:#a3402f;"></p>`;
   const msg = body.querySelector('#trMsg');
+  const toDates = body.querySelector('#trToDates');
+  if(toDates) toDates.addEventListener('click', () => {
+    const ov = body.closest('.payout-overlay'); if(ov) ov.remove();
+    openChangeBooking(orderId, o.listing || '', true);
+  });
   const range = () => { const from = body.querySelector('#trFrom').value, last = body.querySelector('#trLast').value; return { from, to: last ? addDay(last, 1) : '' }; };
   const post = (payload) => fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, auth), body: JSON.stringify(payload) })
     .then(async r => ({ ok: r.ok, d: await r.json().catch(() => ({})) }));
@@ -22261,7 +22416,7 @@ function bookingNowHtml(b, refund, inr){
       // What the host gets, and how long the host has, is not the guest's
       // business (owner, 14 Nov 2026: "keep the comment in accordance with
       // guest. What host will get and time is not guest business"). The
-      // guest is told about their own window and nothing else.
+      // guest is informed about their own window and nothing else.
       ? `You can review it for ${b.review_days_left} more day${b.review_days_left === 1 ? '' : 's'} — after that the chance has gone.`
       : 'You can still review it.';
   } else if(b.status === 'paid' && days != null && days < 0){
@@ -22307,7 +22462,7 @@ function aervaCheckinPromiseHtml(b){
   // booking. The question that sorts them is not "is anything different?"
   // but "can you still stay?".
   if(b.correction){
-    html += `<p style="font-size:13px; opacity:0.75; margin:8px 0 0;">You told Aerva something here is not as listed${b.correction.status === 'open' ? '. Aerva is looking at it' : b.correction.status === 'advised' ? ', and Aerva has asked your host to put the listing right' : ''}. Thank you.</p>`;
+    html += `<p style="font-size:13px; opacity:0.75; margin:8px 0 0;">You informed Aerva that something here is not as listed${b.correction.status === 'open' ? '. Aerva is looking at it' : b.correction.status === 'advised' ? ', and Aerva has asked your host to put the listing right' : ''}. Thank you.</p>`;
   } else if(b.can_confirm_real){
     html += `<div class="cp-box" style="${box}" onclick="event.stopPropagation()"><strong>Is this place as listed?</strong>
       <p style="margin:4px 0 8px;">Help the next guest: tell Aerva what you found.</p>
@@ -22861,7 +23016,7 @@ async function openRefundPreview(orderId, listingName){
   overlay.innerHTML = `<div class="payout-sheet" role="dialog" aria-label="What would I get back?">
     <button type="button" class="payout-close" aria-label="Close">×</button>
     <h2 style="font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:24px; margin:4px 0 6px;">What would I get back?</h2>
-    <p class="payout-muted" style="margin:0 0 14px;">${esc(listingName)} · as things stand today. Nothing is cancelled by looking.</p>
+    <p class="payout-muted" style="margin:0 0 14px;">${esc(listingName)}. These figures are for today; viewing them does not cancel your booking.</p>
     <div id="rpBody"><p class="payout-muted">Loading…</p></div>
   </div>`;
   const onEsc = (e) => { if(e.key === 'Escape' && overlay === [...document.querySelectorAll('.payout-overlay')].pop()) close(); };
@@ -22880,27 +23035,46 @@ async function openRefundPreview(orderId, listingName){
     if(!r.ok){ body.innerHTML = `<p class="payout-muted">${esc(q.error || 'This booking cannot be cancelled here.')}</p>`; return; }
   }catch(err){ body.innerHTML = '<p class="payout-muted">Could not load this. Try again.</p>'; return; }
   const line = (label, value) => `<div class="payout-line"><span>${esc(label)}</span><span>${value}</span></div>`;
-  const policy = `<p class="payout-muted" style="margin:0 0 10px;">${esc(q.policyLabel || '')}${q.daysBefore != null ? ` · ${q.daysBefore} day${q.daysBefore === 1 ? '' : 's'} before check-in` : ''}${q.policySummary ? `<br>${esc(q.policySummary)}` : ''}</p>`;
+  // Laid out in sections with headings (owner, 16 Dec 2026: "This text is
+  // not formal. Keep the headers highlighted and use proper delimiters and
+  // grammar here").
+  const head = (t) => `<h3 class="rp-head">${esc(t)}</h3>`;
+  const d = q.daysBefore;
+  const whenText = d == null ? '' : d === 0 ? 'Check-in is today.' : d === 1 ? 'Check-in is tomorrow.' : `Check-in is in ${d} days.`;
+  const table = (q.policyTable || []).length
+    ? `<table class="rp-table"><thead><tr><th>Cancelled before check-in</th><th>Refund of the booking price</th></tr></thead><tbody>${q.policyTable.map(r => {
+        const here = d != null && d >= r.from && (r.to == null || d <= r.to);
+        return `<tr${here ? ' class="is-now"' : ''}><td>${esc(r.when)}${here ? ' <span class="rp-now">Today</span>' : ''}</td><td>${esc(r.refund)}</td></tr>`;
+      }).join('')}</tbody></table>`
+    : (q.policySummary ? `<p class="rp-text">${esc(q.policySummary)}</p>` : '');
+  const policy = head('Cancellation policy')
+    + `<p class="rp-text"><strong>${esc(q.policyLabel || '')}</strong>${whenText ? ` — ${esc(whenText)}` : ''}</p>`
+    + table
+    + ((q.policyTable || []).length ? '<ul class="rp-notes"><li>Aerva’s service fee is non-refundable.</li><li>The security deposit is always refunded.</li></ul>' : '');
   let figures;
   if(!q.allowed){
     figures = `<p class="payout-muted">${esc(q.error || 'This booking cannot be cancelled now.')}</p>`;
   } else if(q.hostDecides){
-    figures = `<p class="payout-muted" style="margin:8px 0;">You are inside the last window, so your host decides the refund — anywhere from nothing to everything. These are the two ends of it:</p>`
+    figures = head('Refund if you cancel today')
+      + `<p class="rp-text">Check-in is close, so the refund is decided by your host. It can be anything from nothing to the full amount:</p>`
       + line('If your host refunds nothing', '<strong>' + inr(q.ifNoRefund.refundCash) + '</strong>')
       + line('If your host refunds in full', '<strong>' + inr(q.ifFullRefund.refundCash) + '</strong>')
       + line('Security deposit, refunded either way', inr(q.ifNoRefund.deposit))
       + line('Aerva service fee (non-refundable)', inr(q.ifNoRefund.feeKept));
   } else if(q.groupNoRefund){
-    figures = '<p class="payout-muted" style="margin:8px 0;"><strong>This is a non-refundable group booking.</strong> Nothing comes back for the stay, its GST or Aerva’s service fee, whatever the listing’s policy.</p>'
+    figures = head('Refund if you cancel today') + '<p class="payout-muted" style="margin:8px 0;"><strong>This is a non-refundable group booking.</strong> The stay, its GST and Aerva’s service fee are not refunded, whatever the listing’s cancellation policy.</p>'
       + (q.deposit ? line('Security deposit, back to the organiser', inr(q.deposit)) : '')
       + line('Aerva service fee (non-refundable)', inr(q.feeKept));
   } else if(q.instant){
-    figures = `<p class="payout-muted" style="margin:8px 0;">Free cancellation is still on this booking until ${esc((q.freeCancel || {}).untilLabel || 'its cut-off')}, so a cancellation goes through at once — no waiting for your host.</p>`
-      + line('You would get back', '<strong>' + inr(q.refundCash) + '</strong>')
+    figures = head('Free cancellation')
+      + `<p class="rp-text">Free cancellation applies to this booking until <strong>${esc((q.freeCancel || {}).untilLabel || 'its cut-off')}</strong>. Until then, it replaces the policy above: if you cancel, the cancellation takes effect immediately and your host does not need to approve it.</p>`
+      + head('Refund if you cancel today')
+      + line('Amount refunded to you', '<strong>' + inr(q.refundCash) + '</strong>')
       + line('Aerva service fee (non-refundable)', inr(q.feeKept))
       + (q.addOnKept ? line('Free cancellation add-on (non-refundable)', inr(q.addOnKept)) : '');
   } else {
-    figures = line(`If your host accepts (${q.pct}% under the booking’s terms)`, '<strong>' + inr(q.refundCash) + '</strong>')
+    figures = head('Refund if you cancel today')
+      + line(`If your host accepts (${q.pct}% under the booking’s terms)`, '<strong>' + inr(q.refundCash) + '</strong>')
       + (q.couponBack ? line('Plus, back as a coupon', inr(q.couponBack)) : '')
       + (q.couponLost ? line('Paid by coupon (not returned)', inr(q.couponLost)) : '')
       + line('Security deposit, refunded in full', inr(q.deposit))
@@ -22908,7 +23082,8 @@ async function openRefundPreview(orderId, listingName){
       + (q.addOnKept ? line('Free cancellation add-on (not refunded; its window has passed)', inr(q.addOnKept)) : '');
   }
   body.innerHTML = policy + figures
-    + '<p class="payout-muted" style="margin:14px 0 0; font-size:13px;">This figure changes as check-in comes closer. Refunds go back to the card you paid with; banks usually show them within 5 to 7 working days.</p>'
+    + head('Please note')
+    + '<ul class="rp-notes"><li>The refund amount changes as the check-in date approaches.</li><li>Refunds are made to the card or account you paid with. Banks usually show them within 5 to 7 working days.</li></ul>'
     + (q.allowed ? '<button type="button" class="btn" id="rpGo" style="width:100%; margin-top:14px;">Request cancellation</button>' : '');
   const go = overlay.querySelector('#rpGo');
   if(go) go.addEventListener('click', () => { close(); openPolicyCancel(orderId, listingName); });
@@ -22944,21 +23119,35 @@ async function openPolicyCancel(orderId, listingName){
   const line = (label, value) => `<div class="payout-line"><span>${esc(label)}</span><span>${value}</span></div>`;
   const planText = () => {
     const reason = overlay.querySelector('#pcReason').value;
+    // Formal, with headings and spacing (owner, 16 Dec 2026).
+    const head = (t) => `<h3 class="rp-head">${esc(t)}</h3>`;
+    const p = (t) => `<p class="rp-text">${t}</p>`;
     if(reason !== 'change_of_plans'){
       // A natural disaster or government order: Aerva decides (owner, 10 Nov 2026).
       const nd = q.naturalDisaster || {};
-      return '<p class="payout-muted" style="margin:8px 0;">Aerva checks your proof and decides \u2014 your host can\u2019t decline it. If Aerva approves, what you paid (booking price, GST and Aerva\u2019s service fee' + (q.freeCancel ? ', and the free cancellation add-on' : '') + ') becomes <strong>Aerva credit</strong>, and any security deposit is refunded to your original payment: use it for new dates, or have it refunded to your original payment any time from your Aerva wallet. If not, nothing changes and your booking stands. Aerva\u2019s decision is final.</p>'
-        + (nd.credit ? line('Aerva credit if approved', '<strong>' + inr(nd.credit) + '</strong>') : '') + (nd.coupon ? line('Back as a coupon (the part paid by coupon)', inr(nd.coupon)) : '') + (nd.cash ? line(q.groupNoRefund ? 'Security deposit, refunded to the organiser' : 'Security deposit, refunded to your original payment', inr(nd.cash)) : '');
+      return head('How this works')
+        + '<ul class="rp-notes"><li>Aerva reviews your proof and makes the decision. Your host cannot decline the request.</li>'
+        + '<li>If Aerva approves it, the amount you paid (the booking price, GST and Aerva’s service fee' + (q.freeCancel ? ', and the free cancellation add-on' : '') + ') becomes <strong>Aerva credit</strong>. You can use the credit for new dates, or have it refunded to your original payment at any time from your Aerva wallet.</li>'
+        + '<li>Any security deposit is refunded to your original payment.</li>'
+        + '<li>If Aerva does not approve it, your booking stands unchanged. Aerva’s decision is final.</li></ul>'
+        + ((nd.credit || nd.coupon || nd.cash) ? head('If approved') : '')
+        + (nd.credit ? line('Aerva credit', '<strong>' + inr(nd.credit) + '</strong>') : '') + (nd.coupon ? line('Returned as a coupon (the part paid by coupon)', inr(nd.coupon)) : '') + (nd.cash ? line(q.groupNoRefund ? 'Security deposit, refunded to the organiser' : 'Security deposit, refunded to your original payment', inr(nd.cash)) : '');
     }
-    if(!q.allowed) return `<p class="payout-muted" style="margin:8px 0;">${esc(q.error || '')}</p>`;
-    if(q.hostDecides) return `<p class="payout-muted" style="margin:8px 0;">Your host decides the refund.</p>${line('Deposit refunded', inr(q.ifNoRefund.deposit))}${line('Aerva service fee (non-refundable)', inr(q.ifNoRefund.feeKept))}${q.ifNoRefund.addOnKept ? line('Free cancellation add-on (not refunded; its window has passed)', inr(q.ifNoRefund.addOnKept)) : ''}`;
+    if(!q.allowed) return p(esc(q.error || ''));
+    if(q.hostDecides) return head('Refund') + p('Check-in is close, so the refund is decided by your host.')
+      + line('Security deposit, refunded', inr(q.ifNoRefund.deposit)) + line('Aerva service fee (non-refundable)', inr(q.ifNoRefund.feeKept))
+      + (q.ifNoRefund.addOnKept ? line('Free cancellation add-on (not refunded; its period has ended)', inr(q.ifNoRefund.addOnKept)) : '');
     // A confirmed group booking is non-refundable: cancelled at once, only the deposit comes back (_cancellations.js groupNoRefund).
-    if(q.groupNoRefund) return `<p class="payout-muted" style="margin:8px 0;"><strong>This is a non-refundable group booking.</strong> If you cancel, the booking is cancelled at once for everyone, with no wait for your host, and nothing is refunded for the stay, its GST or Aerva’s service fee, whatever the listing’s policy.</p>${line('Refunded for the stay', '<strong>' + inr(q.refundBooking || 0) + '</strong>')}${q.deposit ? line('Security deposit, refunded back to the organiser', inr(q.deposit)) : ''}${line('Aerva service fee (non-refundable)', inr(q.feeKept))}`;
+    if(q.groupNoRefund) return head('Non-refundable group booking')
+      + p('If you cancel, the booking is cancelled immediately for everyone in the group; your host does not need to approve it. Nothing is refunded for the stay, its GST or Aerva’s service fee, whatever the listing’s policy.')
+      + head('Refund') + line('Refunded for the stay', '<strong>' + inr(q.refundBooking || 0) + '</strong>') + (q.deposit ? line('Security deposit, refunded to the organiser', inr(q.deposit)) : '') + line('Aerva service fee (non-refundable)', inr(q.feeKept));
     // Free cancellation add-on, still in its window: cancelled at once, no host answer.
-    if(q.instant) return `<p class="payout-muted" style="margin:8px 0;">${(q.freeCancel || {}).included ? 'This booking includes free cancellation' : 'You added free cancellation'}, and it is still before ${esc((q.freeCancel || {}).untilLabel || '')} (the property’s time): your booking is cancelled at once, with no wait for your host.</p>${line('You get back', '<strong>' + inr(q.refundCash) + '</strong>')}${q.couponLost ? line('Paid by coupon (not returned)', inr(q.couponLost)) : ''}${line('Aerva service fee (non-refundable)', inr(q.feeKept))}${q.addOnKept ? line('Free cancellation add-on (non-refundable)', inr(q.addOnKept)) : ''}`;
-    return `${line('If your host accepts, you get back', '<strong>' + inr(q.refundCash) + '</strong>')}${q.couponBack ? line('Plus, as a coupon', inr(q.couponBack)) : ''}${q.couponLost ? line('Paid by coupon (not returned)', inr(q.couponLost)) : ''}${line('Aerva service fee (non-refundable)', inr(q.feeKept))}${q.addOnKept ? line('Free cancellation add-on (not refunded; its window has passed)', inr(q.addOnKept)) : ''}`;
+    if(q.instant) return head('Free cancellation')
+      + p(`${(q.freeCancel || {}).included ? 'This booking includes free cancellation' : 'You added free cancellation to this booking'}, and it applies until <strong>${esc((q.freeCancel || {}).untilLabel || '')}</strong> (the property’s local time). Your booking will be cancelled immediately; your host does not need to approve it.`)
+      + head('Refund') + line('Amount refunded to you', '<strong>' + inr(q.refundCash) + '</strong>') + (q.couponLost ? line('Paid by coupon (not returned)', inr(q.couponLost)) : '') + line('Aerva service fee (non-refundable)', inr(q.feeKept)) + (q.addOnKept ? line('Free cancellation add-on (non-refundable)', inr(q.addOnKept)) : '');
+    return head('Refund if your host accepts') + line('Amount refunded to you', '<strong>' + inr(q.refundCash) + '</strong>') + (q.couponBack ? line('Also returned as a coupon', inr(q.couponBack)) : '') + (q.couponLost ? line('Paid by coupon (not returned)', inr(q.couponLost)) : '') + line('Aerva service fee (non-refundable)', inr(q.feeKept)) + (q.addOnKept ? line('Free cancellation add-on (not refunded; its period has ended)', inr(q.addOnKept)) : '');
   };
-  body.innerHTML = `<label class="payout-label" for="pcReason">Reason</label>
+  body.innerHTML = `<h3 class="rp-head">Reason for cancelling</h3><label class="payout-label" for="pcReason" style="position:absolute; left:-9999px;">Reason</label>
     <select id="pcReason" style="width:100%; padding:11px; margin:6px 0 10px; border:1px solid #d9cfc2; border-radius:8px; font-size:16px; background:#fff;">
       <option value="change_of_plans">Change of plans</option>
       <option value="environmental">Natural disaster (flood, cyclone, earthquake, landslide, fire)</option>
@@ -22966,11 +23155,11 @@ async function openPolicyCancel(orderId, listingName){
     </select>
     <div id="pcPlan"></div>
     <div id="pcProofWrap" style="display:none;">
-      <label class="payout-label" for="pcProof">Proof (required)</label>
-      <p class="payout-muted" style="margin:2px 0 6px; font-size:13px;">For example a photo or news report of the disaster, or the official order or notice. Photos or PDF, up to 5. Only your host and Aerva see it.</p>
+      <h3 class="rp-head">Proof (required)</h3><label class="payout-label" for="pcProof" style="position:absolute; left:-9999px;">Proof</label>
+      <p class="rp-text" style="font-size:13.5px;">For example, a photo or news report of the disaster, or the official order or notice. You can attach up to 5 photos or PDFs. Only your host and Aerva can see them.</p>
       <input id="pcProof" type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" style="margin:0 0 12px; font-size:15px;">
     </div>
-    <label class="payout-label" for="pcNote" id="pcNoteLabel">Message to your host (optional)</label>
+    <h3 class="rp-head" id="pcNoteHead">Message</h3><label class="payout-label" for="pcNote" id="pcNoteLabel">Message to your host (optional)</label>
     <textarea id="pcNote" rows="3" maxlength="800" style="width:100%; box-sizing:border-box; padding:11px; margin:6px 0 12px; border:1px solid #d9cfc2; border-radius:8px; font-size:16px;"></textarea>
     <button type="button" class="btn" id="pcGo" style="width:100%;">Send request to host</button>
     <p id="pcMsg" class="payout-muted" style="margin-top:10px;"></p>`;
@@ -22981,7 +23170,7 @@ async function openPolicyCancel(orderId, listingName){
     overlay.querySelector('#pcProofWrap').style.display = cop ? 'none' : '';
     const go = overlay.querySelector('#pcGo');
     if(go && !go.disabled) go.textContent = cop && q.groupNoRefund ? 'Cancel now (nothing refunded for the stay)' : cop && q.instant ? 'Cancel now (free cancellation)' : cop ? 'Send request to host' : 'Send to Aerva with proof';
-    const nl = overlay.querySelector('#pcNoteLabel'); if(nl) nl.textContent = cop ? 'Message to your host (optional)' : 'What happened (optional — your host and Aerva see it)';
+    const nl = overlay.querySelector('#pcNoteLabel'); if(nl) nl.textContent = cop ? 'Message to your host (optional)' : 'What happened (optional; your host and Aerva will see it)';
   };
   overlay.querySelector('#pcReason').addEventListener('change', refresh);
   refresh();
@@ -22999,11 +23188,15 @@ async function openPolicyCancel(orderId, listingName){
       const d = await r.json().catch(() => ({}));
       if(!r.ok){ msg.textContent = d.error || 'Could not send the request.'; btn.disabled = false; return; }
       body.innerHTML = d.cancelled && q.groupNoRefund
-        ? `<p>The group booking is cancelled. Nothing is refunded for the stay${d.refundCash ? `; the security deposit (${inr(d.refundCash)}) goes back to the organiser’s own payment, usually in 5–7 working days` : ''}. Everyone in the group has been told.</p>`
+        ? `<p>The group booking is cancelled. Nothing is refunded for the stay${d.refundCash ? `; the security deposit (${inr(d.refundCash)}) goes back to the organiser’s own payment, usually in 5–7 working days` : ''}. Everyone in the group has been informed.</p>`
         : d.cancelled
         ? `<p>Your booking is cancelled. ${inr(d.refundCash || 0)} is refunded to your original payment method${d.creditBack ? `, and ${inr(d.creditBack)} goes back on your Aerva credit` : ''}. Refunds usually arrive in 5–7 working days.</p>`
-        : reasonCode !== 'change_of_plans' ? '<p>Your request and proof have been sent to Aerva. Aerva checks the proof and decides; we will email you. Your host has been told.</p>'
-        : '<p>Your request has been sent to your host in Messages. We will email you when they answer.</p>';
+        : reasonCode !== 'change_of_plans' ? (d.caseRef ? `<h3 class="rp-head">Request number</h3><p class="rp-text" style="font-size:22px; font-weight:600; letter-spacing:0.04em;">${esc(d.caseRef)}</p>` : '')
+          + '<p class="rp-text">Your request and proof have been sent to Aerva. Aerva will review the proof and make a decision. All updates will appear under Messages → Issues' + (d.caseRef ? ' on this request' : '') + ', and we will also email you. Your host has been informed.</p>'
+          + (d.caseId ? `<button type="button" class="btn" id="pcOpenCase" style="width:100%;">View your request</button>` : '')
+        : '<p class="rp-text">Your request has been sent to your host in Messages. We will email you when they respond.</p>';
+      const oc = overlay.querySelector('#pcOpenCase');
+      if(oc) oc.addEventListener('click', () => { close(); if(window.aervaOpenSupportChat) window.aervaOpenSupportChat(d.caseId); });
       if(typeof loadMyBookings === 'function') loadMyBookings();
     }catch(err){ msg.textContent = 'Could not send the request. Try again.'; btn.disabled = false; }
   });
@@ -23688,8 +23881,8 @@ function aervaOpenGiftForm(b, opts){
       ? 'Nothing more to pay — the dates and the price stay as they are.'
       : 'They get the stay details, never the price.'}</p>
     ${more('How it works', handover
-      ? '<p>You keep managing the booking, and any refund still goes to your payment, because you paid for it. Your host is told who is staying and will check their government ID at check-in.</p>'
-      : '<p>You keep managing the booking; refunds go to your payment. They accept it with their name and phone, and your host is told who is staying.</p>')}
+      ? '<p>You keep managing the booking, and any refund still goes to your payment, because you paid for it. Your host is informed who is staying and will check their government ID at check-in.</p>'
+      : '<p>You keep managing the booking; refunds go to your payment. They accept it with their name and phone, and your host is informed who is staying.</p>')}
     <div class="ag-grid"><div class="field"><label for="agMFirst">Their first name</label><input id="agMFirst" value="${AG_ESC(b.gift ? gf : '')}"></div>
     <div class="field"><label for="agMLast">Their last name</label><input id="agMLast" value="${AG_ESC(b.gift ? gl.join(' ') : '')}"></div></div>
     <div class="field" style="margin-top:10px;"><label for="agMEmail">Their email</label><input id="agMEmail" type="email" value="${AG_ESC(g.recipientEmail || '')}"></div>

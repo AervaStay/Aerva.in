@@ -754,7 +754,7 @@
             <div class="dispute-form" id="cancelForm-${b.id}">
               <p style="font-size:12.5px; opacity:0.7; margin-bottom:8px;">${note}</p>
               <select id="cancelReasonCode-${b.id}" style="width:100%; padding:9px; margin-bottom:8px; border:1px solid #d9cfc2; border-radius:6px; font-size:14px;">
-                <option value="">Choose a reason (the guest is told)</option>
+                <option value="">Choose a reason (the guest is informed)</option>
                 <option value="property_unavailable">Property unavailable (repairs or damage)</option>
                 <option value="double_booking">Double booking</option>
                 <option value="safety">Safety concern at the property</option>
@@ -1788,7 +1788,7 @@ async function loadCancellationRequests(){
           <strong>${esc(r.guestName)}</strong> · ${esc(r.listing)} · ${esc(day(r.arrival))} – ${esc(day(r.departure))}${r.daysBefore != null ? ' · ' + (r.daysBefore === 0 ? 'check-in today' : r.daysBefore === 1 ? 'check-in tomorrow' : r.daysBefore + ' days before check-in') : ''}<br>
           <span>${esc(r.reason)}</span>${r.details ? `<br><span style="opacity:0.75;">${esc(r.details)}</span>` : ''}
           ${r.option && r.option.type === 'disaster'
-            ? `<p style="font-size:13.5px; line-height:1.55; margin:10px 0 0;"><strong>Aerva decides this request</strong> — there is nothing for you to accept or decline. If Aerva approves, everything the guest paid${r.disaster && r.disaster.credit ? ' (₹' + Math.round(Number(r.disaster.credit) || 0).toLocaleString('en-IN') + ')' : ''} becomes Aerva credit for the guest and there is no payout for this booking; it does not count as your cancellation. If not, the booking stands. Add anything Aerva should know in the booking’s Messages.</p>`
+            ? `<p style="font-size:13.5px; line-height:1.55; margin:10px 0 0;"><strong>Aerva decides this request.</strong> You do not need to accept or decline it. If Aerva approves it, the booking is cancelled and there is no payout for it; it does not count as your cancellation. If not, the booking stands. You can add anything Aerva should know in the booking’s Messages.</p>`
             : r.option && r.option.type === 'choose'
             ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
                  <label style="font-size:13px;">Refund <input type="number" min="0" max="100" step="1" value="0" data-pct="${Number(r.id)}" style="width:70px; padding:6px; border:1px solid #d9cfc2; border-radius:6px; font-size:16px;"> %</label>
