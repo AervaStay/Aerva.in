@@ -19435,6 +19435,64 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(e.key !== 'Escape' || !openPanels.size) return;
     closeCalendar(); closeGuestsDropdown(); closeMoreFiltersDropdown();
   });
+  // WHAT IS SELECTED, AT A GLANCE (owner, 16 Dec 2026: "user should be
+  // able to see what is selected after closing the filter option"). Each
+  // filter in use shows as a chip beside More filters, with an × to take
+  // it off; the button shows how many are on. Tapping a chip opens the
+  // filters again.
+  (function wireActiveFilterChips(){
+    const bar = document.querySelector('#searchBar .filter-bar');
+    const btn = document.getElementById('moreFiltersBtn');
+    if(!bar || !btn || document.getElementById('activeFilterChips')) return;
+    const box = document.createElement('div');
+    box.id = 'activeFilterChips'; box.className = 'af-chips';
+    const near = document.getElementById('showDistanceBtn');
+    if(near && near.parentNode === bar) near.after(box); else bar.appendChild(box);
+    const $ = (id) => document.getElementById(id);
+    const inr = (v) => '₹' + Number(v).toLocaleString('en-IN');
+    const optText = (sel) => { const o = sel && sel.options[sel.selectedIndex]; return o ? o.textContent.trim() : ''; };
+    const clear = (ids) => ids.forEach(id => {
+      const el = $(id); if(!el) return;
+      if(el.type === 'checkbox') el.checked = false; else el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const list = () => {
+      const out = [];
+      const sort = $('sortPrice'); if(sort && sort.value) out.push({ text: optText(sort), ids: ['sortPrice'] });
+      const badge = $('badgeFilter'); if(badge && badge.value) out.push({ text: optText(badge), ids: ['badgeFilter'] });
+      const mn = $('minPrice') ? $('minPrice').value : '', mx = $('maxPrice') ? $('maxPrice').value : '';
+      if(mn !== '' || mx !== '') out.push({ text: mn !== '' && mx !== '' ? `${inr(mn)} – ${inr(mx)}` : mn !== '' ? `From ${inr(mn)}` : `Up to ${inr(mx)}`, ids: ['minPrice', 'maxPrice'] });
+      const rooms = $('roomsNeeded'); if(rooms && rooms.value) out.push({ text: `${rooms.value}+ room${Number(rooms.value) === 1 ? '' : 's'}`, ids: ['roomsNeeded'] });
+      const fc = $('freeCancelFilter'); if(fc && fc.checked) out.push({ text: 'Free cancellation', ids: ['freeCancelFilter'] });
+      return out;
+    };
+    const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const draw = () => {
+      const items = list();
+      box.innerHTML = items.map((it, i) => `<span class="af-chip"><button type="button" class="af-open" data-af-open="${i}">${esc(it.text)}</button><button type="button" class="af-x" data-af-x="${i}" aria-label="Remove ${esc(it.text)}">×</button></span>`).join('');
+      box.hidden = !items.length;
+      btn.classList.toggle('has-active', items.length > 0);
+      let n = btn.querySelector('.af-count');
+      if(items.length){ if(!n){ n = document.createElement('span'); n.className = 'af-count'; btn.appendChild(n); } n.textContent = items.length; }
+      else if(n) n.remove();
+      box._items = items;
+    };
+    box.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-af-x]'), o = e.target.closest('[data-af-open]');
+      if(x){ e.stopPropagation(); const it = (box._items || [])[Number(x.dataset.afX)]; if(it) clear(it.ids); draw(); }
+      else if(o){ e.stopPropagation(); btn.click(); }
+    });
+    ['sortPrice', 'badgeFilter', 'minPrice', 'maxPrice', 'roomsNeeded', 'freeCancelFilter'].forEach(id => {
+      const el = $(id); if(!el) return;
+      el.addEventListener('input', () => setTimeout(draw, 0));
+      el.addEventListener('change', () => setTimeout(draw, 0));
+    });
+    const cl = document.getElementById('clearFiltersBtn'); if(cl) cl.addEventListener('click', () => setTimeout(draw, 50));
+    draw();
+    window.aervaDrawFilterChips = draw;
+  })();
+
   // Price range (owner, 16 Dec 2026): the arrows move by ₹100, and the
   // maximum is always more than the minimum.
   (function wirePriceRange(){
