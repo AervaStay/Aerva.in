@@ -21089,12 +21089,70 @@ function aervaDayCellA11y(cell, attr){
   });
 }
 
-// ---- Booking steps: a numbered heading for each stage of booking ----
-// Booking is a real sequence, so it is numbered: guests of any age can see
-// where they are and what comes next.
-function bookStep(n, text){
-  return `<div class="book-step"><span class="book-step-n" aria-hidden="true">${n}</span><span class="book-step-text">${text}</span></div>`;
+// ---- Booking steps: a checklist heading for each stage of booking ----
+// Owner, 15 Dec 2026 (option C): the numbers confused (they could read
+// 1, 2, 4 with 3 further down, and the black circles looked like buttons).
+// Each heading now has an empty circle that turns into a gold tick when
+// that part is done, so guests of any age still see what is left. n is
+// kept so the callers stay as they were; it is no longer shown.
+function bookStepKey(text){
+  const t = String(text || '').toLowerCase();
+  if(/total|summary/.test(t)) return 'total';
+  if(/details/.test(t)) return 'details';
+  if(/room/.test(t)) return 'rooms';
+  if(/where to/.test(t)) return 'where';
+  if(/add-on/.test(t)) return 'addons';
+  if(/who is coming|guests/.test(t)) return 'guests';
+  if(/date|day it starts|nights move/.test(t)) return 'dates';
+  return 'other';
 }
+function bookStep(n, text){
+  return `<div class="book-step" data-k="${bookStepKey(text)}"><span class="book-step-n" aria-hidden="true"></span><span class="book-step-text">${text}</span><span class="sr-only book-step-sr"></span></div>`;
+}
+// Which parts are done, worked out from the page itself, so every booking
+// box (stays, resorts, experiences, changes, moves) is covered the same way.
+function aervaBookStepsRefresh(){
+  const steps = [...document.querySelectorAll('.book-step[data-k]')];
+  if(!steps.length) return;
+  const vis = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).display !== 'none');
+  const regionOf = (st) => { const out = []; let x = st.nextElementSibling; while(x && !x.classList.contains('book-step')){ out.push(x); x = x.nextElementSibling; } return out; };
+  const has = (els, sel) => els.some(e => e.matches && (e.matches(sel) || e.querySelector(sel)));
+  const count = (els, sel) => els.reduce((t, e) => t + (e.matches && e.matches(sel) ? 1 : 0) + (e.querySelectorAll ? e.querySelectorAll(sel).length : 0), 0);
+  const boxes = new Map();
+  steps.forEach(st => {
+    const box = st.closest('.listing-col-booking, .sheet, .modal, .bs-sheet, [role="dialog"]') || st.parentElement;
+    if(!boxes.has(box)) boxes.set(box, []);
+    boxes.get(box).push(st);
+  });
+  boxes.forEach((list, box) => {
+    const summary = [...box.querySelectorAll('[id$="PriceSummary"], .quote-body')].some(vis);
+    let prevDone = true;
+    list.forEach(st => {
+      const k = st.dataset.k, reg = regionOf(st);
+      let done = false;
+      if(k === 'dates') done = summary || count(reg, '.calendar-day.selected-start') >= 2 || (count(reg, '.calendar-day.selected-start') >= 1 && /day|date$|nights move/i.test(st.textContent) && !/dates/i.test(st.textContent));
+      else if(k === 'guests') done = prevDone && list.indexOf(st) > 0;
+      else if(k === 'rooms') done = summary;
+      else if(k === 'total' || k === 'addons') done = vis(st);
+      else if(k === 'where') done = has(reg, 'input:checked, .is-selected, .is-on');
+      else if(k === 'details'){
+        const req = reg.flatMap(e => [...(e.matches && e.matches('input[required], select[required]') ? [e] : []), ...(e.querySelectorAll ? e.querySelectorAll('input[required], select[required]') : [])]).filter(vis);
+        done = req.length > 0 && req.every(i => String(i.value || '').trim() && (!i.checkValidity || i.checkValidity()));
+      }
+      else done = prevDone;
+      st.classList.toggle('is-done', !!done);
+      const sr = st.querySelector('.book-step-sr'); if(sr) sr.textContent = done ? ' (done)' : '';
+      prevDone = !!done;
+    });
+  });
+}
+(function wireBookSteps(){
+  let queued = false;
+  const later = () => { if(queued) return; queued = true; requestAnimationFrame(() => { queued = false; try{ aervaBookStepsRefresh(); }catch(e){} }); };
+  ['click', 'input', 'change'].forEach(ev => document.addEventListener(ev, () => setTimeout(later, 60), true));
+  // Prices and calendars arrive from the server a moment later.
+  setInterval(() => { if(document.querySelector('.book-step')) later(); }, 700);
+})();
 const PAY_NOTE_HTML = '<p class="pay-note">You pay securely on the next screen by UPI, card or net banking. Your booking is confirmed by email straight after.</p>';
 
 // ---- The payment window, 5 minutes (server: api/_booking-rules.js HOLD_SECONDS) ----
