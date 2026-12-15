@@ -120,7 +120,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="aerva.css?v=2026-12-16d">
+<link rel="stylesheet" href="aerva.css?v=2026-12-16g">
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 </head>
 <body class="showing-hero">
@@ -519,11 +519,12 @@
             </div>
             <div class="search-field">
               <label for="minPrice">Min Price (₹/night)</label>
-              <input type="number" id="minPrice" min="0" placeholder="No min">
+              <input type="number" id="minPrice" min="0" step="100" placeholder="No min" inputmode="numeric">
             </div>
             <div class="search-field">
               <label for="maxPrice">Max Price (₹/night)</label>
-              <input type="number" id="maxPrice" min="0" placeholder="No max">
+              <input type="number" id="maxPrice" min="100" step="100" placeholder="No max" inputmode="numeric">
+              <p class="price-range-note" id="priceRangeNote" hidden></p>
             </div>
             <div class="search-field">
               <label for="roomsNeeded">Number of Rooms <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(optional)</span></label>
@@ -1971,7 +1972,7 @@
 <script src="aerva-bank-fields.js?v=2026-10-13a" defer></script>
 <script src="aerva-special.js?v=2026-11-10a" defer></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w" defer></script>
-<script src="aerva.min.js?v=2026-12-16c" defer></script>
+<script src="aerva.min.js?v=2026-12-16i" defer></script>
 
 </body>
 </html>

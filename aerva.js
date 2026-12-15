@@ -7040,9 +7040,13 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     // Experiences, no photos) the band is the photo band again.
     const bgWrap = document.getElementById('filterBgWrap');
     const wasCompact = !!(bgWrap && bgWrap.classList.contains('is-compact'));
-    if(bgWrap) bgWrap.classList.toggle('is-compact', show);
+    // Once the slim search is at the top it stays there (owner, 16 Dec
+    // 2026: "filter once value added, search bar shouldn't get hide"): a
+    // filter or search that leaves no photo to show used to turn it back
+    // into the big photo band further down the page, so it seemed to vanish.
+    if(bgWrap) bgWrap.classList.toggle('is-compact', show || wasCompact);
     placeSearchBand();
-    if(!show && bgSlideshowState === 'waiting') startFilterBgSlideshow();
+    if(!show && bgSlideshowState === 'waiting' && !(bgWrap && bgWrap.classList.contains('is-compact'))) startFilterBgSlideshow();
     // The occasion's effect goes where the big photo is: drawn again
     // whenever that moves (spotlight shown or hidden, band slim or not).
     if((show !== wasShown || show !== wasCompact) && window.AervaOccasionFx && window.AERVA_OCCASION){ try{ window.AervaOccasionFx.draw(window.AERVA_OCCASION); }catch(e){} }
@@ -19431,6 +19435,61 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(e.key !== 'Escape' || !openPanels.size) return;
     closeCalendar(); closeGuestsDropdown(); closeMoreFiltersDropdown();
   });
+  // Price range (owner, 16 Dec 2026): the arrows move by ₹100, and the
+  // maximum is always more than the minimum.
+  (function wirePriceRange(){
+    const mn = document.getElementById('minPrice'), mx = document.getElementById('maxPrice'), note = document.getElementById('priceRangeNote');
+    if(!mn || !mx || mn.dataset.rangeWired) return;
+    mn.dataset.rangeWired = '1';
+    const num = (el) => el.value === '' ? null : Math.max(0, Number(el.value) || 0);
+    const say = (t) => { if(!note) return; note.textContent = t || ''; note.hidden = !t; };
+    const sync = (changed) => {
+      const a = num(mn), b = num(mx);
+      mx.min = a != null ? String(a + 100) : '100';
+      if(a != null && b != null && b <= a){
+        if(changed === mn){ mx.value = String(a + 100); const msg = 'Max price moved to ' + (a + 100).toLocaleString('en-IN') + ' — it has to be more than the min price.'; setTimeout(() => { mx.dispatchEvent(new Event('input', { bubbles: true })); say(msg); }, 0); say('Max price moved to ' + (a + 100).toLocaleString('en-IN') + ' — it has to be more than the min price.'); }
+        else { say('Max price has to be more than the min price (' + a.toLocaleString('en-IN') + ').'); mx.setCustomValidity('Max price has to be more than the min price.'); return; }
+      } else say('');
+      mx.setCustomValidity('');
+    };
+    mn.addEventListener('input', () => sync(mn));
+    mn.addEventListener('change', () => sync(mn));
+    mx.addEventListener('change', () => {
+      const a = num(mn), b = num(mx);
+      if(a != null && b != null && b <= a){ mx.value = String(a + 100); mx.dispatchEvent(new Event('input', { bubbles: true })); say('Max price set to ' + (a + 100).toLocaleString('en-IN') + ' — it has to be more than the min price.'); }
+      else sync(mx);
+    });
+    mx.addEventListener('input', () => sync(mx));
+    sync(null);
+  })();
+
+  // The scrim behind an open search panel (owner, 16 Dec 2026): the page
+  // steps back while Where, When or Who is open; a click on it closes.
+  (function wireSearchScrim(){
+    if(document.getElementById('searchScrim')) return;
+    const scrim = document.createElement('div');
+    scrim.id = 'searchScrim'; scrim.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(scrim);
+    const city = document.getElementById('searchCity');
+    const root = document.documentElement;
+    const whereOpen = (on) => root.classList.toggle('search-where-open', !!on && window.innerWidth > 640);
+    if(city){
+      city.addEventListener('focus', () => whereOpen(true));
+      city.addEventListener('blur', () => setTimeout(() => {
+        const sug = document.getElementById('placeSuggestions');
+        if(document.activeElement !== city && !(sug && sug.matches(':hover'))) whereOpen(false);
+      }, 150));
+    }
+    scrim.addEventListener('click', () => {
+      try{ closeCalendar(); }catch(e){}
+      try{ closeGuestsDropdown(); }catch(e){}
+      try{ closeMoreFiltersDropdown(); }catch(e){}
+      whereOpen(false);
+      if(city && document.activeElement === city) city.blur();
+      const sug = document.getElementById('placeSuggestions'); if(sug) sug.style.display = 'none';
+    });
+  })();
+
   // PHONES: the search as one summary line that opens a full-screen sheet
   // (owner, 16 Dec 2026). The bar's own fields, panels and Search button
   // are used as they are; only how it is shown changes.
