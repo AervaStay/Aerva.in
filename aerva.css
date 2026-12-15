@@ -5607,3 +5607,20 @@ html.sb-sheet-lock #searchScrim{ display:none !important; }
 .af-x:hover{ opacity:1; }
 .more-filters-btn .af-count{ display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px; margin-left:2px; border-radius:999px; background:#8a6c39; color:#fff; font-size:11px; font-weight:600; }
 #searchBar .filter-bar .more-filters-btn.has-active{ border-color:#1c1a17 !important; }
+/* Photo arrows on the cards: small, round, frosted (16 Dec 2026). */
+.sp-arr{
+  position:absolute; top:50%; z-index:3; width:30px; height:30px; margin-top:-15px; padding:0; border-radius:50%;
+  display:flex; align-items:center; justify-content:center; cursor:pointer;
+  background:rgba(255,255,255,0.55); border:1px solid rgba(255,255,255,0.7);
+  -webkit-backdrop-filter:blur(8px) saturate(140%); backdrop-filter:blur(8px) saturate(140%);
+  box-shadow:0 2px 8px rgba(20,17,14,0.18); color:#1c1a17;
+  opacity:0; transform:scale(.92); transition:opacity .18s ease, transform .18s ease, background-color .18s ease;
+}
+.sp-arr svg{ width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.sp-prev{ left:10px; } .sp-next{ right:10px; }
+.sp-arr[hidden]{ display:none; }
+.suite-card:hover .sp-arr, .suite-photo:focus-within .sp-arr{ opacity:1; transform:none; }
+.sp-arr:hover{ background:rgba(255,255,255,0.85); }
+.sp-arr:focus-visible{ opacity:1; outline:2px solid #8a6c39; outline-offset:2px; }
+/* Touch screens swipe the photos; no arrows there. */
+@media (hover:none){ .sp-arr{ display:none !important; } }
