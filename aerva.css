@@ -3768,6 +3768,8 @@ html.avail-peek-open, html.avail-peek-open body{ overflow:hidden; overscroll-beh
 .ap-grid{ display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:3px; text-align:center; font-size:13px; }
 .ap-grid b{ font-weight:500; font-size:11px; color:#6e675d; padding-bottom:4px; }
 .ap-day{ padding:6px 0; border-radius:6px; min-width:0; }
+/* Empty days keep a day's height, so every month is six rows tall (owner, 15 Dec 2026). */
+.ap-day.ap-blank{ background:none !important; border:none !important; visibility:hidden; }
 .ap-day.is-free{ background:#f3eee6; color:#1c1b19; }
 .ap-day.is-taken{ color:#b9b2a8; text-decoration:line-through; }
 .ap-day.is-past{ color:#d6d0c7; }
@@ -4932,6 +4934,11 @@ header nav.wrap{ max-width:min(1440px, calc(100vw - 48px)); }
 /* The search bar across both, pulled up over their bottom edge */
 .hero-split > #filterBgWrap.is-compact{ padding-top:0; margin-top:-30px; position:relative; z-index:6; }
 .hero-split > #filterBgWrap.is-compact .hero-compact-title{ display:none; }
+/* The search card is pulled up over the photo's bottom edge, so the photo
+   strip and the words above it sit higher to stay clear of it (owner,
+   15 Dec 2026: the card was covering the thumbnails). */
+.hero-split:has(> #filterBgWrap.is-compact) > #spotlight .sp-strip{ bottom:48px; }
+.hero-split:has(> #filterBgWrap.is-compact) > #spotlight .sp-copy{ bottom:138px; }
 @media (max-width:900px){
   .hero-split{ grid-template-columns:minmax(0, 1fr); grid-template-areas:"photo" "search" "map"; }
   .hero-split > #spotlight{ height:clamp(320px, 50vh, 440px); }
@@ -5385,6 +5392,14 @@ body:has(.payout-overlay) .guide-btn, body:has(.payout-overlay) #guidesPocketHin
 .ts-score{ cursor:pointer; }
 .ts-score .ts-score-count{ text-decoration:underline; text-underline-offset:2px; }
 .suite-catch{ font-family:'Bodoni Moda', 'Bodoni 72', Didot, serif; font-style:italic; font-size:14.5px; line-height:1.4; opacity:0.8; margin:2px 0 6px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+/* Cards in a row line up (owner, 15 Dec 2026: "Compare button is not in
+   alignment with others"): the catch line always keeps two lines' room,
+   and Compare sits at the foot of every card, however much is above it. */
+.suite-catch{ min-height:calc(14.5px * 1.4 * 2); }
+.suite-grid > .suite-card{ display:flex; flex-direction:column; height:100%; }
+.suite-grid > .suite-card > .suite-body{ flex:1 1 auto; display:flex; flex-direction:column; }
+.suite-grid > .suite-card > .suite-body > .cmp-tick{ margin-top:auto; }
+.suite-grid > .suite-card > .suite-body > :nth-last-child(2):not(.cmp-tick){ margin-bottom:10px; }
 
 /* ---- Arya's envelope (7 Dec 2026) ---- */
 html.env-open{ overflow:hidden; }
