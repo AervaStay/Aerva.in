@@ -4796,6 +4796,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const dots = allPhotos.map(() => '<span></span>').join('');
       photoHtml = `
         <div class="suite-photo-slider">${slides}</div>
+        <button type="button" class="sp-arr sp-prev" aria-label="Previous photo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button type="button" class="sp-arr sp-next" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         <div class="suite-photo-dots">${dots}</div>
       `;
     }
@@ -6195,6 +6197,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const dots = allPhotos.map(() => '<span></span>').join('');
       photoHtml = `
         <div class="suite-photo-slider">${slides}</div>
+        <button type="button" class="sp-arr sp-prev" aria-label="Previous photo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button type="button" class="sp-arr sp-next" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         <div class="suite-photo-dots">${dots}</div>
       `;
     }
@@ -19435,6 +19439,31 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(e.key !== 'Escape' || !openPanels.size) return;
     closeCalendar(); closeGuestsDropdown(); closeMoreFiltersDropdown();
   });
+  // Photo arrows on the cards (owner, 16 Dec 2026: "arrows on listing cards
+  // something translucent theme small medium size"). They page the card's
+  // own photo strip; the card does not open. The back arrow hides on the
+  // first photo, the next arrow on the last.
+  (function wireCardArrows(){
+    if(window.__aervaCardArrows) return; window.__aervaCardArrows = true;
+    const sync = (sl) => {
+      const box = sl.parentElement; if(!box) return;
+      const prev = box.querySelector('.sp-prev'), next = box.querySelector('.sp-next');
+      const end = sl.scrollWidth - sl.clientWidth - 8;
+      if(prev) prev.hidden = sl.scrollLeft <= 8;
+      if(next) next.hidden = sl.scrollLeft >= end;
+    };
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('.sp-arr');
+      if(!a) return;
+      e.preventDefault(); e.stopPropagation();
+      const sl = a.parentElement && a.parentElement.querySelector('.suite-photo-slider');
+      if(!sl) return;
+      sl.scrollBy({ left: (a.classList.contains('sp-prev') ? -1 : 1) * sl.clientWidth, behavior: 'smooth' });
+      [200, 450, 800].forEach(ms => setTimeout(() => sync(sl), ms));
+    }, true);
+    ['scroll', 'scrollend'].forEach(ev => document.addEventListener(ev, (e) => { const t = e.target; if(t && t.classList && t.classList.contains('suite-photo-slider')) sync(t); }, true));
+  })();
+
   // WHAT IS SELECTED, AT A GLANCE (owner, 16 Dec 2026: "user should be
   // able to see what is selected after closing the filter option"). Each
   // filter in use shows as a chip beside More filters, with an × to take
