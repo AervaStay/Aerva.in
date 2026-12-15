@@ -2923,10 +2923,14 @@ input, select, textarea{ font-size:16px; }          /* also stops phones zooming
 .book-step{ display:flex; align-items:center; gap:12px; margin:26px 0 12px; }
 .listing-col-booking > .book-step:first-child, .listing-col-booking > .price + .book-step{ margin-top:18px; }
 .book-step-n{
-  flex:none; width:30px; height:30px; border-radius:50%;
+  flex:none; width:22px; height:22px; border-radius:50%; box-sizing:border-box;
   display:inline-flex; align-items:center; justify-content:center;
-  background:var(--ink); color:#fff; font-size:15px; font-weight:600;
+  background:transparent; border:2px solid #c9b89a; color:#fff; font-size:0;
+  transition:background-color .2s ease, border-color .2s ease;
 }
+/* Checklist (owner, 15 Dec 2026, option C): empty circle, then a gold tick. */
+.book-step.is-done .book-step-n{ background:#8a6c39; border-color:#8a6c39; }
+.book-step.is-done .book-step-n::after{ content:''; width:9px; height:5px; border:2px solid #fff; border-top:none; border-right:none; transform:rotate(-45deg) translate(1px, -1px); }
 .book-step-text{ font-size:18px; font-weight:600; color:var(--ink); letter-spacing:0; }
 .step-help{ font-size:14.5px; color:var(--ink-2); margin:-4px 0 14px; }
 .pay-note{ font-size:14px; color:var(--ink-2); line-height:1.55; margin-top:12px; text-align:center; }
