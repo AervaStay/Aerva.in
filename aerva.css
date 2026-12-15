@@ -5476,3 +5476,105 @@ body.bookings-closed #listingBookingAction, body.bookings-closed #resortBookingA
 .fee-split-note{ font-size:11.5px; opacity:0.65; margin:4px 0 0; }
 .price-allin{ font-size:12px; opacity:0.65; margin-top:2px; }
 .suite-allin{ font-size:11.5px; opacity:0.6; margin-top:1px; line-height:1.3; }
+
+/* ======================================================================
+   SEARCH BAR, REDESIGNED (owner, 16 Dec 2026: "Redesign this to make it
+   work without any errors"). Computers: one white pill — Where | When |
+   Who | Search — with the filter chips on a row below it, outside the
+   pill. The part in use gets a soft tint, not a lifted box. Panels open
+   right under the part tapped (aerva.js placeSearchPanel). Phones: one
+   summary line that opens the full search as a sheet (aerva.js
+   wireSearchSheet).
+   ====================================================================== */
+@media (min-width:641px){
+  #searchBar.pill-search{
+    position:relative; max-width:920px; margin-left:auto; margin-right:auto;
+    background:transparent; border:none; box-shadow:none; border-radius:0;
+    padding:6px 6px 0; display:flex; flex-wrap:wrap; align-items:center; gap:0;
+  }
+  /* the pill itself, behind the first row */
+  #searchBar.pill-search::before{
+    content:''; position:absolute; left:0; right:0; top:0; height:76px; z-index:0;
+    background:#fff; border:1px solid #e6ddd0; border-radius:999px;
+    box-shadow:0 1px 2px rgba(20,17,14,0.06), 0 14px 36px rgba(20,17,14,0.16);
+  }
+  #searchBar.pill-search > .search-field{
+    position:relative; z-index:1; min-height:64px; height:64px; padding:10px 24px; border-radius:999px;
+    box-shadow:none !important; background:transparent; justify-content:center; gap:3px;
+  }
+  #searchBar.pill-search > .search-field:hover{ background:#f6f1e9; }
+  #searchBar.pill-search > .search-field:focus-within,
+  #searchBar.pill-search > .search-field.is-active{ background:#efe8dc; box-shadow:none !important; }
+  #searchBar.pill-search > .search-field label{ font-size:10.5px; letter-spacing:0.14em; }
+  #searchBar.pill-search > .search-field .date-range-btn,
+  #searchBar.pill-search > .search-field .place-input-wrap input{ font-size:15px; line-height:1.3; }
+  #searchBar.pill-search > .pill-search-submit{
+    position:relative; z-index:1; order:1; height:56px; min-width:56px; margin:0 4px 0 6px; padding:0 24px;
+    border-radius:999px; align-self:center;
+  }
+  #searchBar.pill-search > .pill-search-submit::after{ content:'Search'; font-family:'Jost', sans-serif; font-size:15px; letter-spacing:0.02em; }
+  /* chips row, under the pill and outside it */
+  #searchBar.pill-search .filter-bar{
+    order:2; flex:1 0 100%; position:relative; z-index:1; display:flex; align-items:center; gap:8px;
+    margin:14px 0 0; padding:0 6px; border:none !important; background:transparent; box-sizing:border-box;
+  }
+  #searchBar.pill-search .filter-bar .more-filters-btn,
+  #searchBar.pill-search .filter-bar #showDistanceBtn{ background:#fff; height:34px; min-height:34px; font-size:13px; }
+  #searchBar.pill-search .filter-bar #clearFiltersBtn{ margin-left:auto; }
+  /* the white card that used to sit around the bar */
+  .hero-split > #filterBgWrap.is-compact{ background:transparent; }
+  .hero-split > #filterBgWrap.is-compact .wrap{ background:transparent !important; box-shadow:none !important; border:none !important; }
+  /* place suggestions show above the page that slides over the photos */
+  body.hero-solid #heroSplit:has(#searchBar :focus-within), body.hero-solid #heroSplit:has(.place-suggestions[style*="block"]){ z-index:3; }
+  /* panels: one look, soft corners, never wider than the screen */
+  .calendar-dropdown, .guests-dropdown, .more-filters-dropdown{ max-width:calc(100vw - 28px); box-sizing:border-box; background:#fff; }
+  .calendar-dropdown *, .guests-dropdown *{ background-color:transparent; }
+  .calendar-dropdown, .guests-dropdown, .more-filters-dropdown{ background:#fff; }
+  .calendar-day.selected-start, .calendar-day.selected-end{ background:var(--ink, #1C1B19) !important; }
+  .calendar-day.in-range{ background:#f3ebdf !important; }
+  .guest-step-btn{ background:#fff !important; }
+  .guests-dropdown{ width:340px; }
+}
+/* Phones: a single summary line; the full search opens as a sheet. */
+.sb-summary{ display:none; }
+.sb-sheet-head{ display:none; }
+@media (max-width:640px){
+  .sb-summary{
+    display:flex; align-items:center; gap:12px; width:100%; box-sizing:border-box; margin:0 0 6px;
+    background:#fff; border:1px solid #e6ddd0; border-radius:999px; padding:10px 16px; text-align:left;
+    box-shadow:0 8px 24px rgba(20,17,14,0.14); font:inherit; color:var(--ink, #1C1B19); cursor:pointer;
+  }
+  .sb-summary svg{ width:18px; height:18px; flex:0 0 auto; }
+  .sb-summary b{ display:block; font-weight:600; font-size:14.5px; }
+  .sb-summary span{ display:block; font-size:12.5px; color:#7b7262; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sb-summary > div{ min-width:0; }
+  body.sb-phone #searchBar.pill-search:not(.sb-open){ display:none; }
+  #filterBgWrap:has(#searchBar.sb-open), #filterBgWrap:has(#searchBar.sb-open) > .wrap{ z-index:1000 !important; }
+  #searchBar.pill-search.sb-open{
+    opacity:1 !important; transform:none !important; transition:none !important;
+    position:fixed; inset:0; z-index:260; margin:0; border-radius:0; border:none; overflow-y:auto;
+    background:#fff; padding:64px 16px calc(24px + env(safe-area-inset-bottom)); display:flex; flex-direction:column;
+  }
+  #searchBar.sb-open .sb-sheet-head{ display:flex; align-items:center; justify-content:space-between; position:absolute; left:16px; right:16px; top:14px; }
+  .sb-sheet-head b{ font-family:'Bodoni Moda', Georgia, serif; font-size:22px; font-weight:500; }
+  .sb-sheet-head button{ width:36px; height:36px; border-radius:50%; border:1px solid #e6ddd0; background:#fff; font-size:18px; cursor:pointer; }
+  #searchBar.sb-open > .search-field{ border:1px solid #e6ddd0 !important; border-radius:16px; margin-bottom:10px; padding:14px 16px !important;
+    flex:0 0 auto !important; min-height:0 !important; height:auto !important; justify-content:flex-start !important; gap:6px !important; }
+  #searchBar.sb-open > .search-field .place-input-wrap{ min-height:0; height:auto; }
+  #searchBar.sb-open > .search-field .place-input-wrap input, #searchBar.sb-open > .search-field .date-range-btn{ font-size:16px; min-height:24px; }
+  #searchBar.sb-open > .pill-search-submit{ order:5; margin:12px 0 0 !important; width:100% !important; height:52px; border-radius:14px; }
+  #searchBar.sb-open .filter-bar{ order:4; border:none !important; padding:4px 0 !important; flex-wrap:wrap; }
+  html.sb-sheet-lock, html.sb-sheet-lock body{ overflow:hidden; }
+}
+/* The slim search first on the page, under the header (16 Dec 2026). */
+#suites > #filterBgWrap.is-compact{
+  margin-top:calc(var(--rr-h, 0px) + var(--site-hdr-h, 76px)); padding:18px 0 6px; position:relative; z-index:5; background:var(--band, #fff);
+}
+#suites > #filterBgWrap.is-compact .hero-compact-title{ display:none; }
+#suites > #filterBgWrap.is-compact .search-bar{ box-shadow:none; border:none; }
+#suites > #filterBgWrap.is-compact ~ #heroSplit{ margin-top:14px !important; }
+#suites > #filterBgWrap.is-compact ~ #longWeekends{ margin-top:0; }
+@media (max-width:640px){ #suites > #filterBgWrap.is-compact{ padding:12px 0 2px; } }
+/* While the phone search sheet is open, its panels sit above it. */
+html.sb-sheet-lock .calendar-dropdown, html.sb-sheet-lock .guests-dropdown, html.sb-sheet-lock .more-filters-dropdown{ z-index:1100 !important; }
+html.sb-sheet-lock .calendar-dropdown-backdrop.open{ z-index:1050 !important; }
