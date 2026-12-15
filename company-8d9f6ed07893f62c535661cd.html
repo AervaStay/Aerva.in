@@ -90,7 +90,7 @@
 <div id="app" hidden>
   <header class="top">
     <h1>Aerva · Company</h1>
-    <span class="pill">Super admin only</span>
+    <span class="pill" id="accessPill">Super admin only</span>
     <span class="who" id="who"></span>
     <a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Back to Admin</a>
   </header>
@@ -164,23 +164,38 @@ async function start(){
   try{ D = await api('?company=1'); }
   catch(e){
     gate.hidden = false;
-    gate.innerHTML = e.status === 403 ? `<h2>Super admin only</h2><p>The Company portal holds salaries and plans, so only a super admin can open it.</p><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Back to Admin</a></p>`
+    gate.innerHTML = e.status === 403 ? `<h2>Not on your role</h2><p>Your role has no Company portal tabs. A super admin can add them in Admin → Roles.</p><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Back to Admin</a></p>`
       : e.status === 401 ? `<h2>Please sign in again</h2><p><a href="admin-e75a6e8cd0cf8f34bc57cf65.html">Go to Admin sign-in</a></p>`
       : `<h2>Could not load</h2><p class="err">${esc(e.message)}</p>`;
     return;
   }
   $('#app').hidden = false;
   $('#who').textContent = D.me && D.me.email ? 'Signed in as ' + D.me.email : '';
+  // Only the tabs this person's role holds (owner, 8 Dec 2026). A super
+  // admin gets them all. The server sends only what these tabs need and
+  // refuses saves from any other tab, so hiding here is for tidiness.
+  const held = new Set((Array.isArray(D.tabs) ? D.tabs : ['co_crore','co_costs','co_people','co_structure','co_checklist','co_compliance','co_growth','co_board']).map(t => t.replace(/^co_/, '')));
+  ALLOWED = held;
+  $$('#tabs button').forEach(b => { b.hidden = !held.has(b.dataset.t); });
+  $('#accessPill').textContent = D.superAdmin ? 'Super admin' : 'Your role: ' + held.size + ' of 8 tabs';
   $$('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.t)));
-  const want = (location.hash || '').slice(1); if(want && $('#p-' + want)) show(want);
+  const want = (location.hash || '').slice(1);
+  show(want && held.has(want) ? want : ($$('#tabs button').find(b => !b.hidden) || { dataset: { t: 'crore' } }).dataset.t);
   renderAll();
 }
+let ALLOWED = null;
 function show(t){
+  if(ALLOWED && !ALLOWED.has(t)) return;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   $$('section.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + t));
   try{ history.replaceState(null, '', '#' + t); }catch(e){}
 }
-function renderAll(){ renderCrore(); renderCosts(); renderPeople(); renderStructure(); renderChecklist(); renderCompliance(); renderGrowth(); renderBoard(); }
+// Each tab is drawn only when the role holds it: the data for the others
+// may not have been sent.
+function renderAll(){
+  const R = { crore: renderCrore, costs: renderCosts, people: renderPeople, structure: renderStructure, checklist: renderChecklist, compliance: renderCompliance, growth: renderGrowth, board: renderBoard };
+  Object.keys(R).forEach(k => { if(!ALLOWED || ALLOWED.has(k)){ try{ R[k](); }catch(e){ const p = $('#p-' + k); if(p) p.innerHTML = '<p class="err">Could not show this tab: ' + esc(e.message) + '</p>'; } } });
+}
 
 // ------------------------------------------------------------ costs math
 const fx = () => num(D.costs.usdToInr, 88);
@@ -700,7 +715,14 @@ function renderBoard(){
     read(); const el = $('#bdSaved');
     try{ const r = await api('', { companySave: { what: 'board', value: B } }); D.board = r.board; renderBoard(); flash($('#bdSaved')); }
     catch(e){ el.textContent = e.message; el.className = 'err'; }
-  });
+  });  // View only unless a super admin: the board decides who approves
+  // commission changes, so only a super admin changes it (owner, 8 Dec 2026).
+  if(!D.superAdmin){
+    ['#bdAdd', '#bdSave'].forEach(q => { const b = $(q); if(b) b.hidden = true; });
+    $$('#p-board [data-bdel]').forEach(b => { b.hidden = true; });
+    $$('#p-board input, #p-board select').forEach(i => { i.disabled = true; });
+    const sv = $('#bdSaved'); if(sv){ sv.textContent = 'View only: a super admin changes the board.'; sv.className = ''; }
+  }
 }
 
 // ------------------------------------------------------------------- CSV

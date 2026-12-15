@@ -216,13 +216,18 @@ function isCronAuthorized(req) {
 // An admin signed in (a session not signed out everywhere and whose admin
 // still exists — _admin-auth.js), or the admin secret (wrong guesses
 // counted and limited, same as the other admin endpoints).
-async function isAdminAuthorized(req) {
+// tab: a role holding that Admin tab may use the route too (Admin → Roles);
+// without one, admins only. Batch jobs pass no tab: they stay with admins.
+async function isAdminAuthorized(req, tab) {
   const header = String(req.headers['authorization'] || '');
   if (header.startsWith('Bearer ')) {
     const payload = verifyToken(header.slice(7));
-    // Batch jobs are for admins only: a reviewer or customer representative
-    // reaches only Support, Lookup and Approvals (_support-actions.js).
-    if (payload && payload.action === 'admin-session' && await adminSessionActive(sql, payload)) return (await require('./_support-actions').roleOf(sql, payload, false)) === 'admin';
+    if (payload && payload.action === 'admin-session' && await adminSessionActive(sql, payload)) {
+      const role = await require('./_support-actions').roleOf(sql, payload, false);
+      if (role === 'admin') return true;
+      if (!tab) return false;
+      try { return await require('./_roles').holds(sql, role, tab); } catch (e) { return false; }
+    }
   }
   if (!req.headers['x-admin-secret']) return false;
   return (await checkAdminSecret(sql, req, 'get-listings')).ok;
@@ -1214,14 +1219,14 @@ module.exports = async (req, res) => {
   // GET ?refundFlagClear=<rfnd id> (admin): "Refunded by hand — booking
   // still stands" has been dealt with; it leaves the top of Transactions.
   if (req.method === 'GET' && typeof req.query.refundFlagClear === 'string') {
-    if (!(await isAdminAuthorized(req))) return res.status(401).json({ error: 'Unauthorized' });
+    if (!(await isAdminAuthorized(req, 'money'))) return res.status(401).json({ error: 'Unauthorized' });
     let by = 'admin';
     try { const pl = verifyToken(String(req.headers['authorization'] || '').slice(7)); if (pl && pl.email) by = pl.email; } catch (e) { /* admin secret */ }
     try { return res.status(200).json(await require('./_refund-guard').clearFlag(sql, { refundId: req.query.refundFlagClear, by })); }
     catch (err) { if (err.isUserFacing) return res.status(err.status || 400).json({ error: err.message }); throw err; }
   }
   if (req.method === 'GET' && req.query.transactions === '1') {
-    if (!(await isAdminAuthorized(req))) return res.status(401).json({ error: 'Unauthorized' });
+    if (!(await isAdminAuthorized(req, 'money'))) return res.status(401).json({ error: 'Unauthorized' });
     const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
     const to = day(req.query.to);
     return res.status(200).json(await require('./_money-ledger').ledger(sql, {

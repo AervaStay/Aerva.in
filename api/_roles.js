@@ -38,6 +38,7 @@ const TABS = [
   ['contact', 'Contact Checks'],
   ['rates', 'Commission Settings'],
   ['insights', 'Business Insights'],
+  ['behaviour', 'Guest Behaviour'],
   ['accounts', 'Accounts'],
   ['money', 'Transactions'],
   ['payouts', 'Payouts'],
@@ -52,8 +53,27 @@ const TABS = [
   ['occasions', 'Occasions'],
   ['facts', 'Travel facts']
 ];
-const TAB_KEYS_SET = new Set(TABS.map(t => t[0]));
-const TAB_LABEL = Object.fromEntries(TABS);
+// The Company portal's tabs (owner, 8 Dec 2026: "In Company portal - I want
+// specific tabs to be shown based on role"). Ticked on a role in the same
+// Roles screen, under their own heading. A super admin always has all of
+// them. The built-in Admin role does NOT get them just by being Admin: the
+// portal holds salaries, so each one is ticked on purpose (Admin's card
+// lets the owner tick them).
+const COMPANY_TABS = [
+  ['co_crore', 'Path to ₹1 crore'],
+  ['co_costs', 'Costs'],
+  ['co_people', 'People (salaries)'],
+  ['co_structure', 'Team structure'],
+  ['co_checklist', 'Founder checklist'],
+  ['co_compliance', 'Compliance & CA'],
+  ['co_growth', 'Growth'],
+  ['co_board', 'Board (view)']
+];
+const ADMIN_AREA = TABS.map(t => t[0]);
+const COMPANY_KEYS = COMPANY_TABS.map(t => t[0]);
+const COMPANY_SET = new Set(COMPANY_KEYS);
+const TAB_KEYS_SET = new Set([...ADMIN_AREA, ...COMPANY_KEYS]);
+const TAB_LABEL = Object.fromEntries([...TABS, ...COMPANY_TABS.map(([k, l]) => [k, 'Company — ' + l])]);
 
 // Tabs nobody but a super admin may be given, whatever role they hold.
 // These either change who can do what, or can destroy data (owner,
@@ -69,31 +89,67 @@ const SUPER_ONLY = new Set(['safety', 'roles', 'team', 'batch']);
 // no tab grants them.
 const TAB_KEYS = {
   // Seeing the queue and putting something forward. NOT deciding it.
-  approvals: { get: ['supportActions', 'priceReviews', 'checkinPromise', 'groupBookings', 'cancellationRequests'],
-               post: ['proposeAction', 'withdrawAction', 'reproposeAction'] },
+  approvals: { get: ['supportActions', 'priceReviews', 'checkinPromise', 'checkinCandidates', 'groupBookings', 'cancellationRequests', 'scope'],
+               post: ['proposeAction', 'withdrawAction', 'reproposeAction', 'adminAccount', 'logHostContact', 'remindHostCancellation', 'issueHostCancelCoupon'] },
   // Deciding. signoffAction is here too, but the function behind it allows
   // only a super admin whatever tab you hold, because that is the money
   // gate and it is not a tab's to open.
-  approvals_decide: { get: [], post: ['reviewAction', 'signoffAction', 'decidePriceReview', 'decideCancellationRequest'] },
-  support:   { get: ['supportCategories', 'supportTickets', 'supportTicket', 'supportTicketLive', 'adminNotes', 'adminSummary', 'aiBudget'],
+  // It opens the same Approvals screen, so it may read the same queues.
+  approvals_decide: { get: ['supportActions', 'priceReviews', 'checkinPromise', 'groupBookings', 'cancellationRequests', 'scope'],
+                      post: ['reviewAction', 'signoffAction', 'decidePriceReview', 'decideCancellationRequest'] },
+  support:   { get: ['supportCategories', 'supportTickets', 'supportTicket', 'supportTicketLive', 'adminNotes', 'adminSummary', 'aiBudget', 'subject'],
                post: ['supportReply', 'supportCase', 'supportSuggest', 'supportHostDraft', 'supportHostSuggest', 'raiseForCustomer', 'hostStep', 'hostReply', 'assignRequest', 'messageHost', 'aiToggle'] },
   // releaseBankHold: a representative may release the 48-hour hold after a
   // bank change, once they have confirmed it with the payee (owner, 22 Nov 2026).
-  lookup:    { get: ['lookup', 'lookupBooking', 'lookupGuest', 'lookupListing'], post: ['releaseBankHold'] },
-  team:      { get: ['adminTeam'], post: ['setAdminRole', 'removeTeamMember', 'restoreTeamMember', 'setSuperAdmin'] },
+  // Refunds and cancellations from Lookup are listed so the button answers
+  // properly, but _money-gate.js lets only a super admin through.
+  lookup:    { get: ['lookup', 'lookupBooking', 'lookupGuest', 'lookupListing', 'reconcile', 'subject'],
+               post: ['releaseBankHold', 'blockGuestListing', 'unblockGuestListing', 'resolveReport', 'resetIdVerification', 'adminCancelBooking', 'adminPartialRefund'] },
+  team:      { get: ['adminTeam'], post: ['setAdminRole', 'removeTeamMember', 'restoreTeamMember', 'setSuperAdmin', 'addTeamMember'] },
   roles:     { get: ['adminRoles'], post: ['createRole', 'updateRole', 'deleteRole'] },
-  db:        { get: ['dbMigrations'], post: ['applyMigrations'] },
-  audit:     { get: ['auditLog'], post: [] },
-  policies:  { get: ['policyDocs'], post: [] },
+  db:        { get: ['dbMigrations', 'dbSchema'], post: ['applyMigrations'] },
+  audit:     { get: ['auditLog', 'source', 'who'], post: [] },
+  policies:  { get: ['policyDocs', 'adminNotes', 'adminSummary'], post: [] },
   // Admin → Occasions: the festival dates the site dresses for.
   // Changing a date changes what every visitor sees, so it is a tab
   // of its own rather than something bundled into Policies.
   occasions: { get: ['occasions'], post: ['saveOccasion'] },
   // Admin → Travel facts: "Did you know?" on the main page.
-  facts:     { get: ['travelFacts'], post: ['saveTravelFact', 'resetTravelFact'] }
+  facts:     { get: ['travelFacts'], post: ['saveTravelFact', 'resetTravelFact'] },
+  // The rest were missing until 8 Dec 2026, so a role given one of these
+  // tabs saw the tab and was then refused everything on it (found making a
+  // "Chartered Accountant" role with Accounts). Worked out by opening each
+  // tab as an admin and recording what it asks for (rig b_tabcap.js).
+  // Pending Listings is the plain list (a GET with no key, see allows()).
+  // Approving or rejecting goes to approve-listing.js, which checks this tab.
+  listings:  { get: [], post: [] },
+  live:      { get: ['liveListings', 'photoRemovals', 'aryaReviewWindow', 'launchCheck', 'bookingsSwitch', 'listingCities'],
+               post: ['setListingStatus', 'restorePhoto', 'photoTest', 'fillCityGuides', 'aryaReviewMinutes', 'bookingsSwitch'] },
+  compliance: { get: ['complianceFlags'], post: ['complianceDecision', 'runComplianceCheck', 'enforceCompliance'] },
+  verifications: { get: ['verifications'], post: ['verifyDocument', 'guestIdDecision', 'recheckBank', 'purgeReviewedIdDocuments', 'resetIdVerification'] },
+  contact:   { get: ['contactChecks'], post: ['contactCheckTry', 'contactChecksFix'] },
+  rates:     { get: ['feeRates'], post: ['setFeeRate', 'cancelFeeRate'] },
+  insights:  { get: ['insights', 'audience', 'type'], post: [] },
+  behaviour: { get: ['behaviour'], post: [] },
+  accounts:  { get: ['accountsReport', 'month', 'adminSummary', 'tdsReport', 'fy'], post: [] },
+  // Transactions reads get-listings.js ?transactions=1, which checks this tab.
+  money:     { get: [], post: [] },
+  payouts:   { get: ['payouts', 'tdsReport', 'fy'],
+               post: ['markPayoutPaid', 'retryPayout', 'retryRefund', 'reviewCohostPayout', 'settleHostPenalty', 'setPanInoperative'] },
+  deposits:  { get: ['disputes'], post: ['processDeposits', 'resolveDispute'] },
+  trust:     { get: ['feedback', 'stayDisputes'], post: ['decideStayDispute', 'decideCorrection'] },
+  policy:    { get: ['reviewPolicy', 'adminSummary'], post: ['removeReviewPhoto', 'revertReview'] },
+  simulator: { get: ['propertyLookup', 'tierHistory', 'subject', 'reviewPolicy'], post: ['simulateTier', 'removeReviewPhoto', 'revertReview'] },
+  traffic:   { get: ['traffic'], post: [] }
 };
+// Every Company portal tab may load the portal and ask to save; WHICH part
+// it may save, and which data it is sent, is decided in get-pending-listings
+// by companyTabs() — salaries only with People, the board only with Board.
+for (const k of COMPANY_KEYS) TAB_KEYS[k] = { get: ['company', 'caPack'], post: ['companySave', 'employeeSave', 'employeeRemove'] };
 // Everyone signed in may ask who they are and sign themselves out.
-const ALWAYS = { get: ['adminMe'], post: ['adminSignOutEverywhere'] };
+// adminSummary: the counts beside the sidebar tabs, asked on every tab
+// switch; counts only, no records.
+const ALWAYS = { get: ['adminMe', 'adminSummary'], post: ['adminSignOutEverywhere'] };
 // Query keys that only shape a request (paging, filters) and never decide
 // what it reaches.
 //
@@ -107,7 +163,7 @@ const ALWAYS = { get: ['adminMe'], post: ['adminSignOutEverywhere'] };
 const MODIFIERS = new Set(['status', 'days', 'limit', 'offset', 'page', 'match', 'q', 'from', 'to', 'before', 'state', 'kind', 'id', 'ref']);
 
 const BUILTIN = {
-  admin: { key: 'admin', label: 'Admin', tabs: TABS.map(t => t[0]), builtin: true },
+  admin: { key: 'admin', label: 'Admin', tabs: ADMIN_AREA.slice(), builtin: true },
   reviewer: { key: 'reviewer', label: 'Reviewer', tabs: ['lookup', 'support', 'approvals', 'approvals_decide', 'policies'], builtin: true },
   agent: { key: 'agent', label: 'Customer representative', tabs: ['lookup', 'support', 'approvals', 'policies'], builtin: true }
 };
@@ -137,9 +193,11 @@ async function all(sql) {
       // and re-saved the role — silently, with no error anywhere. Found
       // 22 Nov 2026 adding the Occasions tab: roles_test said the admin
       // held 26 of 27. Read it from the code instead, every time.
+      // Company tabs are the exception: Admin holds the ones ticked on it.
+      const stored = (Array.isArray(r.tabs) ? r.tabs : []).filter(t => TAB_KEYS_SET.has(t));
       const tabs = (r.key === 'admin' && r.builtin)
-        ? TABS.map(t => t[0])
-        : (Array.isArray(r.tabs) ? r.tabs : []).filter(t => TAB_KEYS_SET.has(t));
+        ? [...ADMIN_AREA, ...stored.filter(t => COMPANY_SET.has(t))]
+        : stored;
       out[r.key] = { key: r.key, label: r.label, builtin: !!r.builtin, tabs,
         createdAt: r.created_at, createdBy: r.created_by, updatedAt: r.updated_at, updatedBy: r.updated_by };
     }
@@ -156,8 +214,8 @@ async function get(sql, key) {
 // everything, because the old roleOf() turned any unrecognised role into
 // 'admin'.
 async function tabsFor(sql, key) {
-  if (key === 'admin') return TABS.map(t => t[0]);
   const r = await get(sql, key);
+  if (key === 'admin') return r ? r.tabs.slice() : ADMIN_AREA.slice();
   return r ? r.tabs.slice() : [];
 }
 
@@ -172,8 +230,10 @@ function allows(tabs, req) {
   };
   if (req.method === 'GET' || req.method === 'OPTIONS') {
     const keys = Object.keys(req.query || {}).filter(k => !MODIFIERS.has(k));
+    // A GET with no key at all is the Pending Listings list.
+    if (!keys.length) return held.has('listings');
     const ok = pick('get');
-    return keys.length > 0 && keys.every(k => ok.has(k));
+    return keys.every(k => ok.has(k));
   }
   const keys = Object.keys(req.body || {});
   const ok = pick('post');
@@ -263,11 +323,20 @@ async function screen(sql) {
   } catch (err) { counts = {}; }
   return {
     ready: await ready(sql),
-    tabs: TABS.map(([key, label]) => ({ key, label, superOnly: SUPER_ONLY.has(key) })),
+    tabs: [...TABS.map(([key, label]) => ({ key, label, superOnly: SUPER_ONLY.has(key), group: 'admin' })),
+           ...COMPANY_TABS.map(([key, label]) => ({ key, label, superOnly: false, group: 'company' }))],
     roles: Object.values(roles).map(r => ({ ...r, people: counts[r.key] || 0 }))
   };
 }
 
-module.exports = { TABS, TAB_LABEL, TAB_KEYS, SUPER_ONLY, MODIFIERS, BUILTIN,
+// The Company portal tabs a person may open: all of them for a super admin,
+// otherwise the ones ticked on their role.
+async function companyTabsFor(sql, roleKey, isSuper) {
+  if (isSuper) return COMPANY_KEYS.slice();
+  return (await tabsFor(sql, roleKey)).filter(t => COMPANY_SET.has(t));
+}
+async function holds(sql, roleKey, tab) { return (await tabsFor(sql, roleKey)).includes(tab); }
+
+module.exports = { TABS, COMPANY_TABS, COMPANY_KEYS, ADMIN_AREA, companyTabsFor, holds, TAB_LABEL, TAB_KEYS, SUPER_ONLY, MODIFIERS, BUILTIN,
                    ready, all, get, tabsFor, allows, create, update, remove, screen,
                    _internals: { cleanKey, cleanTabs, checkTabs } };

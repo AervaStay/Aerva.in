@@ -67,8 +67,9 @@ function plainDescription(l, max = 155) {
 
 // Who Aerva is, for search engines (owner, 25 Nov 2026, after Google's AI
 // summary confused Aerva with Aerva Inc. at aerva.com and others). The same
-// block is in index.html; change both together. Add the LLP's legal name,
-// address and Google Business Profile link here once they exist.
+// block is in index.html; change both together. Legal name, LLPIN and
+// registered office from _legal.js (LLP incorporated 14 Dec 2026). Add the
+// Google Business Profile link once it is verified.
 // No Aerva Instagram yet (owner, 25 Nov 2026): add its address here, and the
 // Google Business Profile's, once they exist.
 const SAME_AS = [];
@@ -77,6 +78,9 @@ function orgLd() {
   return {
     '@context': 'https://schema.org', '@type': 'Organization', '@id': base + '/#org',
     name: 'Aerva Stays', alternateName: ['Aerva', 'aerva.in'],
+    legalName: require('./_legal').LEGAL.name,
+    ...(require('./_legal').gstin() ? { taxID: require('./_legal').gstin() } : {}),
+    address: { '@type': 'PostalAddress', streetAddress: 'Baner', addressLocality: 'Pune', postalCode: '411045', addressRegion: 'Maharashtra', addressCountry: 'IN' },
     url: base + '/', logo: base + '/aerva-logo.png',
     description: 'Aerva Stays is a booking platform for hand-picked stays and holidays: luxury villas, classic, vintage and modern homes, boutique hotels, resorts and local experiences, starting in India and growing worldwide. Every listing is checked by Aerva before guests can book it, guests pay securely through Razorpay, and refunds follow Aerva’s own published rules.',
     disambiguatingDescription: 'Holiday-home and villa booking platform at aerva.in, founded in Pune, India. Not related to Aerva Inc. (aerva.com), a digital signage software company.',
@@ -165,7 +169,7 @@ footer{border-top:1px solid var(--line);color:var(--ink3);font-size:13px;text-al
 <main>
 ${body}
 </main>
-<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/about">About Aerva &amp; safe payments</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva Stays · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a></footer>
+<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/about">About Aerva &amp; safe payments</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva Stays · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a><br>${esc(require('./_legal').line())}</footer>
 </body>
 </html>`;
 }

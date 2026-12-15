@@ -673,8 +673,11 @@ module.exports = async (req, res) => {
     // Approving or rejecting listings is for admins only (not reviewers or
     // customer representatives — see _support-actions.js).
     if (hasValidSession && !hasValidSecret) {
+      // Admin, or a role the owner gave the Pending Listings tab (Admin → Roles).
       const role = await require('./_support-actions').roleOf(sql, sessionPayload, false);
-      if (role !== 'admin') return res.status(403).json({ error: 'Only an admin can approve or reject listings.' });
+      let may = role === 'admin';
+      if (!may) { try { may = await require('./_roles').holds(sql, role, 'listings'); } catch (e) { may = false; } }
+      if (!may) return res.status(403).json({ error: 'Your role cannot approve or reject listings.' });
     }
 
     try {

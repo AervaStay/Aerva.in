@@ -768,16 +768,41 @@ module.exports = async (req, res) => {
     (req.method === 'POST' && req.body && (req.body.companySave || req.body.employeeSave || req.body.employeeRemove));
   if (companyAsk) {
     const company = require('./_company');
-    if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can open the Company portal.', superAdmin: false });
+    // WHICH TABS (owner, 8 Dec 2026: "I want specific tabs to be shown based
+    // on role"). A super admin has every tab; anybody else the Company tabs
+    // ticked on their role (Admin → Roles → "Company portal"). Each part is
+    // sent and saved only with its tab: salaries only with People, the
+    // board only with Board, and changing the board stays a super admin's.
+    const superNow = await isSuperNow();
+    const coTabs = await require('./_roles').companyTabsFor(sql, ADMIN_ROLE, superNow);
+    const has = (t) => coTabs.includes(t);
+    if (!coTabs.length) return res.status(403).json({ error: 'Your role has no Company portal tabs. A super admin can add them in Admin → Roles.', superAdmin: false });
+    const refuse = (what) => res.status(403).json({ error: `Your role cannot change ${what}. Ask a super admin.` });
     try {
       if (req.method === 'GET') {
-        if (req.query.caPack) return res.status(200).json(await company.caPack(sql, String(req.query.caPack)));
+        if (req.query.caPack) {
+          if (!has('co_compliance')) return refuse('the CA pack');
+          return res.status(200).json(await company.caPack(sql, String(req.query.caPack)));
+        }
         const B = require('./_board');
         let goLive = null; try { goLive = await require('./_data-safety').liveSince(sql); } catch (e) { goLive = null; }
-        return res.status(200).json({ ...(await company.load(sql)), board: await B.getBoard(sql), boardRequests: (await B.listRequests(sql)).slice().reverse(),
-          liveSince: goLive, hostMode: (await require('./_rates').hostRules(sql)).mode, superAdmin: true, me: { email: ADMIN_ACTOR } });
+        const all = await company.load(sql);
+        // Without People: who is on the team (for Team structure and Growth),
+        // never what they are paid or anything private about them.
+        if (!has('co_people') && Array.isArray(all.employees)) {
+          all.employees = all.employees.map(e => ({ id: e.id, emp_id: e.emp_id, name: e.name, title: e.title, department: e.department,
+            manager_id: e.manager_id, status: e.status, join_date: e.join_date, employment_type: e.employment_type, location: e.location }));
+        }
+        return res.status(200).json({ ...all, board: has('co_board') ? await B.getBoard(sql) : null,
+          boardRequests: has('co_board') ? (await B.listRequests(sql)).slice().reverse() : [],
+          liveSince: goLive, hostMode: (await require('./_rates').hostRules(sql)).mode, superAdmin: superNow, tabs: coTabs, me: { email: ADMIN_ACTOR } });
       }
       const b = req.body;
+      // Each save belongs to one tab.
+      const SAVE_TAB = { plan: 'co_crore', costs: 'co_costs', structure: 'co_structure', checklist: 'co_checklist', compliance: 'co_compliance', growth: 'co_growth' };
+      if (b.companySave && b.companySave.what === 'board' && !superNow) return refuse('the board (only a super admin can)');
+      if (b.companySave && b.companySave.what !== 'board' && !has(SAVE_TAB[String(b.companySave.what || '')] || '-')) return refuse('this part of the plan');
+      if ((b.employeeSave || b.employeeRemove) && !has('co_people')) return refuse('People');
       if (b.companySave && b.companySave.what === 'board') {
         const saved = await require('./_board').saveBoard(sql, b.companySave.value || {});
         await logAudit(sql, { action: 'company_saved', success: true, actorType: 'admin', actorIdentifier: ADMIN_ACTOR,
@@ -2032,6 +2057,10 @@ module.exports = async (req, res) => {
       const r2 = (x) => Math.round(x * 100) / 100;
       await logAudit(sql, { action: 'tds_report_viewed', success: true, actorType: 'admin', ...ADMIN_AUDIT, metadata: { fy, rows: out.length } });
       return res.status(200).json({
+        // The deductor: the LLP's TAN goes on the returns and certificates.
+        // Everything before the LLP was test data and is cleared at Go live
+        // (owner, 14 Dec 2026), so there is nothing earlier to report.
+        deductor: (() => { const G = require('./_legal'); return { name: G.LEGAL.name, tan: G.LEGAL.tan, pan: G.LEGAL.pan, since: G.LEGAL.incorporated }; })(),
         fy, label: T.fyLabel(fy), threshold: T.THRESHOLD(), rateWithPan: T.RATE_WITH_PAN(), rateWithoutPan: T.RATE_WITHOUT_PAN(),
         months: [...months.values()].map(m => ({ ...m, tds: r2(m.tds) })),
         quarters: ['Q1', 'Q2', 'Q3', 'Q4'].map(q => quarters.get(q)).filter(Boolean).map(q => ({ ...q, tds: r2(q.tds), amount: r2(q.amount) })),
