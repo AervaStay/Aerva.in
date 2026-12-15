@@ -109,7 +109,7 @@ async function hold(sql, { listingId, listingName, kind, oldValue, newValue, rea
 
 // One line for the host after a save.
 function heldMessage(kind, newValue, reason) {
-  return `Your new ${kind === 'rate' ? 'price' : kind === 'discount' ? 'discount' : 'promotion'} (${describe(kind, newValue)}) is waiting for Aerva's approval because it is ${reason}. Guests see the current one until then — usually within a day.`;
+  return `Your new ${kind === 'rate' ? 'price' : kind === 'discount' ? 'discount' : 'promotion'} (${describe(kind, newValue)}) is waiting for Aerva's approval because ${/^₹/.test(String(reason)) ? reason : 'it is ' + reason}. Guests see the current one until then — usually within a day.`;
 }
 
 async function pendingFor(sql, listingId) {

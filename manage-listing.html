@@ -292,6 +292,7 @@
   .np-list button{ flex:none; border:1px solid #1c1a17; background:#fff; border-radius:999px; padding:4px 12px; font:500 13px 'Jost', sans-serif; cursor:pointer; }
   .np-list button:disabled{ opacity:.5; cursor:default; }
   .np-added{ flex:none; font-style:normal; font-size:13px; color:#2f5a2b; }
+  .host-writing-hint{ font-size:12.5px; line-height:1.5; color:#6b5222; background:#faf5ec; border-left:3px solid #c9a96e; padding:8px 10px; margin:6px 0 14px; border-radius:4px; }
 </style>
 <!--
   Testing OpenStreetMap via Leaflet.js here ONLY (manage-listing.html) —
@@ -565,7 +566,8 @@
            is emailed what it now says. -->
       <div id="manageSpecialWrap" style="display:none;">
         <div class="eyebrow">Your listing’s extras</div>
-        <p style="font-size:12px; opacity:0.6; margin-top:-4px; margin-bottom:12px;">Optional. Changes go live when you save; Aerva is told what they say. Phone numbers, emails and links in the text are removed.</p>
+        <p style="font-size:12px; opacity:0.6; margin-top:-4px; margin-bottom:12px;">Optional. Changes go live when you save; Aerva is notified of what they say. Phone numbers, emails and links in the text are removed.</p>
+        <p class="host-writing-hint">Write in clear, complete sentences with correct grammar and punctuation, so every rule and instruction is easy for guests to understand.</p>
         <div id="manageSpecialEditor"></div>
         <div id="manageNearbyPicks"></div>
       </div>
@@ -703,6 +705,7 @@
 
     <div class="mgmt-tab-panel" id="mgmtTabCheckin">
       <div class="eyebrow" style="margin-top:0;">Guest Check-In Info <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(used to auto-fill your quick-reply message templates)</span></div>
+      <p class="host-writing-hint">Write in clear, complete sentences with correct grammar and punctuation, so every rule and instruction is easy for guests to understand. Check-in steps and house rules are sent to guests word for word.</p>
       <p style="font-size:11.5px; opacity:0.6; margin-top:-4px; margin-bottom:14px;">Write a template like "Hi @guestname, check-in is at @checkin, checkout is @checkout. WiFi: @wifiname / @wifipassword. Access code: @accesscode." and these get filled in automatically with the real guest and booking details when you use it in a message.</p>
       <div class="field">
         <label for="checkInTime">Check-In Time</label>
@@ -2133,7 +2136,7 @@
     try{
       const res = await fetch(API_BASE + '/api/update-listing-pricing?token=' + encodeURIComponent(token));
       // 400 = the link itself is bad or expired; anything else (500, 404…)
-      // is our problem, and the host should be told to try again, not
+      // is our problem, and the host should be informed to try again, not
       // that their link is wrong.
       if(!res.ok){
         const err = new Error('load failed');

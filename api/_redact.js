@@ -43,13 +43,71 @@ const STRONG_WORDS = {
   saat: 1, aath: 1, aat: 1, nau: 1, naw: 1, das: 2,
   // Hindi (Devanagari)
   'शून्य': 1, 'शुन्य': 1, 'एक': 1, 'दो': 1, 'तीन': 1, 'चार': 1, 'पांच': 1, 'पाँच': 1, 'छह': 1, 'छः': 1, 'छे': 1, 'छै': 1,
-  'सात': 1, 'आठ': 1, 'नौ': 1, 'नो': 1, 'दस': 2
+  'सात': 1, 'आठ': 1, 'नौ': 1, 'नो': 1, 'दस': 2,
+  // Every Indian language a guest or host may write in (owner, 16 Dec 2026:
+  // "when I input numbers in local language in text, it is getting sent to
+  // host like ek do teen etc. or in other language"). Native script first,
+  // then the Latin spellings that are not also ordinary words.
+  // Marathi
+  'दोन': 1, 'पाच': 1, 'सहा': 1, 'नऊ': 1, 'दहा': 2,
+  // Gujarati
+  'શૂન્ય': 1, 'શુન્ય': 1, 'એક': 1, 'બે': 1, 'ત્રણ': 1, 'ચાર': 1, 'પાંચ': 1, 'છ': 1, 'સાત': 1, 'આઠ': 1, 'નવ': 1, 'દસ': 2,
+  // Punjabi (Gurmukhi)
+  'ਸਿਫ਼ਰ': 1, 'ਸਿਫਰ': 1, 'ਇੱਕ': 1, 'ਇਕ': 1, 'ਦੋ': 1, 'ਤਿੰਨ': 1, 'ਚਾਰ': 1, 'ਪੰਜ': 1, 'ਛੇ': 1, 'ਸੱਤ': 1, 'ਅੱਠ': 1, 'ਨੌਂ': 1, 'ਨੌ': 1, 'ਦਸ': 2,
+  // Bengali
+  'শূন্য': 1, 'শুন্য': 1, 'এক': 1, 'দুই': 1, 'তিন': 1, 'চার': 1, 'পাঁচ': 1, 'পাচ': 1, 'ছয়': 1, 'ছয়': 1, 'ছয়': 1, 'সাত': 1, 'আট': 1, 'নয়': 1, 'নয়': 1, 'দশ': 2,
+  // Odia
+  'ଶୂନ': 1, 'ଶୂନ୍': 1, 'ଏକ': 1, 'ଦୁଇ': 1, 'ତିନି': 1, 'ଚାରି': 1, 'ପାଞ୍ଚ': 1, 'ଛଅ': 1, 'ସାତ': 1, 'ଆଠ': 1, 'ନଅ': 1, 'ଦଶ': 2,
+  // Tamil
+  'பூஜ்ஜியம்': 1, 'பூஜ்யம்': 1, 'சுழியம்': 1, 'சைபர்': 1, 'ஒன்று': 1, 'ஒண்ணு': 1, 'இரண்டு': 1, 'ரெண்டு': 1, 'மூன்று': 1, 'மூணு': 1,
+  'நான்கு': 1, 'நாலு': 1, 'ஐந்து': 1, 'அஞ்சு': 1, 'ஆறு': 1, 'ஏழு': 1, 'எட்டு': 1, 'ஒன்பது': 1, 'பத்து': 2,
+  // Telugu
+  'సున్నా': 1, 'సున్న': 1, 'ఒకటి': 1, 'రెండు': 1, 'మూడు': 1, 'నాలుగు': 1, 'ఐదు': 1, 'అయిదు': 1, 'ఆరు': 1, 'ఏడు': 1, 'ఎనిమిది': 1, 'తొమ్మిది': 1, 'పది': 2,
+  // Kannada
+  'ಸೊನ್ನೆ': 1, 'ಶೂನ್ಯ': 1, 'ಒಂದು': 1, 'ಎರಡು': 1, 'ಮೂರು': 1, 'ನಾಲ್ಕು': 1, 'ಐದು': 1, 'ಆರು': 1, 'ಏಳು': 1, 'ಎಂಟು': 1, 'ಒಂಬತ್ತು': 1, 'ಹತ್ತು': 2,
+  // Malayalam
+  'പൂജ്യം': 1, 'ഒന്ന്': 1, 'രണ്ട്': 1, 'മൂന്ന്': 1, 'നാല്': 1, 'അഞ്ച്': 1, 'ആറ്': 1, 'ഏഴ്': 1, 'എട്ട്': 1, 'ഒമ്പത്': 1, 'ഒൻപത്': 1, 'പത്ത്': 2,
+  // Urdu
+  'صفر': 1, 'ایک': 1, 'دو': 1, 'تین': 1, 'چار': 1, 'پانچ': 1, 'چھ': 1, 'چھے': 1, 'سات': 1, 'آٹھ': 1, 'نو': 1, 'دس': 2,
+  // Latin spellings
+  shunno: 1, sifar: 1, ikk: 1, tinn: 1, punj: 1, panj: 1, satt: 1, athh: 1, chhoy: 1, shunyo: 1, poojyam: 1, pujyam: 1, poojiyam: 1, sunyam: 1, sunna: 1, sonne: 1, onnu: 1, ondru: 1, onru: 1, ondu: 1, irandu: 1, rendu: 1, randu: 1, moonu: 1, moondru: 1, munu: 1, moodu: 1, mooru: 1, moonnu: 1, naalu: 1, nalu: 1, naangu: 1, nangu: 1, naalugu: 1, nalugu: 1, naalku: 1, naalgu: 1, anju: 1, anchu: 1, aindhu: 1, aindu: 1, aidu: 1, aaru: 1, ezhu: 1, yezhu: 1, ettu: 1, entu: 1, enimidi: 1, onbadhu: 1, onbathu: 1, onpathu: 1, ombathu: 1, ombattu: 1, ombodu: 1, tommidi: 1, thommidi: 1, okati: 1, eradu: 1, hattu: 2, pathu: 2
 };
 const AMBIGUOUS_WORDS = {
   o: 1, oh: 1, zer0: 1, won: 1, to: 1, too: 1, tu: 1, for: 1, fore: 1, ate: 1, nein: 1, fiv: 1, sevn: 1, nyn: 1,
   ek: 1, do: 1, teen: 1, tin: 1, char: 1, che: 1, cheh: 1, sat: 1, ath: 1, no: 1,
+  // other Indian languages, Latin letters, that are ordinary words too
+  don: 1, pach: 1, saha: 1, nav: 1, be: 1, tran: 1, chha: 1, dui: 1, noy: 1, choy: 1, ik: 1, att: 1, naun: 1,
+  edu: 1, elu: 1, padi: 2, dosh: 2, dus: 2, dahaa: 2, daha: 2,
   double: 1, triple: 2
 };
+// Hindi and Punjabi numbers from 11 to 99, and hundred / thousand / lakh
+// (owner, 16 Dec 2026, a guest's "chiyasi hazaar unees aath sau
+// nineiyave"). In the Indian scripts they are counted anywhere, two digits
+// each. In Latin letters they are spelt every which way and several are
+// ordinary words too (bees, tees, sath), so they count only in a row of
+// number words or beside one — matched after a loose spelling fold, with a
+// fallback on the endings of the nineties, eighties, seventies and forties.
+const TWO_DIGIT_NATIVE = 'ग्यारह बारह तेरह चौदह पंद्रह पन्द्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे ਗਿਆਰਾਂ ਬਾਰਾਂ ਤੇਰਾਂ ਚੌਦਾਂ ਪੰਦਰਾਂ ਸੋਲਾਂ ਸਤਾਰਾਂ ਅਠਾਰਾਂ ਉੱਨੀ ਵੀਹ ਇੱਕੀ ਬਾਈ ਤੇਈ ਚੌਵੀ ਪੱਚੀ ਛੱਬੀ ਸਤਾਈ ਅਠਾਈ ਉਨੱਤੀ ਤੀਹ ਇਕੱਤੀ ਬੱਤੀ ਤੇਤੀ ਚੌਂਤੀ ਪੈਂਤੀ ਛੱਤੀ ਸੈਂਤੀ ਅਠੱਤੀ ਉਨਤਾਲੀ ਚਾਲੀ ਇਕਤਾਲੀ ਬਤਾਲੀ ਤਰਤਾਲੀ ਚੁਤਾਲੀ ਪੰਜਤਾਲੀ ਛਿਆਲੀ ਸੰਤਾਲੀ ਅਠਤਾਲੀ ਉਨੰਜਾ ਪੰਜਾਹ ਇਕਵੰਜਾ ਬਵੰਜਾ ਤਰਵੰਜਾ ਚਰਵੰਜਾ ਪਚਵੰਜਾ ਛਪੰਜਾ ਸਤਵੰਜਾ ਅਠਵੰਜਾ ਉਨਾਹਠ ਸੱਠ ਇਕਾਹਠ ਬਾਹਠ ਤਰੇਹਠ ਚੌਂਹਠ ਪੈਂਹਠ ਛਿਆਹਠ ਸਤਾਹਠ ਅਠਾਹਠ ਉਨੱਤਰ ਸੱਤਰ ਬਹੱਤਰ ਤਿਹੱਤਰ ਚੁਹੱਤਰ ਪਚੱਤਰ ਛਿਹੱਤਰ ਸਤੱਤਰ ਅਠੱਤਰ ਉਨਾਸੀ ਅੱਸੀ ਇਕਾਸੀ ਬਿਆਸੀ ਤਿਰਾਸੀ ਚੁਰਾਸੀ ਪਚਾਸੀ ਛਿਆਸੀ ਸਤਾਸੀ ਅਠਾਸੀ ਉਨਾਨਵੇਂ ਨੱਬੇ ਇਕਾਨਵੇਂ ਬਾਨਵੇਂ ਤਿਰਾਨਵੇਂ ਚੁਰਾਨਵੇਂ ਪਚਾਨਵੇਂ ਛਿਆਨਵੇਂ ਸਤਾਨਵੇਂ ਅਠਾਨਵੇਂ ਨੜਿੰਨਵੇਂ'.split(' ');
+for (const w of TWO_DIGIT_NATIVE) STRONG_WORDS[w] = 2;
+for (const w of 'हज़ार हजार सौ लाख करोड़ करोड ਹਜ਼ਾਰ ਹਜਾਰ ਸੌ ਲੱਖ ਕਰੋੜ'.split(' ')) AMBIGUOUS_WORDS[w] = 0;
+function foldSpelling(w) {
+  return w.toLowerCase().replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/w/g, 'v').replace(/z/g, 'j').replace(/(.)\1+/g, '$1')
+    .replace(/([bcdgjkpst])h/g, '$1').replace(/h$/, '').replace(/ai|ei/g, 'e').replace(/au|ou/g, 'o');
+}
+const FOLDED = {};
+for (const w of 'gyarah barah terah chaudah pandrah solah satrah atharah unnis bees ikkis baais teis chaubis pachchis chhabbis sattais atthais untis tees ikattis battis taintis chauntis paintis chhattis saintis adtis untalis chalis iktalis bayalis taitalis chavalis paintalis chhiyalis saintalis adtalis unchas pachas ikyavan bavan tirpan chauvan pachpan chhappan sattavan atthavan unsath saath iksath basath tirsath chausath painsath chhiyasath sadsath adsath unhattar sattar ikhattar bahattar tihattar chauhattar pachhattar chhihattar satattar athhattar unasi assi ikyasi bayasi tirasi chaurasi pachasi chhiyasi sattasi athasi navasi nabbe ikyanve banve tiranve chauranve pachanve chhiyanve sattanve atthanve ninyanve ninyaanve ninanve gyaran baran teran chaudan pandran solan sataran atharan unni vih ikki bai tei chovi chauvi pachi pachchi chhabi satai athai unatti tih ikatti batti tetti chauti painti chhatti saiti artti unatali chali iktali bitali tartali chutali pantali chhitali santali artali unanja panjah ikvanja bavanja tarvanja chuvanja pachvanja chhapanja satvanja athvanja unahath sath ikahath basath trehath chaunhath painhath chhiyahath satahath athahath unhatar sattar ikhattar bahattar tihattar chuhattar pachhattar chhihattar satattar athattar unasi assi ikasi biasi tirasi churasi pachasi chhiasi satasi athasi unanve nabbe ikinve baanve tiranve churanve pachanve chhianve satanve athanve narinve'.split(' ')) FOLDED[foldSpelling(w)] = 2;
+for (const w of 'hazar hazaar hajar hajaar sau sao lakh lakhs lac lacs crore crores karod karor thousand hundred'.split(' ')) FOLDED[foldSpelling(w)] = 0;
+const TENS_ENDINGS = /(?:[nyi]a+n?v+e+y?|n+a+v+e+|a+n+b+e+|y+a+s+i+|a+s+s+i+|h+a+t+t?a+r+|t?a+l+i+s+)$/;
+function looseNumberWord(w) {
+  if (!/^[a-z]{3,14}$/.test(w)) return undefined;
+  const f = foldSpelling(w);
+  if (FOLDED[f] !== undefined) return FOLDED[f];
+  if (w.length >= 5 && TENS_ENDINGS.test(w)) return 2;
+  return undefined;
+}
+
+// Keys are matched after NFC (ਫ਼, ড়, য় and the like change shape under it).
+for (const T of [STRONG_WORDS, AMBIGUOUS_WORDS]) for (const k of Object.keys(T)) { const n = k.normalize('NFC').toLowerCase(); if (n !== k) { if (T[n] === undefined) T[n] = T[k]; delete T[k]; } }
 // Letters that pass for digits when glued to digits: 98765432lO.
 const LOOKALIKE = { o: 1, O: 1, l: 1, I: 1, i: 1, '|': 1, z: 1, Z: 1, s: 1, S: 1, b: 1, B: 1, g: 1, q: 1 };
 
@@ -104,8 +162,8 @@ function safeSpans(text) {
   add(/(?<![\d\p{L}])(?:0?[1-9]|[12]\d|3[01])\/(?:0?[1-9]|1[0-2])(?:\/(?:(?:19|20)\d{2}|\d{2}))?(?![\d\p{L}\/])/gu);   // 12/10, 12/10/2026
   add(/(?<![\d\p{L}])(?:0?[1-9]|[12]\d|3[01])[.\-](?:0?[1-9]|1[0-2])[.\-](?:(?:19|20)\d{2}|\d{2})(?![\d\p{L}])/gu);          // 12-10-2026 (a year needed: "7-2" is not a date)
   add(/(?<![\d\p{L}])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d\p{L}])/gu);                              // 2026-10-12
-  add(/(?<![\d\p{L}])(?:[01]?\d|2[0-3])[:.][0-5]\d(?:\s*(?:am|pm|hrs?))?(?![\d\p{L}])/giu);                                  // 11:30, 9.45 pm
-  add(/(?<![\d\p{L}])(?:1[0-2]|0?[1-9])\s*(?:am|pm)(?![\p{L}])/giu);                                                          // 9 am
+  add(/(?<![\d\p{L}])(?:[01]?\d|2[0-3])[:.][0-5]\d(?:\s*(?:[ap]\.?\s?m\b\.?|hrs?))?(?![\d\p{L}])/giu);                                  // 11:30, 9.45 pm
+  add(/(?<![\d\p{L}])(?:1[0-2]|0?[1-9])\s*(?:[ap]\.?\s?m\b\.?)(?![\p{L}])/giu);  // 9 am, 7 P.M                                                          // 9 am
   add(/(?:₹|\brs\.?|\binr)\s*\d{1,3}(?:,\d{2,3}){0,2}(?:\.\d{1,2})?(?![\d,])/giu);                                           // ₹12,500
   add(/(?<![\d,])\d{1,3}(?:,\d{2,3}){0,2}(?:\.\d{1,2})?\s*(?:₹|rs\.?|rupees|inr|\/-)(?![\p{L}])/giu);                         // 12,500 rs
   add(/(?<![\d\p{L}])(?:[1-9]\d?)(?:st|nd|rd|th)(?![\p{L}])/giu);                                                            // 21st
@@ -137,6 +195,8 @@ function findUnits(text, safe) {
     if (AMBIGUOUS_WORDS[w] !== undefined) { units.push({ start, end, digits: AMBIGUOUS_WORDS[w], strong: false }); continue; }
     const seg = segmentNumberWords(w);
     if (seg) { units.push({ start, end, digits: seg, strong: true }); continue; }
+    const loose = looseNumberWord(w);
+    if (loose !== undefined) { units.push({ start, end, digits: loose, strong: false }); continue; }
     if (raw.length <= 3 && [...raw].every(c => LOOKALIKE[c])) {
       const before = stripTransparent(text.slice(Math.max(0, start - 3), start)).slice(-1);
       const after = stripTransparent(text.slice(end, end + 3)).slice(0, 1);
@@ -178,6 +238,19 @@ function findNumbers(text, safe) {
   const units = findUnits(text, safe);
   // Ambiguous words count only beside a counted neighbour.
   const counted = units.map(u => u.strong);
+  // A row of number words that are ordinary words too, with nothing else
+  // between them, is still a number: "ek do teen char paanch chhe saat"
+  // (owner, 16 Dec 2026). Seven digits or more, at least three different
+  // words, so "no no no" or "do do" stays.
+  for (let k = 0; k < units.length;) {
+    let j = k;
+    while (j + 1 < units.length && joins(text, units[j], units[j + 1], safe)) j++;
+    const run = units.slice(k, j + 1);
+    const digits = run.reduce((t, u) => t + u.digits, 0);
+    const words = new Set(run.map(u => text.slice(u.start, u.end).toLowerCase()));
+    if (digits >= 7 && words.size >= 3) for (let x = k; x <= j; x++) counted[x] = true;
+    k = j + 1;
+  }
   let changed = true;
   while (changed) {
     changed = false;

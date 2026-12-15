@@ -233,7 +233,9 @@ async function decideDispute(sql, razorpay, { disputeId, refund, note = '', admi
     await logAudit(sql, { action: 'stay_dispute_decided', success: true, actorType: 'admin', actorIdentifier: adminLabel, targetType: 'order', targetId: o.id,
       metadata: { disputeId, refund: true, refundNights, total, hostPayout } });
     const nightsUsed = nights - before - refundNights;
-    await postThreadMessage(sql, o.id, 'host', `Aerva has decided the reported problem in the guest’s favour: ${refundNights} night${refundNights === 1 ? '' : 's'} refunded (${inr(total)}). The host is paid for the ${nightsUsed} night${nightsUsed === 1 ? '' : 's'} used.`);
+    // Each side reads only its own money (16 Dec 2026): the guest is never told what the host is paid.
+    await postThreadMessage(sql, o.id, 'system', `Aerva has reviewed the reported problem and decided in the guest’s favour: ${refundNights} night${refundNights === 1 ? '' : 's'} refunded (${inr(total)}). You are paid for the ${nightsUsed} night${nightsUsed === 1 ? '' : 's'} used.`, { audience: 'host' });
+    await postThreadMessage(sql, o.id, 'system', `Aerva has reviewed the problem you reported and decided in your favour: ${refundNights} night${refundNights === 1 ? '' : 's'} refunded (${inr(total)}).`, { audience: 'guest' });
     await email(o.guest_email, `Refund for your stay at ${o.property_name}`,
       `<h2 style="font-family:Georgia,serif;">Your report was upheld</h2><p>${refundNights} night${refundNights === 1 ? '' : 's'}, after the day you reported the problem, to check-out, are refunded: <strong>${inr(total)}</strong>${back.credit ? ` (${inr(back.credit)} of it back on your Aerva credit)` : ''}${back.coupon ? ` (${inr(back.coupon)} of it as a coupon)` : ''}.</p>${note ? `<p>${esc(note)}</p>` : ''}`);
     await email(await hostEmail(sql, o.host_id), `Decision on the reported problem at ${o.property_name}`,

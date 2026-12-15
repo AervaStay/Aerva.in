@@ -237,20 +237,20 @@ async function openReport(sql, { dispute, order }) {
   const staying = await giftGuest(sql, o.id);
   const who = staying ? `${staying.firstName}, the guest staying,` : 'You';
   const guestTicket = o.guest_id ? await S.openSystemRequest(sql, { guestId: o.guest_id, role: 'guest', category: 'stay_problem', orderId: o.id, urgent: true,
-    subject: staying ? 'A problem on arrival at your gifted stay: Aerva is on it' : 'Your report on arrival: Aerva is on it',
-    body: `${who} reported ${stayLine(o)}: ${what}.\n\nAerva is on it, and will come back to you within 24 hours — sooner if we can. You will be offered other places nearby for the rest of your stay: you pay only the difference in price and GST, and if a place costs less the difference comes back to you as Aerva credit. If none of them suits you, everything you paid is refunded in full, including Aerva’s service fee.\n\nYou will see the places in My Bookings and by email. Add anything that helps (photos, a message) by replying here.` }) : null;
+    subject: staying ? 'A problem on arrival at your gifted stay: Aerva is looking into it' : 'Your report on arrival: Aerva is looking into it',
+    body: `${who} reported ${stayLine(o)}: ${what}.\n\nAerva is looking into it and will respond within 24 hours, sooner if possible. You will be offered other places nearby for the rest of your stay: you pay only the difference in price and GST, and if a place costs less the difference comes back to you as Aerva credit. If none of them suits you, everything you paid is refunded in full, including Aerva’s service fee.\n\nYou will see the places in My Bookings and by email. Add anything that helps (photos, a message) by replying here.` }) : null;
   const hostTicket = host ? await S.openSystemRequest(sql, { guestId: host.id, role: 'host', category: 'stay_problem', orderId: o.id, urgent: true,
     subject: 'Urgent: your guest reported a problem on arrival',
     body: `Your guest reported ${stayLine(o)}: ${what}.\n\n${reason === 'fake' ? 'The listing is hidden from search while Aerva checks this. ' : ''}Your payout for this booking is on hold until Aerva decides. Please reply in Messages now with your side and photos.\n\nIf Aerva confirms the report, the guest is moved to another place or refunded in full, and you are not paid for this booking (anything already paid out is deducted from your later payouts).${reason === 'fake' ? ' The listing then stays blocked and only Aerva can unblock it.' : ''}` }) : null;
   await sql`UPDATE checkin_reports SET guest_ticket_id = ${guestTicket ? guestTicket.id : null}, host_ticket_id = ${hostTicket ? hostTicket.id : null} WHERE id = ${report.id}`;
   // The guest staying hears straight away that it is in hand. News only:
   // the person who paid makes every choice and receives any money.
-  if (staying) await tellGiftGuest(sql, o.id, `Aerva is on it: ${o.property_name}`, 'Aerva is looking into it now',
+  if (staying) await tellGiftGuest(sql, o.id, `Aerva is looking into your report: ${o.property_name}`, 'Aerva is looking into it now',
     `<p>You reported <strong>${esc(stayLine(o))}</strong>: ${esc(what)}.</p>
-     <p>Aerva is on it and will be in touch within 24 hours, and sooner if we can.</p>`);
+     <p>Aerva is looking into it and will be in touch within 24 hours, sooner if possible.</p>`);
   const { postThreadMessage } = require('./_cancellations');
   await postThreadMessage(sql, o.id, 'system', `Aerva has been alerted (urgent): ${what}. ${reason === 'fake' ? 'The listing is hidden from search while Aerva checks. ' : ''}Your payout for this booking is on hold. Please reply here with your side and photos. Aerva decides; if the report is confirmed, the guest is offered another place or refunded in full.`, { audience: 'host' });
-  await postThreadMessage(sql, o.id, 'system', `Reported to Aerva: ${what}. Aerva is on it and will come back to you within 24 hours, sooner if we can. Anything that helps — photos, a message — can go here.`, { audience: 'guest' });
+  await postThreadMessage(sql, o.id, 'system', `Your report has been sent to Aerva: ${what}. Aerva is looking into it and will respond within 24 hours, sooner if possible. You can add photos or any other information here.`, { audience: 'guest' });
   await email(supportTo(), `URGENT — check-in promise: ${what} (${o.code})`,
     `<p><strong>${esc(stayLine(o))}</strong></p><p>${esc(what)}: ${esc(dispute.details || '')}</p>
      <p>Host: ${esc(host && host.email || 'no email')} · ${esc(host && host.phone || 'no phone')}</p>
@@ -259,8 +259,8 @@ async function openReport(sql, { dispute, order }) {
     `<h2 style="font-family:Georgia,serif;">Your guest reported a problem on arrival</h2><p><strong>${esc(stayLine(o))}</strong></p><p>${esc(what)}: ${esc(dispute.details || '')}</p>
      <p>${reason === 'fake' ? 'The listing is hidden from search while Aerva checks this. ' : ''}Your payout for this booking is on hold until Aerva decides. Please reply in Messages now with your side and photos.</p>
      <p><a href="https://aerva.in/index.html?view=messages" style="color:#8a6c39;">Open Messages</a></p>`);
-  await email(o.guest_email, `We are on it: your report about ${o.property_name}`,
-    `<h2 style="font-family:Georgia,serif;">Aerva is on it</h2><p>${esc(what)}.</p><p>You will hear from Aerva within 24 hours, sooner if we can. You will be offered other places for the rest of your stay — you pay only the difference in price and GST — or everything you paid is refunded in full, including Aerva’s service fee.</p>`);
+  await email(o.guest_email, `We are looking into your report about ${o.property_name}`,
+    `<h2 style="font-family:Georgia,serif;">Aerva is looking into your report</h2><p>${esc(what)}.</p><p>You will hear from Aerva within 24 hours, sooner if possible. You will be offered other properties for the rest of your stay, paying only any difference in price and GST, or everything you paid will be refunded in full, including Aerva’s service fee.</p>`);
   await require('./_alerts').alertHost(sql, o.host_id, `Aerva URGENT: your guest at ${o.property_name} reported a problem on arrival. Reply in Messages now.`);
   await logAudit(sql, { action: 'checkin_report_opened', success: true, actorType: 'guest', actorIdentifier: String(o.guest_id || ''), targetType: 'order', targetId: o.id,
     metadata: { reportId: report.id, reason, listingHidden: !!before, guestTicket: guestTicket && guestTicket.ref, hostTicket: hostTicket && hostTicket.ref } });
@@ -332,7 +332,7 @@ async function decideReport(sql, { reportId, upheld, outcome, note = '', adminLa
     await S.systemUpdate(sql, r.host_ticket_id, `Aerva has looked at this and is not upholding it. You keep this booking, the payout hold is lifted, and nothing is held against you. One thing on the listing itself is worth updating, so the photos and the description show the place as it is today: ${text}`, { resolve: true });
     // Guest side only: the thread belongs to the booking, and a host who
     // reads a line there knows exactly whose stay it came from.
-    await postThreadMessage(sql, r.order_id, 'system', 'Aerva has looked at the report made on arrival. The place is real and the booking stands, and Aerva has asked the host to put the listing right.', { audience: 'guest' });
+    await postThreadMessage(sql, r.order_id, 'system', 'Aerva has reviewed the report you made on arrival. The property matches the booking, so the booking stands. Thank you for letting us know.', { audience: 'guest' });
     await email(o.guest_email, `Your report about ${o.property_name}`,
       `<h2 style="font-family:Georgia,serif;">Aerva has looked at your report</h2>
        <p>The place is real and your booking stands, so nothing is refunded — but you were right that the listing does not match:</p>
@@ -384,7 +384,7 @@ async function decideReport(sql, { reportId, upheld, outcome, note = '', adminLa
   await S.systemUpdate(sql, r.guest_ticket_id, `Aerva has confirmed your report. ${nightsLeft ? 'We are finding you another place nearby for the rest of your stay; the options will appear in My Bookings shortly. You pay only the difference in price and GST.' : 'There are no nights left to move, so'} If none suits you, you can decline them and everything you paid is refunded in full, including Aerva’s service fee.`);
   await S.systemUpdate(sql, r.host_ticket_id, `Aerva has confirmed the guest’s report. You are not paid for this booking; anything already paid out for it is deducted from your later payouts.${r.reason === 'fake' ? ' The listing is blocked: only Aerva can unblock it, and its future bookings are reviewed by Aerva.' : ''}`, { resolve: true });
   await postThreadMessage(sql, r.order_id, 'system', `Aerva has confirmed the report made on arrival. The guest is offered another place or a full refund, and you are not paid for this booking.`, { audience: 'host' });
-  await postThreadMessage(sql, r.order_id, 'system', 'Aerva confirmed your report. You will be offered other places for the rest of your stay — you pay only the difference in price and GST — or everything you paid is refunded in full.', { audience: 'guest' });
+  await postThreadMessage(sql, r.order_id, 'system', 'Aerva has confirmed your report. You will be offered other properties for the rest of your stay, paying only any difference in price and GST, or you can have everything you paid refunded in full.', { audience: 'guest' });
   await email(o.guest_email, `Aerva confirmed your report — we are finding you another place`,
     `<h2 style="font-family:Georgia,serif;">Aerva confirmed your report</h2><p><strong>${esc(stayLine(o))}</strong></p>
      <p>We are finding you another place nearby for the rest of your stay. The options will appear in My Bookings shortly: you pay only the difference in price and GST, and if a place costs less the difference comes back to you as Aerva credit. If none suits you, decline them and everything you paid is refunded in full, including Aerva’s service fee.</p>
@@ -453,7 +453,7 @@ async function startListingReview(sql, { orderId, adminLabel = 'admin', note = '
     body: `Aerva could not confirm that ${stayLine(o)} exists as listed, so your stay there cannot go ahead.\n\nAerva will offer you other places nearby for the same nights — you pay only the difference in price and GST, and if a place costs less the difference comes back as Aerva credit. If none suits you, everything you paid is refunded in full, including Aerva’s service fee. You will see the options in My Bookings.` }) : null;
   if (t) await sql`UPDATE checkin_reports SET guest_ticket_id = ${t.id} WHERE id = ${r.id}`;
   await require('./_cancellations').postThreadMessage(sql, o.id, 'system', 'Aerva could not confirm this listing exists as listed, so this booking is moved to another place or refunded in full. You are not paid for it.', { audience: 'host' });
-  await require('./_cancellations').postThreadMessage(sql, o.id, 'system', 'This stay cannot go ahead as booked. Aerva will offer you other places for the same nights — you pay only the difference in price and GST — or refund everything you paid in full.', { audience: 'guest' });
+  await require('./_cancellations').postThreadMessage(sql, o.id, 'system', 'This stay cannot go ahead as booked. Aerva will offer you other properties for the same nights, paying only any difference in price and GST, or refund everything you paid in full.', { audience: 'guest' });
   await email(o.guest_email, `Your booking at ${o.property_name}: Aerva will move you or refund you`,
     `<h2 style="font-family:Georgia,serif;">Your stay cannot go ahead as booked</h2><p>Aerva could not confirm that <strong>${esc(o.property_name)}</strong> exists as listed. We will offer you other places for the same nights (you pay only the difference in price and GST), or refund everything you paid, including Aerva’s service fee.</p>
      <p><a href="https://aerva.in/index.html?view=my-bookings" style="color:#8a6c39;">Open My Bookings</a></p>`);

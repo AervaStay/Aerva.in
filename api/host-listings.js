@@ -2025,7 +2025,7 @@ module.exports = async (req, res) => {
       action: 'host_feedback', windowMinutes: 60, byActor: String(guestId), onlyFailures: false
     });
     if (recent >= 5) {
-      return res.status(429).json({ error: 'Thanks — we have your messages. Please give us a little time to come back to you before sending more.' });
+      return res.status(429).json({ error: 'Thank you, we have received your messages. Please allow us a little time to respond before sending more.' });
     }
 
     const who = await sql`
@@ -4919,6 +4919,10 @@ module.exports = async (req, res) => {
     // notice on the dashboard and as a warning on their earnings page —
     // an email alone is too easy to miss, and the consequence here is the
     // listing being taken down.
+    // Missing mandatory details are found here too, so a host hears about
+    // a new required field the first time they open the dashboard, and a
+    // fix made anywhere brings the listing back (owner, 16 Dec 2026).
+    await require('./_compliance').checkHostListings(sql, guest.host_id);
     const complianceNotices = await openFlagsForHost(sql, guest.host_id,
       (listingId) => `${SITE_BASE}/manage-listing.html?token=${createToken(listingId, 'manage-pricing', TWO_YEARS_MS)}`);
 

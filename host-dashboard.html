@@ -849,6 +849,15 @@
   .ht-cell em{ font-size:14.5px; color:#6b4f1d; }
   .ht-month-row{ font-size:15px; color:#3d342a; }
   .ht-head span{ color:#3d342a; }
+  #mustFixFirst{position:fixed; inset:0; z-index:9000; background:rgba(20,17,14,0.55); display:flex; align-items:center; justify-content:center; padding:20px;}
+  #mustFixFirst .mff-card{background:#fff; border-radius:18px; max-width:520px; width:100%; padding:26px 26px 20px; box-shadow:0 24px 60px rgba(0,0,0,0.25); max-height:86vh; overflow:auto;}
+  #mustFixFirst .mff-kicker{font-size:11px; letter-spacing:0.14em; text-transform:uppercase; color:#a3402f; margin:0 0 6px; font-weight:600;}
+  #mustFixFirst h2{font-family:'Bodoni Moda', serif; font-weight:400; font-size:24px; margin:0 0 10px; line-height:1.2;}
+  #mustFixFirst .mff-lead{font-family:'Bodoni Moda', serif; font-size:15px; line-height:1.55; color:#4a443c; margin:0 0 16px;}
+  #mustFixFirst .mff-item{display:flex; align-items:center; justify-content:space-between; gap:12px; border:1px solid #eadfcf; border-radius:12px; padding:12px 14px; margin-bottom:10px;}
+  #mustFixFirst .mff-item span{display:block; font-size:13px; color:#a3402f; margin-top:2px;}
+  #mustFixFirst .mff-go{flex:0 0 auto; background:#1c1a17; color:#f4eadc; text-decoration:none; padding:10px 16px; border-radius:999px; font-size:13px; letter-spacing:0.04em;}
+  #mustFixFirst .mff-later{background:none; border:0; color:#6e675d; text-decoration:underline; font-size:13px; cursor:pointer; margin-top:4px; padding:6px 0;}
 </style>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script src="aerva-places.js?v=2026-12-07c"></script>
@@ -859,7 +868,7 @@
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 <script src="aerva-privacy.js?v=2026-10-10a"></script>
 <script src="aerva-id-verify.js?v=2026-11-12a"></script>
-<script src="aerva-policies.js?v=2026-12-06a"></script>
+<script src="aerva-policies.js?v=2026-12-16a"></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w"></script>
 <script src="aerva-occasions.js?v=2026-11-23b"></script>
 <script src="aerva-arya-host.js?v=2026-11-25b"></script>
@@ -899,7 +908,7 @@
       <button type="button" class="profile-avatar-btn" id="hostProfileTrigger">
         <div class="profile-avatar-ring" id="profileAvatarRing">
           <div class="profile-avatar-circle" id="profileAvatarCircle">?</div>
-          <!-- Says the picture can be changed without having to be told. -->
+          <!-- Says the picture can be changed without having to be informed. -->
           <span class="avatar-camera" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M3 8.5h3.2l1.3-2h9l1.3 2H21v11H3z"/><circle cx="12" cy="13.5" r="3.4"/>
@@ -973,7 +982,7 @@
       <p class="feedback-intro" id="feedbackSentWhat"></p>
       <ul class="feedback-next">
         <li>A person at Aerva reads every message.</li>
-        <li>We come back to you on the email and number you gave us.</li>
+        <li>We will respond to you on the email address and phone number you gave us.</li>
         <li>Urgent? <a href="index.html?view=help&amp;new=1">Raise a request in the Resolution Center</a> and mention your reference.</li>
       </ul>
       <p class="feedback-ref" id="feedbackRef"></p>
@@ -981,7 +990,7 @@
     </div>
     <div class="feedback-card" id="feedbackForm">
       <h2 class="feedback-title">Tell us what needs looking at</h2>
-      <p class="feedback-intro">Something broken, confusing, or missing on the site? Send it here and we will come back to you. We read every one.</p>
+      <p class="feedback-intro">Is something broken, confusing or missing on the site? Send it here and we will respond. We read every message.</p>
 
       <div class="field">
         <label for="feedbackCategory">What is this about?</label>
@@ -3175,7 +3184,7 @@
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     list.innerHTML = notifItems.map(n => {
       const isUnread = !seen.includes('flag:' + n.id);
-      const due = (n.autoBlocked || n.listingStatus === 'blocked')
+      const due = n.mustFixFirst ? 'Immediate attention required' : (n.autoBlocked || n.listingStatus === 'blocked')
         ? 'Taken down — fix to restore'
         : (n.daysLeft < 0 ? 'Overdue — please fix' : n.daysLeft === 0 ? 'Due today' : n.daysLeft + ' day' + (n.daysLeft === 1 ? '' : 's') + ' left');
       // A link, not a button: it goes somewhere, so it should behave like
@@ -3244,6 +3253,7 @@
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
       .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     const dueText = (n) => {
+      if(n.mustFixFirst) return 'Immediate attention required';
       if(n.autoBlocked || n.listingStatus === 'blocked') return 'Taken down — fix to restore';
       if(n.daysLeft <= 0) return 'Due today';
       if(n.daysLeft === 1) return '1 day left';
@@ -3251,7 +3261,12 @@
     };
     box.style.display = 'block';
     box.innerHTML =
-      '<p class="notice-summary">' + notices.length + ' listing' + (notices.length === 1 ? '' : 's') + ' need' + (notices.length === 1 ? 's' : '') + ' your attention. A listing left unfixed after 15 days may be paused by Aerva until it is sorted.</p>'
+      (function(){
+        const nl = new Set(notices.map(n => n.listingId)).size;
+        const allHidden = notices.every(n => n.mustFixFirst);
+        return '<p class="notice-summary">' + nl + ' listing' + (nl === 1 ? '' : 's') + ' need' + (nl === 1 ? 's' : '') + ' your attention. '
+          + (allHidden ? 'Immediate attention required to submit the missing details.' : 'A listing left unfixed after 15 days may be paused by Aerva until it is sorted.') + '</p>';
+      })()
       + notices.map(n => {
           const urgent = n.autoBlocked || n.listingStatus === 'blocked' || n.daysLeft <= 3;
           return '<div class="notice-card' + (urgent ? ' notice-urgent' : '') + '">'
@@ -3261,6 +3276,31 @@
             + '<a class="notice-action" href="' + escapeNoticeUrl(n.manageLink) + '">Fix this now</a>'
             + '</div>';
         }).join('');
+  }
+
+  // MISSING MANDATORY DETAILS COME FIRST (owner, 16 Dec 2026): a listing
+  // missing a required detail is hidden from guests until it is added, and
+  // the host is informed the moment they open the dashboard — before anything
+  // else — with one button per listing straight to the fix. Shown on every
+  // visit while anything is missing; "Later" only closes it for now.
+  function showMustFixFirst(notices){
+    const must = (notices || []).filter(n => n.mustFixFirst);
+    let box = document.getElementById('mustFixFirst');
+    if(!must.length){ if(box) box.remove(); return; }
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    const byListing = {};
+    must.forEach(n => { (byListing[n.listingId] = byListing[n.listingId] || { name: n.propertyName, link: n.manageLink, items: [] }).items.push(n.label); });
+    const groups = Object.values(byListing);
+    if(!box){ box = document.createElement('div'); box.id = 'mustFixFirst'; document.body.appendChild(box); }
+    box.innerHTML = '<div class="mff-card" role="alertdialog" aria-modal="true" aria-labelledby="mffTitle">'
+      + '<p class="mff-kicker">Immediate attention required</p>'
+      + '<h2 id="mffTitle">' + (groups.length === 1 ? 'Submit the missing details for ' + esc(groups[0].name) : 'Submit the missing details for ' + groups.length + ' listings') + '</h2>'
+      + '<p class="mff-lead">A required detail is missing. Please submit it now. Bookings already made are not affected and stay on the terms they were made under.</p>'
+      + groups.map(g => '<div class="mff-item"><div><strong>' + esc(g.name) + '</strong><span>' + g.items.map(esc).join(' · ') + '</span></div>'
+          + '<a class="mff-go" href="' + escapeNoticeUrl(g.link) + '">Submit details</a></div>').join('')
+      + '<button type="button" class="mff-later" id="mffLater">Later</button></div>';
+    box.querySelector('#mffLater').addEventListener('click', () => box.remove());
+    const first = box.querySelector('.mff-go'); if(first) first.focus();
   }
 
   // Guest reviews of this host's homes, with any photos the guests added.
@@ -3329,6 +3369,7 @@
       const data = await res.json();
       renderComplianceNotices(data.complianceNotices || []);
       renderNotifications(data.complianceNotices || []);
+      showMustFixFirst(data.complianceNotices || []);
       if(data.hostBadge){
         const badgeEl = document.getElementById('hostBadge');
         badgeEl.textContent = data.hostBadge;
@@ -5544,7 +5585,7 @@
       const where = '<p style="font-size:14.5px; line-height:1.6; margin:8px 0;">' + esc(a.listing) + ' · ' + esc(a.arrival) + ' → ' + esc(a.departure) + ' · booking ' + esc(a.code) + ' · ' + esc(a.reason) + '</p>';
       if(a.info){
         box.innerHTML = '<strong style="font-size:16px;">For your information: Aerva is deciding a cancellation</strong>' + where
-          + '<p style="font-size:14px; line-height:1.6; margin:6px 0;">Your guest asked to cancel with proof of a natural disaster or a government order. Aerva checks the proof and decides; there is nothing for you to accept or decline. If Aerva approves, the guest’s payment becomes Aerva credit for the guest and there is no payout for this booking (it does not count as your cancellation). If not, the booking stands.</p>'
+          + '<p style="font-size:14px; line-height:1.6; margin:6px 0;">Your guest asked to cancel with proof of a natural disaster or a government order. Aerva checks the proof and decides; there is nothing for you to accept or decline. If Aerva approves it, the booking is cancelled and there is no payout for it (it does not count as your cancellation). If not, the booking stands.</p>'
           + '<div style="margin-top:10px;"><a class="ch-btn" href="index.html?view=messages" style="text-decoration:none;">Add information in Messages</a></div>';
         wrap.insertBefore(box, wrap.firstChild);
         return;

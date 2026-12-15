@@ -572,7 +572,7 @@
   function renderSent(ref, email){
     var html = '<div class="hc-sent">'
       + '<div class="privacy-eyebrow">Request received</div>'
-      + '<h1 class="policies-title">Thank you. We are on it.</h1>'
+      + '<h1 class="policies-title">Thank you. We are looking into it.</h1>'
       + '<p class="hc-ref">Your reference number <strong>' + esc(ref) + '</strong></p>'
       + '<p>' + (email ? 'A confirmation is on its way to ' + esc(email) + '. ' : '') + 'A member of our support team will reply within 48 hours, usually much sooner. We will email you whenever we reply.</p>'
       + '<div class="hc-actions">' + hlink('request=' + encodeURIComponent(ref), 'View your request', 'btn solid') + hlink('', 'Back to the Resolution Center', 'btn') + '</div>'

@@ -203,7 +203,7 @@ function windowLabel(arrivalStr) {
   const d = new Date(arrivalStr + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1);
   return '10 AM on ' + d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 }
-const LEAVING_EARLY = 'Leaving early: you won’t get anything back for the nights you don’t stay.';
+const LEAVING_EARLY = 'Leaving early: no refund is made for the nights you do not stay.';
 const CLOSED = 'This booking can no longer be changed. Once a stay has started, changes can be asked for until 10 AM on the day after check-in.';
 
 async function assertChangeable(sql, o, guestId, requestedAt = null) {
@@ -226,6 +226,12 @@ async function changeOptions(sql, orderId, guestId) {
     if (err.isUserFacing && err.message === CLOSED && o && o.kind === 'stay' && !o.transfer_change_id && T.transferOpen(o)) onlyTransfer = true;
     else throw err;
   }
+  // A cancellation request waiting: said the moment Change booking is
+  // opened, not after the guest has filled the form in (owner, 16 Dec 2026).
+  try {
+    const openCancel = await sql`SELECT 1 FROM cancellation_requests WHERE order_id = ${o.id} AND status = 'pending' LIMIT 1`;
+    if (openCancel.length) throw userError('You have asked to cancel this booking, so it cannot be changed until that request has been answered. Once it is accepted or declined, you can take the next step. We will update you as soon as it has been decided.', 409);
+  } catch (e) { if (e && e.status) throw e; }
   const open = (await sql`SELECT id, status, summary, difference FROM booking_changes WHERE order_id = ${o.id} AND status IN ('pending', 'awaiting_payment') LIMIT 1`)[0] || null;
   let amenities = [];
   if (o.kind === 'stay') {
@@ -233,6 +239,8 @@ async function changeOptions(sql, orderId, guestId) {
   }
   return {
     orderId: o.id, kind: o.kind, listing: o.property_name, started: o.started, today: o.todayStr,
+    // For the availability calendar on the change form (16 Dec 2026).
+    listingId: o.kind === 'pair' ? (o.hosting_listing_id || o.listing_id) : o.listing_id, roomId: o.kind === 'stay' ? (o.room_id || null) : null,
     // During the stay: changes can be asked for until then.
     windowEndsAt: o.started ? new Date(stayWindowEndMs(o.arrivalStr, o.timezone)).toISOString() : null,
     windowEndsLabel: o.started ? windowLabel(o.arrivalStr) : null,
@@ -387,7 +395,7 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
   if (removed) parts.push(`Removed ${removed} add-on${removed === 1 ? '' : 's'}`);
   if (q.freeCancelExtra > 0 && parts.length) parts.push(`Free cancellation for the added night${Math.max(0, q.nights - Number(o.nights)) === 1 ? '' : 's'}: ${inr(q.freeCancelExtra)} + GST`);
   return { booking: o, kind: 'stay', input: { arrival, departure, adults, children, infants: Math.max(0, Math.floor(Number(input.infants) || 0)), pets: s.pets, petTypes: s.petTypes, amenityIds },
-           quote: Object.assign({ kind: 'stay' }, q), oldTotal: o.totalNow, newTotal, difference: newTotal - o.totalNow, summary: parts.join('; ') + (leavingEarly && parts.length ? '; leaving early — nothing back for the nights not stayed' : ''),
+           quote: Object.assign({ kind: 'stay' }, q), oldTotal: o.totalNow, newTotal, difference: newTotal - o.totalNow, summary: parts.join('; ') + (leavingEarly && parts.length ? '; leaving early (no refund for the nights not stayed)' : ''),
            leavingEarly,
            couponNotReturned: await couponShareOfCut(sql, o, Object.assign({ kind: 'stay' }, q), Math.max(0, o.totalNow - newTotal), [o.id]) };
 }
@@ -403,7 +411,7 @@ async function requestChange(sql, { orderId, guestId, input }) {
   // One request at a time (owner, 11 Nov 2026): not while a cancellation request is waiting.
   try {
     const openCancel = await sql`SELECT 1 FROM cancellation_requests WHERE order_id = ${qc.booking.id} AND status = 'pending' LIMIT 1`;
-    if (openCancel.length) throw userError('You have asked to cancel this booking. It cannot be changed while that request is waiting.', 409);
+    if (openCancel.length) throw userError('You have asked to cancel this booking, so it cannot be changed until that request has been answered.', 409);
   } catch (e) { if (e && e.status) throw e; }
   let row;
   try {
@@ -620,7 +628,7 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
     metadata: { changeId: change.id, difference: change.difference, refundedInr, couponBack, couponNotReturned: couponLostPart, refundFailed, paymentId, summary: change.summary, leavingEarly: !!q.keepPaid } });
   const couponLost = couponLostPart + Math.max(0, couponBack - (back.credit || 0));
   const money = change.difference > 0 ? `Paid: ${inr(change.difference)}.`
-    : q.keepPaid ? 'Leaving early: nothing is refunded for the nights not stayed, and the host is paid for the original dates.'
+    : q.keepPaid ? 'Leaving early: no refund is made for the nights not stayed.'
     : change.difference < 0 ? `Refund: ${inr(refundedInr)}${back.credit ? ` plus ${inr(back.credit)} back on your Aerva credit` : ''}${couponLost > 0 ? ` (the ${inr(couponLost)} paid by coupon is not returned)` : ''}.${refundFailed ? ' The refund is delayed; Aerva is sending it and will follow up.' : ''}` : '';
   await postThreadMessage(sql, o.id, 'host', `Booking changed. ${change.summary}. ${money}`.trim());
   const host = (await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0];
