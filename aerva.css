@@ -5578,3 +5578,22 @@ body.bookings-closed #listingBookingAction, body.bookings-closed #resortBookingA
 /* While the phone search sheet is open, its panels sit above it. */
 html.sb-sheet-lock .calendar-dropdown, html.sb-sheet-lock .guests-dropdown, html.sb-sheet-lock .more-filters-dropdown{ z-index:1100 !important; }
 html.sb-sheet-lock .calendar-dropdown-backdrop.open{ z-index:1050 !important; }
+/* Panels are solid and the page behind them steps back (owner, 16 Dec
+   2026: "the drop down should be opaque and hide objects behind it. It
+   shouldn't overlap"). A light scrim covers the page; the search bar and
+   its open panel stay above it. Clicking the scrim closes the panel. */
+.calendar-dropdown, .guests-dropdown, .more-filters-dropdown, .place-suggestions{
+  background:#fff !important; opacity:1 !important; backdrop-filter:none !important; -webkit-backdrop-filter:none !important;
+}
+.calendar-dropdown.open, .guests-dropdown.open, .more-filters-dropdown.open{ z-index:320 !important; }
+#searchScrim{ display:none; position:fixed; inset:0; z-index:300; background:rgba(28,26,23,0.32); }
+html.search-panel-open #searchScrim, html.search-where-open #searchScrim{ display:block; }
+html.search-panel-open #filterBgWrap, html.search-where-open #filterBgWrap,
+html.search-panel-open .pin-search, html.search-where-open .pin-search{ z-index:310 !important; }
+.place-suggestions{ z-index:315 !important; box-shadow:0 2px 6px rgba(20,17,14,0.06), 0 24px 60px rgba(20,17,14,0.22) !important; border-radius:16px; border:1px solid #ece4d8 !important; }
+/* the old per-panel shades are not needed with the scrim */
+@media (min-width:641px){ .calendar-dropdown-backdrop.open{ display:none !important; } }
+html.sb-sheet-lock #searchScrim{ display:none !important; }
+/* While a panel is open the chips under the bar step back too, so nothing peeks out beside the panel. */
+@media (min-width:641px){ html.search-panel-open #searchBar .filter-bar, html.search-where-open #searchBar .filter-bar{ visibility:hidden; } }
+.price-range-note{ font-size:12px; color:#8a5a2b; margin:6px 0 0; }
