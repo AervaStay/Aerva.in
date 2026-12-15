@@ -5995,7 +5995,9 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   }
   function cardCatchHtml(listing){
     const c = cardCatchOf(listing);
-    return c ? `<p class="suite-catch">${escapeMessageHtml(c)}</p>` : '';
+    // A home with no catch line keeps the room for one, so the price,
+    // the badges and Compare line up across a row (owner, 15 Dec 2026).
+    return c ? `<p class="suite-catch">${escapeMessageHtml(c)}</p>` : '<p class="suite-catch is-empty" aria-hidden="true"></p>';
   }
   function listingStandingHtml(listing, opts){
     const n = Number(listing.review_count) || 0;
@@ -6626,12 +6628,17 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const below = document.getElementById('belowHero');
     const covered = (el, by) => !!(below && el && getComputedStyle(hero).position === 'sticky' && below.getBoundingClientRect().top < el.getBoundingClientRect().bottom - by);
     const update = () => {
+      // On a computer the search never scrolls above the header: it stays
+      // put with the photos and the results slide up over it. There,
+      // "past" means covered (found 15 Dec 2026: the pinned bar never came
+      // and the search was simply hidden under the results).
+      const sticky = getComputedStyle(hero).position === 'sticky';
       const barSeen = barOn && !covered(bar, 40);
       const heroSeen = heroOn && !covered(hero, hero.getBoundingClientRect().height * 0.85);
       // Only once the search has been scrolled PAST (above the screen), not
       // while it is still further down the page: the long weekends now sit
       // above it (owner, 8 Dec 2026).
-      const barAbove = bar.getBoundingClientRect().top < headerBottom();
+      const barAbove = sticky ? covered(bar, 40) : bar.getBoundingClientRect().top < headerBottom();
       const show = !barSeen && barAbove && aervaOnListingsView() && !document.body.classList.contains('cmp-open');
       if(show){ fill(); pin.style.top = headerBottom() + 'px'; }
       pin.hidden = !show;
@@ -9692,7 +9699,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const days = new Date(y, m + 1, 0).getDate();
       const lead = (first.getDay() + 6) % 7; // Monday first
       let cells = '';
-      for(let i = 0; i < lead; i++) cells += '<span></span>';
+      for(let i = 0; i < lead; i++) cells += '<span class="ap-day ap-blank" aria-hidden="true">&nbsp;</span>';
       for(let dd = 1; dd <= days; dd++){
         const iso = toLocalDateStr(new Date(y, m, dd));
         const past = iso < minIso, busy = taken.has(iso);
@@ -9704,6 +9711,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         const enabled = !past && (!busy || canEnd);
         cells += `<button type="button" class="ap-day${past ? ' is-past' : busy ? ' is-taken' : ' is-free'}${wanted ? ' is-wanted' : ''}${isStart ? ' is-start' : ''}${isEnd ? ' is-end' : ''}${inSel ? ' is-in' : ''}${canEnd && busy ? ' is-checkout' : ''}" data-iso="${iso}"${enabled ? '' : ' disabled'} aria-label="${fmt(iso)}${busy ? ', booked' : ''}">${dd}</button>`;
       }
+      // Always six weeks, so the popup keeps one height and the arrows stay put (owner, 15 Dec 2026).
+      for(let i = lead + days; i < 42; i++) cells += '<span class="ap-day ap-blank" aria-hidden="true">&nbsp;</span>';
       return `<div class="ap-month"><div class="ap-mname">${first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</div><div class="ap-grid"><b>M</b><b>T</b><b>W</b><b>T</b><b>F</b><b>S</b><b>S</b>${cells}</div></div>`;
     };
     const draw = () => {
@@ -15682,6 +15691,8 @@ function aervaAmenityGridHtml(list, opts = {}){
         else if(lgArrival && lgDeparture && iso > lgArrival && iso < lgDeparture) classes += ' in-range';
         cellsHtml += `<div class="${classes}" data-lg-date="${iso}"${isDisabled ? ` aria-disabled="true" title="${isPast ? 'In the past' : 'Already booked'}"` : ''}>${day}</div>`;
       }
+      // Always six weeks, so the calendar keeps one height from month to month (owner, 15 Dec 2026).
+      for(let i = startWeekday + daysInMonth; i < 42; i++) cellsHtml += '<div class="calendar-day empty"></div>';
 
       container.innerHTML = `
         <div class="calendar-month-panel lg-cal" style="padding:0;">
@@ -16569,6 +16580,8 @@ function aervaAmenityGridHtml(list, opts = {}){
         else if(resortArrival && resortDeparture && iso > resortArrival && iso < resortDeparture) classes += ' in-range';
         cellsHtml += `<div class="${classes}" data-resort-date="${iso}">${day}</div>`;
       }
+      // Always six weeks, so the calendar keeps one height from month to month (owner, 15 Dec 2026).
+      for(let i = startWeekday + daysInMonth; i < 42; i++) cellsHtml += '<div class="calendar-day empty"></div>';
       const rangeNoteHtml = resortArrival && resortDeparture
         ? `<p style="font-size:12px; margin-top:10px;"><strong>${new Date(resortArrival + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })} – ${new Date(resortDeparture + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}</strong></p>`
         : resortArrival
@@ -17197,6 +17210,8 @@ function aervaAmenityGridHtml(list, opts = {}){
         else if(expStart && days > 1 && iso > expStart && iso < endIso) classes += ' in-range';
         cellsHtml += `<div class="${classes}" data-exp-date="${iso}">${day}</div>`;
       }
+      // Always six weeks, so the calendar keeps one height from month to month (owner, 15 Dec 2026).
+      for(let i = startWeekday + daysInMonth; i < 42; i++) cellsHtml += '<div class="calendar-day empty"></div>';
 
       const fmtDay = (iso, withYear) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', withYear ? { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric' });
       const noteHtml = expStart
@@ -19198,6 +19213,8 @@ function aervaAmenityGridHtml(list, opts = {}){
 
       html += `<div class="${classes}" data-date="${iso}">${day}</div>`;
     }
+    // Always six weeks, so the calendar keeps one height from month to month (owner, 15 Dec 2026).
+    for(let i = startWeekday + daysInMonth; i < 42; i++) html += '<div class="calendar-day empty"></div>';
 
     gridEl.innerHTML = html;
 
