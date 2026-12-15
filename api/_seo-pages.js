@@ -219,6 +219,7 @@ const pctTxt = (n) => (Math.round(Number(n) * 10) / 10).toString().replace(/\.0$
 const SUPPORT_LINE = 'Aerva’s support team is on hand every day from 9 AM to 11 PM (India time) to protect guests and hosts.';
 function aboutPage(listings, slugs, reviews, fees) {
   const base = siteBase(), canonical = base + '/about';
+  const L = require('./_legal').LEGAL, GSTIN = require('./_legal').gstin();
   const rated = listings.filter(l => Number(l.review_count) > 0 && Number(l.rating) > 0);
   const totalReviews = rated.reduce((n, l) => n + Number(l.review_count), 0);
   const avg = totalReviews ? rated.reduce((n, l) => n + Number(l.rating) * Number(l.review_count), 0) / totalReviews : null;
@@ -311,6 +312,16 @@ ${totalReviews ? `<p class="sub"><span class="star">★</span> ${avg.toFixed(1)}
 ${quotes.length ? `<h2>What guests say</h2>${quotes.slice(0, 8).map(({ l, r }) => `<div class="rev"><b>${esc(r.name || 'Guest')}</b>${r.score ? ` · <span class="star">★</span> ${Number(r.score).toFixed(1)}` : ''} · stayed at <a href="${esc('/stays/' + slugs.byId.get(l.id))}">${esc(l.property_name)}</a>${l.city ? ', ' + esc(l.city) : ''}${monthName(r.month) ? ' · ' + esc(monthName(r.month)) : ''}<p>${esc(String(r.comment).slice(0, 400))}</p></div>`).join('')}` : ''}
 
 ${faqHtml(qa)}
+<h2>Who runs Aerva</h2>
+<p class="intro">Aerva Stays is operated by <b>${esc(L.name)}</b>, a limited liability partnership registered in India under the Limited Liability Partnership Act, 2008.</p>
+<div class="faq"><details open><summary>Company details</summary><p>
+LLP identification number (LLPIN): ${esc(L.llpin)}<br>
+Incorporated: 14 December 2026, Ministry of Corporate Affairs<br>
+PAN: ${esc(L.pan)}<br>
+${GSTIN ? `GSTIN: ${esc(GSTIN)}<br>` : 'GSTIN: applied for<br>'}
+Registered office: ${esc(L.officeShown)}<br>
+Email: <a href="mailto:${esc(L.email)}">${esc(L.email)}</a></p></details></div>
+
 <p style="margin-top:28px"><a class="btn" style="display:inline-block" href="/index.html">Find a stay</a></p>`;
   const about = { '@context': 'https://schema.org', '@type': 'AboutPage', '@id': canonical, url: canonical, name: 'About Aerva Stays', description, about: { '@id': base + '/#org' } };
   // Each home carries its own rating, as on its own page; no rating is
