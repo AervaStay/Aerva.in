@@ -1352,11 +1352,15 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       // 'locality' exists and wasn't already used as the City above (i.e.
       // a district was found instead), that locality IS effectively the
       // area — e.g. district "Pune" + locality "Koregaon Park".
+      // Villages and rural homes often have none of those: then the tehsil
+      // or a smaller division (owner, 16 Dec 2026: a Himachal village left
+      // Area blank and the home was hidden for a missing area).
+      const notCity = (c) => (c && (!cityComponent || c.long_name !== cityComponent.long_name)) ? c : null;
       const areaComponent = findAddressComponent(['sublocality_level_1', 'sublocality', 'neighborhood'])
-        || (() => {
-          const locality = findAddressComponent(['locality']);
-          return (locality && cityComponent && locality.long_name !== cityComponent.long_name) ? locality : null;
-        })();
+        || notCity(findAddressComponent(['locality']))
+        || notCity(findAddressComponent(['administrative_area_level_4']))
+        || notCity(findAddressComponent(['administrative_area_level_3']))
+        || notCity(findAddressComponent(['postal_town']));
       const areaName = latinNameFor(areaComponent);
       if(areaName){
         document.getElementById('listArea').value = areaName;
@@ -6046,9 +6050,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
     const list = aervaLayouts(l);
     if(!list.length) return '';
     const cur = LG_LAYOUT[l.id] || 'whole';
-    const whole = { key: 'whole', label: `Whole home${Number(l.bedrooms) ? ' · ' + Number(l.bedrooms) + ' bedrooms' : ''}`, maxGuests: aervaParseMaxGuests(l.max_guests), rate: Number(l.nightly_rate) };
+    // Owner, 16 Dec 2026: the guest can choose to keep it private by
+    // booking the full property, so the whole home says so in their words.
+    const whole = { key: 'whole', label: `Whole home, all to myself${Number(l.bedrooms) ? ' · ' + Number(l.bedrooms) + ' bedrooms' : ''}`, maxGuests: aervaParseMaxGuests(l.max_guests), rate: Number(l.nightly_rate) };
     const opts = list.map(x => Object.assign({}, x, { note: `Up to ${x.maxGuests} guest${x.maxGuests === 1 ? '' : 's'} · ${Number(l.bedrooms) - x.bedrooms === 1 ? 'the other bedroom stays' : 'the other bedrooms stay'} locked` }))
-      .concat([Object.assign(whole, { note: whole.maxGuests ? `Up to ${whole.maxGuests} guests` : 'The whole home' })]);
+      .concat([Object.assign(whole, { note: `Every room open to you${whole.maxGuests ? ` · up to ${whole.maxGuests} guests` : ''}` })]);
     return `<div class="layout-pick" data-layout-for="${Number(l.id)}">
       <div class="layout-pick-title">How much of the home</div>
       <div class="layout-opts" role="radiogroup" aria-label="How much of the home">${opts.map(o => `
@@ -6056,6 +6062,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           <span><b>${escapeMessageHtml(o.label)}</b><small>${escapeMessageHtml(o.note)}</small></span>
           <span class="layout-price">${o.rate ? guestPrice(gRate(l, o.rate)) : ''}<small>a night</small></span>
         </button>`).join('')}</div>
+      <p class="layout-private">Whatever you choose, no other guest stays here on your dates.</p>
       <p class="layout-warn" hidden></p>
     </div>`;
   }
@@ -7798,6 +7805,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       openGuide();
     });
     document.body.appendChild(b);
+    try{ window.aervaAryaFabMount && window.aervaAryaFabMount(); }catch(e){}
   }
   function drawGuide(){
     const s = document.getElementById('guideSheet'); if(!s) return;
@@ -8606,6 +8614,58 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // built from the facts; each home opens with the dates and guests, at
   // its booking box. While a question is open her places stop moving on;
   // after two quiet minutes, or "Back to places", they carry on.
+  // ---- "Ask Arya" button, beside Ollie (owner, 16 Dec 2026, option B:
+  // "where is Arya on main page if user wants to ask something") ----
+  // On every view of the site. Opens a small panel: ask for a home (the same
+  // answers as the box under her card, get-listings ?aryaFind=), or go to
+  // Arya in Messages for a booking, a policy or a problem. Ollie keeps his
+  // own button and facts.
+  function aryaFabMount(){
+    if(document.getElementById('aryaFab')) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'aryaFab'; b.className = 'arya-fab';
+    b.setAttribute('aria-label', 'Ask Arya'); b.setAttribute('aria-expanded', 'false');
+    b.innerHTML = '<span class="arya-fab-face" aria-hidden="true"></span><span>Ask Arya</span>';
+    const panel = document.createElement('div');
+    panel.id = 'aryaFabPanel'; panel.className = 'arya-fab-panel'; panel.hidden = true;
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Ask Arya');
+    panel.innerHTML = `<div class="arya-fab-head"><span class="arya-fab-face is-big" aria-hidden="true"></span>
+        <div><strong>Arya</strong><small>Tell me where, when and how many of you, and I will find homes that are free.</small></div>
+        <button type="button" class="arya-fab-x" aria-label="Close">×</button></div>
+      <form class="arya-ask-form" autocomplete="off">
+        <label class="sr-only" for="aryaFabInput">Ask Arya for a home</label>
+        <input id="aryaFabInput" type="text" maxlength="300" placeholder="2 bedrooms in Pune next weekend for 4">
+        <button type="submit">Ask</button></form>
+      <div class="arya-ask-out" aria-live="polite"></div>
+      <a class="arya-fab-help" href="index.html?openSupport=1">A booking, a payment or a policy? Ask me in Messages</a>`;
+    document.body.appendChild(panel); document.body.appendChild(b);
+    const face = () => { try{ const svg = FOX_SVG(30); document.querySelectorAll('.arya-fab-face').forEach(x => { if(!x.firstChild) x.innerHTML = svg; }); }catch(e){} };
+    setTimeout(face, 0);
+    const out = panel.querySelector('.arya-ask-out'), input = panel.querySelector('input'), form = panel.querySelector('form');
+    const open = (on) => { panel.hidden = !on; b.setAttribute('aria-expanded', String(on)); b.classList.toggle('is-open', on); if(on){ face(); setTimeout(() => input.focus(), 50); } };
+    b.addEventListener('click', () => open(panel.hidden));
+    panel.querySelector('.arya-fab-x').addEventListener('click', () => { open(false); b.focus(); });
+    document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && !panel.hidden){ open(false); b.focus(); } });
+    // Signed in: Messages opens right here, on Arya.
+    panel.querySelector('.arya-fab-help').addEventListener('click', (e) => {
+      if(guestAuthToken() && window.aervaOpenSupportChat){ e.preventDefault(); open(false); try{ window.aervaOpenSupportChat(); }catch(err){ location.href = 'index.html?openSupport=1'; } }
+    });
+    let busy = false;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = input.value.trim(); if(!q || busy) return;
+      busy = true; out.innerHTML = '<p class="arya-ask-say is-busy">Arya is looking…</p>';
+      try{
+        const res = await fetch(SUITES_API_BASE + '/api/get-listings?aryaFind=' + encodeURIComponent(q));
+        const d = await res.json().catch(() => ({}));
+        out.innerHTML = `<p class="arya-ask-say">${escapeMessageHtml(d.reply || d.error || 'I cannot search right now. Please use the search bar above.')}</p>`
+          + (Array.isArray(d.homes) && d.homes.length && window.aervaAryaHomesHtml ? window.aervaAryaHomesHtml(d.homes) : '');
+      }catch(err){
+        out.innerHTML = '<p class="arya-ask-say">I cannot search right now. Please use the search bar above.</p>';
+      }finally{ busy = false; }
+    });
+  }
+  window.aervaAryaFabMount = aryaFabMount;
   function aryaAskMount(r){
     if(r.querySelector('.arya-ask')) return;
     const box = document.createElement('div');
@@ -12347,7 +12407,11 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   }
   // The open conversation updates by itself (every 8 seconds), so a reply
   // appears without reopening it, with the message sound.
-  let aervaThreadLast = null, aervaThreadBusy = false;
+  let aervaThreadLast = null, aervaThreadBusy = false, aervaThreadCards = null;
+  // What the cards at the top of a conversation show, to notice a change.
+  function aervaCardsKey(convId, data){
+    return convId + ':' + JSON.stringify([data.cancellation || null, data.change || null, data.dispute || null, data.booking || null, data.reviewPrompt || null, !!data.messagingClosed, !!data.photosAllowed]);
+  }
   async function aervaRefreshOpenThread(){
     const ov = document.getElementById('inboxOverlay');
     if(aervaThreadBusy || document.hidden || !ov || !ov.classList.contains('open') || !inboxCurrentConversationId) { aervaThreadLast = null; return; }
@@ -12361,6 +12425,21 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const msgs = data.messages || [];
       const last = msgs.length ? msgs[msgs.length - 1] : null;
       const key = convId + ':' + (last ? last.id : 0) + ':' + msgs.length;
+      // The cards at the top move with the thread too (owner, 16 Dec 2026:
+      // Aerva rejected a cancellation request, and the host still saw it
+      // waiting until they refreshed): a decision, a change or a dispute
+      // shows within seconds, without reopening the conversation.
+      const cardsKey = aervaCardsKey(convId, data);
+      if(aervaThreadCards !== null && aervaThreadCards.startsWith(convId + ':') && cardsKey !== aervaThreadCards){
+        showReviewPrompt('inboxReviewPrompt', data.reviewPrompt);
+        showBookingDetails('inboxReviewPrompt', data.booking);
+        showCancellationCard('inboxReviewPrompt', data.cancellation, () => refreshInboxMessages());
+        showChangeCard('inboxReviewPrompt', data.change, () => refreshInboxMessages());
+        showDisputeCard('inboxReviewPrompt', data.dispute, () => refreshInboxMessages());
+        if(inboxPicker) inboxPicker.setAllowed(!!data.photosAllowed);
+        setChatClosed(document.getElementById('inboxChatInput'), !!data.messagingClosed);
+      }
+      aervaThreadCards = cardsKey;
       if(aervaThreadLast === null || !aervaThreadLast.startsWith(convId + ':')){ aervaThreadLast = key; return; }
       if(key !== aervaThreadLast){
         const box = document.getElementById('inboxMessages');
@@ -13722,6 +13801,8 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       showCancellationCard('inboxReviewPrompt', data.cancellation, () => refreshInboxMessages());
       showChangeCard('inboxReviewPrompt', data.change, () => refreshInboxMessages());
       showDisputeCard('inboxReviewPrompt', data.dispute, () => refreshInboxMessages());
+      // The live refresh compares against what is on screen now.
+      try{ aervaThreadCards = aervaCardsKey(inboxCurrentConversationId, data); }catch(e){}
       if(!inboxPicker){ const box = document.getElementById('inboxChatInput'); inboxPicker = box ? makeChatPhotoPicker(box, box.parentNode) : null; }
       if(inboxPicker) inboxPicker.setAllowed(!!data.photosAllowed);
       setChatClosed(document.getElementById('inboxChatInput'), !!data.messagingClosed);
