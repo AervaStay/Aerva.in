@@ -43,7 +43,7 @@ function places(listings) {
     const pts = c.homes.filter(h => h.latitude && h.longitude);
     const lat = pts.length ? pts.reduce((a, h) => a + Number(h.latitude), 0) / pts.length : null;
     const lng = pts.length ? pts.reduce((a, h) => a + Number(h.longitude), 0) / pts.length : null;
-    const prices = c.homes.map(h => Number(h.nightly_rate)).filter(n => n > 0);
+    const prices = c.homes.map(h => S.guestNightly(h)).filter(n => n > 0);
     return { ...c, lat, lng, from: prices.length ? Math.min(...prices) : null, to: prices.length ? Math.max(...prices) : null };
   }).filter(p => p.lat != null);
 }
@@ -73,7 +73,7 @@ function getawaysPage(originSlug, listings, slugs) {
   if (!list.length) return null;
   const canonical = base + getawaysPath(origin.name);
   const homesN = list.reduce((a, p) => a + p.homes.length, 0);
-  const prices = list.flatMap(p => p.homes.map(h => Number(h.nightly_rate)).filter(n => n > 0));
+  const prices = list.flatMap(p => p.homes.map(h => S.guestNightly(h)).filter(n => n > 0));
   const from = prices.length ? Math.min(...prices) : null;
   const bands = [['Under 2 hours away', 0, 120], ['2 to 4 hours away', 121, 240], ['4 to 6 hours away', 241, MAX_MIN]]
     .map(([t, a, b]) => [t, list.filter(p => p.min >= a && p.min <= b)]).filter(([, l]) => l.length);
@@ -337,7 +337,7 @@ Email: <a href="mailto:${esc(L.email)}">${esc(L.email)}</a></p></details></div>
 function sitemapUrls(listings) {
   const base = siteBase();
   return [{ loc: base + '/getaways-from/', priority: '0.8' }, ...originsWithPages(listings).map(o => ({ loc: base + getawaysPath(o.name), priority: '0.8' })),
-    { loc: base + '/long-weekends', priority: '0.7' }, { loc: base + '/about', priority: '0.6' }, { loc: base + '/did-you-know', priority: '0.5' }];
+    { loc: base + '/long-weekends', priority: '0.7' }, { loc: base + '/about', priority: '0.6' }, { loc: base + '/index.html?view=policies', priority: '0.4' }, { loc: base + '/index.html?view=help', priority: '0.4' }, { loc: base + '/did-you-know', priority: '0.5' }];
 }
 
 module.exports = { aboutPage, ORIGINS, getawaysPage, getawaysIndex, longWeekendsPage, longWeekends, factsPage, sitemapUrls, originsWithPages, getawaysFrom };

@@ -2,7 +2,7 @@
 // (My Collection, Status, My Earnings, Manage Listing, Log In).
 //
 // Same options as index.html's header, so moving between pages never
-// changes what is at the top: logo, Today (hosts), Suites, Aerva
+// changes what is at the top: logo, Today (hosts), Stays, Aerva
 // Experience, Host With Aerva, currency, messages, notifications and the
 // account menu. Links that belong to index.html go there (?view=…), since
 // that is where those views live.
@@ -56,7 +56,7 @@
         '</a>' +
         '<nav class="ah-cats" aria-label="Browse">' +
           '<a href="index.html?view=today" class="ah-cat" id="ahToday" hidden>' + ICONS.today + 'Today</a>' +
-          '<a href="index.html?view=suites" class="ah-cat">' + ICONS.suites + 'Suites</a>' +
+          '<a href="index.html?view=suites" class="ah-cat">' + ICONS.suites + 'Stays</a>' +
           '<a href="index.html?view=experiences" class="ah-cat">' + ICONS.experience + 'Aerva Experience</a>' +
           // The same as index.html (owner, 24 Nov 2026): a guest's My
           // Bookings, a host's Manage Collection, and Manage → Bookings /

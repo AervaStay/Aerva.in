@@ -868,7 +868,7 @@
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 <script src="aerva-privacy.js?v=2026-10-10a"></script>
 <script src="aerva-id-verify.js?v=2026-11-12a"></script>
-<script src="aerva-policies.js?v=2026-12-16a"></script>
+<script src="aerva-policies.js?v=2026-12-17c"></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w"></script>
 <script src="aerva-occasions.js?v=2026-11-23b"></script>
 <script src="aerva-arya-host.js?v=2026-11-25b"></script>
@@ -2079,6 +2079,7 @@
         </div>
         <div class="card-actions" style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
           ${actionLink}
+          ${item.status === 'approved' && !isResort ? `<button type="button" class="manage-link card-action-btn" onclick="event.stopPropagation(); openPriceCheck(${itemId}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">Price check</button>` : ''}
           ${calLink}
           ${cloneLink}
           ${ownerActions}
@@ -3646,6 +3647,13 @@
           <div class="settings-row-value">${fmt(booking.free_cancel_fee)}<small style="display:block; font-size:12px; opacity:0.65; margin-top:2px;">The guest may cancel for a full refund until 48 hours before check-in. The add-on is yours (less Aerva’s commission) even if they cancel; it is in your payout.</small></div>
         </div>
       </div>` : ''}
+      ${booking.commission_amount !== undefined && booking.commission_amount !== null ? `
+      <div class="settings-row">
+        <div class="settings-row-main">
+          <div class="settings-row-label" style="font-size:14px;">Aerva’s commission${Number(booking.commission_rate) > 0 ? ` (${escH(String(Math.round(Number(booking.commission_rate) * 100) / 100))}%)` : ''}</div>
+          <div class="settings-row-value">− ${fmt(booking.commission_amount)}</div>
+        </div>
+      </div>` : ''}
       <div class="settings-row">
         <div class="settings-row-main">
           <div class="settings-row-label" style="font-size:14px;">Your Payout</div>
@@ -3748,6 +3756,10 @@
     else if(manageHref) acts.push(link(st === 'approved' && !isResort ? '' : 'is-dark', 'edit', isResort ? 'Manage rooms &amp; details' : 'Photos &amp; details', manageHref));
     // Better photos in one tap (owner, 24 Nov 2026): straight to Photos, with tips.
     if(!isExp && ['approved', 'deactivated'].includes(st) && manageHref && !isResort) acts.push(link('', 'cam', 'Add better photos', manageHref + '#photos'));
+    // Arya's plan when bookings are not coming (16 Dec 2026, design A).
+    if(!isExp && st === 'approved' && !isResort) acts.push(`<button type="button" class="mg-btn is-dark" onclick="openCoach(${Number(id)}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.play}Get more bookings</button>`);
+    // Price check: similar homes, guest demand, how offers did (16 Dec 2026).
+    if(!isExp && st === 'approved' && !isResort) acts.push(`<button type="button" class="mg-btn is-gold" onclick="openPriceCheck(${Number(id)}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.eye}Price check</button>`);
     if(!isExp && st === 'approved' && manageHref) acts.push(btn('', 'cal', 'Copy calendar link', `data-mg="cal" data-id="${id}" title="Paste it into another site's Import calendar"`));
     if(!isExp) acts.push(btn('', 'clone', 'Clone', `data-mg="clone" data-id="${id}"`));
     if(owner && st === 'approved') acts.push(btn('is-amber', 'pause', 'Deactivate', `data-mg="deactivate" data-id="${id}"`));
@@ -5815,6 +5827,162 @@
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load); else load();
 })();
 </script>
-<script src="aerva-header.js?v=2026-11-25d" defer></script>
+<script src="aerva-header.js?v=2026-12-16a" defer></script>
+
+<!-- Price check (owner, 16 Dec 2026; design Option B): similar homes on Aerva,
+     what guests search for, and how offers did. api/_price-check.js. -->
+<style>
+.pc-overlay{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:3000;display:flex;align-items:flex-start;justify-content:center;padding:28px 14px;overflow:auto}
+.pc-panel{background:#fff;color:#1c1a17;border-radius:18px;max-width:640px;width:100%;padding:22px 22px 18px;box-shadow:0 20px 60px rgba(0,0,0,.25);position:relative}
+.pc-panel h2{margin:0 0 2px;font-family:'Bodoni Moda','Bodoni 72',Didot,Georgia,serif;font-weight:400;font-size:25px}
+.pc-panel h3{margin:22px 0 6px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#8a6c39}
+.pc-m{font-size:13px;color:#6e675d;margin:0 0 12px;line-height:1.5}
+.pc-x{position:absolute;top:14px;right:14px;width:38px;height:38px;border-radius:50%;border:0;background:#f4ead7;cursor:pointer;font-size:15px}
+.pc-panel table{width:100%;border-collapse:collapse;font-size:14px}
+.pc-panel th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8a7f6c;text-align:left;padding:7px 4px;border-bottom:1px solid #eee4d4;font-weight:600}
+.pc-panel td{padding:9px 4px;border-bottom:1px solid #f4eee4}
+.pc-week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:10px}
+.pc-week div{border-radius:9px;padding:7px 2px;font-size:11.5px;text-align:center;background:#f7f1e6}
+.pc-week div.hi{background:#f1d3c9}.pc-week div.lo{background:#d9e7d6}
+.pc-week b{display:block;font-size:12.5px;margin-top:2px}
+.pc-tip{background:#fbf6ec;border:1px solid #ecdcc0;border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.55;display:flex;gap:12px;margin-top:14px}
+.pc-tip .pc-av{font-size:26px;line-height:1}
+.pc-btn{display:inline-block;margin-top:8px;background:#1c1a17;color:#fff;border-radius:999px;padding:9px 16px;font-size:13.5px;text-decoration:none;min-height:38px;box-sizing:border-box}
+.pc-bars{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.pc-bar{display:grid;grid-template-columns:110px 1fr 36px;gap:8px;align-items:center;font-size:13px}
+.pc-bar i{display:block;height:10px;border-radius:6px;background:#c9a96a}
+.pc-range{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:10px}
+.pc-range label{display:flex;flex-direction:column;gap:3px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8a7f6c;font-weight:600}
+.pc-range input{border:1px solid #ddd1bd;border-radius:10px;padding:8px 10px;font:inherit;font-size:15px;width:120px;min-height:40px;box-sizing:border-box}
+.pc-range button{min-height:40px;border-radius:999px;border:1px solid #1c1a17;background:#fff;padding:0 16px;font:inherit;font-size:14px;cursor:pointer}
+.pc-kpis{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.pc-k{flex:1 1 130px;background:#f7f1e6;border-radius:10px;padding:10px}
+.pc-k b{display:block;font-size:19px}.pc-k span{font-size:12px;color:#6e675d}
+.pc-foot{font-size:12px;color:#8a7f6c;margin-top:16px;line-height:1.5}
+@media (max-width:560px){ .pc-panel{padding:18px 14px} .pc-bar{grid-template-columns:90px 1fr 30px} }
+</style>
+<script>
+(function(){
+  const API = (window.AERVA_API || 'https://aerva-in.vercel.app');
+  const tok = () => { try{ return localStorage.getItem('aerva_guest_session') || ''; }catch(e){ return ''; } };
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inr = (n) => n == null ? '—' : '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+  async function load(id, min, max){
+    const q = new URLSearchParams({ priceCheck: '1', listingId: String(id) });
+    if(min) q.set('min', String(min)); if(max) q.set('max', String(max));
+    const r = await fetch(API + '/api/host-listings?' + q, { headers: { 'Authorization': 'Bearer ' + tok() } });
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || 'Could not load the price check right now.');
+    return d;
+  }
+  function html(d, manageHref){
+    let h = `<h2>Price check · ${esc(d.name)}</h2>`;
+    if(!d.enough){
+      h += `<p class="pc-m">There are not yet ${d.minSimilar} similar homes on Aerva in ${esc(d.city)} to compare with fairly. We will show the comparison as soon as there are.</p>`;
+    } else {
+      const wk = d.week || [], vals = wk.map(w => w.typical).filter(Boolean), lo = Math.min(...vals), hi = Math.max(...vals);
+      h += `<p class="pc-m">Compared with ${d.similarCount} similar homes on Aerva in ${esc(d.city)} (similar size and number of guests). ${d.fromBookings ? 'Typical prices are what guests actually paid a night in the last 12 months.' : 'Typical prices are what these homes charge now.'}</p>
+      <table><tr><th>Nights</th><th>Area typical</th><th>You</th><th>Booked nearby (next 30 days)</th></tr>
+        <tr><td>Sun–Thu</td><td>${inr(d.weekday.typical)}</td><td>${inr(d.yourPrice)}</td><td>${d.weekday.booked}%</td></tr>
+        <tr><td>Fri–Sat</td><td>${inr(d.weekend.typical)}</td><td>${inr(d.yourPrice)}</td><td>${d.weekend.booked}%</td></tr>
+        <tr><td>Range</td><td colspan="3">${inr(d.low)} to ${inr(d.high)} for most similar homes</td></tr></table>
+      <div class="pc-week">${wk.map(w => `<div class="${w.typical === hi && hi !== lo ? 'hi' : w.typical === lo && hi !== lo ? 'lo' : ''}">${esc(w.day)}<b>${w.typical ? '₹' + (w.typical / 1000).toFixed(1) + 'k' : '—'}</b></div>`).join('')}</div>
+      <div class="pc-tip"><span class="pc-av" aria-hidden="true">👩🏽</span><span><b>Arya:</b> ${esc(d.suggestion.text)}${manageHref ? `<br><a class="pc-btn" href="${esc(manageHref)}">Change my price in Manage</a>` : ''}</span></div>`;
+    }
+    const m = d.demand || {};
+    h += `<h3>What guests are looking for</h3>`;
+    if(!m.enough){
+      h += `<p class="pc-m">Not enough searches in ${esc(d.city)} in the last 30 days to show a fair picture yet (we need at least 10).</p>`;
+    } else {
+      const top = Math.max(1, ...(m.bands || []).map(b => b.searches));
+      h += `<p class="pc-m">${m.searches} searches for ${esc(d.city)} in the last 30 days; ${m.withBudget} set a price range.</p>
+      <div class="pc-kpis"><div class="pc-k"><b>${inr(m.medianMax)}</b><span>Typical top budget a night</span></div>
+        <div class="pc-k"><b>${m.yourPriceFits == null ? '—' : m.yourPriceFits + '%'}</b><span>Budgets your price fits</span></div></div>
+      <div class="pc-bars">${(m.bands || []).map(b => `<div class="pc-bar"><span>${b.to ? inr(b.from) + '–' + inr(b.to).replace('₹', '') : inr(b.from) + '+'}</span><i style="width:${Math.round(b.searches / top * 100)}%"></i><span>${b.searches}</span></div>`).join('')}</div>
+      <div class="pc-range"><label>Min a night<input type="number" id="pcMin" min="0" step="100" value="${m.range && m.range.min ? m.range.min : ''}"></label>
+        <label>Max a night<input type="number" id="pcMax" min="0" step="100" value="${m.range && m.range.max ? m.range.max : ''}"></label><button type="button" id="pcGo">Check this range</button></div>
+      ${m.range ? `<p class="pc-m" style="margin-top:10px">${inr(m.range.min || 0)} to ${m.range.max ? inr(m.range.max) : 'any'}: meets <b>${m.range.budgetsMet}%</b> of guest budgets, and homes in this range got <b>${m.range.homesOpened}%</b> of the homes guests opened in ${esc(d.city)}.</p>` : ''}`;
+    }
+    const o = d.offers || { promotions: [] };
+    h += `<h3>Your offers and promotions</h3>
+      <div class="pc-kpis"><div class="pc-k"><b>${o.sent}</b><span>Special offers sent (90 days)</span></div><div class="pc-k"><b>${o.booked}</b><span>Booked with an offer</span></div><div class="pc-k"><b>${o.open}</b><span>Still open</span></div></div>`;
+    if(o.promotions && o.promotions.length){
+      h += `<table style="margin-top:10px"><tr><th>Promotion</th><th>Dates</th><th>Views</th><th>Booked</th></tr>${o.promotions.map(p => `<tr><td>${esc(p.label)}${p.active ? '' : ' <span style="color:#8a7f6c">(off)</span>'}</td><td>${esc(p.dates[0])} → ${esc(p.dates[1])}</td><td>${p.views}</td><td>${p.bookings}</td></tr>`).join('')}</table>`;
+    } else h += `<p class="pc-m" style="margin-top:8px">No promotions yet. Add one in Manage → Promotions, and its views and bookings will show here.</p>`;
+    h += `<p class="pc-foot">Only homes on Aerva are compared, as ranges, and only when at least ${d.minSimilar} similar homes exist, so no other home or guest can be identified. Your price changes only when you change it.</p>`;
+    return h;
+  }
+  window.openPriceCheck = async function(id, name, manageHref){
+    let ov = document.getElementById('pcOverlay'); if(ov) ov.remove();
+    ov = document.createElement('div'); ov.id = 'pcOverlay'; ov.className = 'pc-overlay';
+    ov.innerHTML = `<div class="pc-panel" role="dialog" aria-modal="true" aria-label="Price check"><button type="button" class="pc-x" aria-label="Close">✕</button><div id="pcBody"><p class="pc-m">Loading the price check for ${esc(name)}…</p></div></div>`;
+    document.body.appendChild(ov); document.body.style.overflow = 'hidden';
+    const close = () => { ov.remove(); document.body.style.overflow = ''; };
+    ov.addEventListener('click', (e) => { if(e.target === ov || e.target.closest('.pc-x')) close(); });
+    document.addEventListener('keydown', function k(e){ if(e.key === 'Escape'){ close(); document.removeEventListener('keydown', k); } });
+    const draw = async (min, max) => {
+      const body = ov.querySelector('#pcBody');
+      try{ body.innerHTML = html(await load(id, min, max), manageHref); }
+      catch(err){ body.innerHTML = `<p class="pc-m" style="color:#a3402f">${esc(err.message)}</p>`; return; }
+      const go = body.querySelector('#pcGo');
+      if(go) go.addEventListener('click', () => draw(Number(body.querySelector('#pcMin').value) || '', Number(body.querySelector('#pcMax').value) || ''));
+    };
+    draw();
+  };
+})();
+</script>
+
+<!-- Arya's plan: what to do when bookings are not coming (owner, 16 Dec 2026;
+     design A). api/_host-coach.js. Uses the Price check panel's styles. -->
+<style>
+.co-task{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid #f1ebe0;padding:12px 0}
+.co-task:last-child{border:0}
+.co-n{width:28px;height:28px;border-radius:50%;background:#1c1a17;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;flex:none}
+.co-task b{display:block;font-size:15px;margin-bottom:2px}
+.co-task small{display:block;font-size:13px;color:#6e675d;line-height:1.5}
+.co-gain{margin-left:auto;font-size:11.5px;font-weight:700;white-space:nowrap;border-radius:999px;padding:3px 9px}
+.co-gain.high{background:#e7f0e4;color:#2f6b3f}.co-gain.medium{background:#f4ead7;color:#6b5222}.co-gain.quick{background:#eef3fb;color:#24426b}
+.co-task .pc-btn{margin-top:8px}
+</style>
+<script>
+(function(){
+  const API = (window.AERVA_API || 'https://aerva-in.vercel.app');
+  const tok = () => { try{ return localStorage.getItem('aerva_guest_session') || ''; }catch(e){ return ''; } };
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const GAIN = { high: 'High impact', medium: 'Medium', quick: 'Quick win' };
+  window.openCoach = async function(id, manageHref){
+    let ov = document.getElementById('coOverlay'); if(ov) ov.remove();
+    ov = document.createElement('div'); ov.id = 'coOverlay'; ov.className = 'pc-overlay';
+    ov.innerHTML = `<div class="pc-panel" role="dialog" aria-modal="true" aria-label="Get more bookings"><button type="button" class="pc-x" aria-label="Close">✕</button><div id="coBody"><p class="pc-m">Arya is looking at your home…</p></div></div>`;
+    document.body.appendChild(ov); document.body.style.overflow = 'hidden';
+    const close = () => { ov.remove(); document.body.style.overflow = ''; };
+    ov.addEventListener('click', (e) => { if(e.target === ov || e.target.closest('.pc-x')) close(); });
+    document.addEventListener('keydown', function k(e){ if(e.key === 'Escape'){ close(); document.removeEventListener('keydown', k); } });
+    const body = ov.querySelector('#coBody');
+    try{
+      const q = new URLSearchParams({ coach: '1', listingId: String(id) }); if(manageHref) q.set('manage', manageHref);
+      const r = await fetch(API + '/api/host-listings?' + q, { headers: { 'Authorization': 'Bearer ' + tok() } });
+      const d = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(d.error || 'Could not load Arya’s plan right now.');
+      body.innerHTML = `<h2>Get more bookings · ${esc(d.name)}</h2>
+        <div class="pc-tip" style="margin-top:8px"><span class="pc-av" aria-hidden="true">👩🏽</span><span>${esc(d.headline)}</span></div>
+        <div class="pc-kpis"><div class="pc-k"><b>${d.views30}</b><span>Visits, last 30 days</span></div><div class="pc-k"><b>${d.checkouts30}</b><span>Started booking</span></div><div class="pc-k"><b>${d.bookings30}</b><span>Booked</span></div></div>
+        ${(d.actions || []).length ? `<h3>What you can change</h3>` + d.actions.map((a, i) => `<div class="co-task"><span class="co-n">${i + 1}</span><div><b>${esc(a.title)}</b><small>${esc(a.why)}</small>${a.button && a.button.href ? `<a class="pc-btn" href="${esc(a.button.href)}">${esc(a.button.label)}</a>` : ''}</div><span class="co-gain ${esc(a.impact)}">${GAIN[a.impact] || ''}</span></div>`).join('') : ''}
+        <p class="pc-foot">Only what is in your control, from your own numbers and anonymous comparisons with similar homes on Aerva. Nothing changes until you change it.</p>`;
+    }catch(err){ body.innerHTML = `<p class="pc-m" style="color:#a3402f">${esc(err.message)}</p>`; }
+  };
+})();
+</script>
+<!-- Ask Arya (owner, 17 Dec 2026: "host can ask Arya about policies as well
+     or ask queries and it will respond accordingly"). Opens Arya in Messages,
+     where she answers from Aerva's policies and can raise a request. -->
+<a class="ask-arya-fab" href="index.html?openSupport=1" aria-label="Ask Arya about policies, payouts or a booking">
+  <span class="ask-arya-face" aria-hidden="true">👩🏽</span><span>Ask Arya</span>
+</a>
+<style>
+.ask-arya-fab{ position:fixed; right:18px; bottom:18px; z-index:900; display:inline-flex; align-items:center; gap:8px; background:#1f1b16; color:#fff; text-decoration:none; border-radius:999px; padding:9px 16px 9px 10px; font-size:14px; box-shadow:0 8px 22px rgba(30,20,10,.22); }
+.ask-arya-fab:hover{ background:#3a3026; } .ask-arya-face{ font-size:20px; line-height:1; }
+@media (max-width:560px){ .ask-arya-fab{ right:12px; bottom:12px; padding:8px 12px 8px 8px; font-size:13px; } }
+</style>
 </body>
 </html>

@@ -7,5 +7,7 @@ Disallow: /host-dashboard.html
 Disallow: /host-earnings.html
 Disallow: /host-status.html
 Disallow: /manage-listing.html
+Disallow: /host-payouts.html
+Disallow: /heic-convert.html
 
 Sitemap: https://aerva.in/sitemap.xml

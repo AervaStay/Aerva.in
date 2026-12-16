@@ -224,6 +224,13 @@ async function sendGift(sql, { orderId, guestId, input }) {
   if (s.listing_type !== 'stay') throw userError('Only stays can be sent as a gift.');
   if (s.group_booking_id) throw userError('A group booking cannot be sent as a gift.');
   if (!beforeCheckin(s)) throw userError('A booking can be sent as a gift only before check-in.');
+  // One request at a time (owner, 16 Dec 2026): not while a cancellation or a change is waiting.
+  try {
+    const openCancel = await sql`SELECT 1 FROM cancellation_requests WHERE order_id = ${orderId} AND status = 'pending' LIMIT 1`;
+    if (openCancel.length) throw userError('You have asked to cancel this booking. Please wait for that request to be answered, or withdraw it first.', 409);
+    const openChange = await sql`SELECT 1 FROM booking_changes WHERE order_id = ${orderId} AND status IN ('pending', 'awaiting_payment') LIMIT 1`;
+    if (openChange.length) throw userError('You have asked to change this booking. Please wait for your host’s answer, or withdraw the change request first.', 409);
+  } catch (e) { if (e && e.isUserFacing) throw e; }
   // The person sending it must have verified their own ID first
   // (owner, 12 Nov 2026) — the same rule as sending one at checkout.
   await require('./_guest-verify').assertBeforePayment(sql, guestId, { gift: true });

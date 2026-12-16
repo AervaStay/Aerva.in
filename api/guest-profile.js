@@ -330,6 +330,13 @@ function plainMessageText(t) {
 // more, so "Yes" or "2" never trips it), compared without case or spaces;
 // and the check-in keywords themselves, should one arrive unfilled.
 const CHECKIN_KEYWORDS = /@(?:checkininfo|checkinsteps|wifi|wifiname|wifipassword|accesscode|guidance|maplink)(?![a-z0-9])/i;
+// Typed by hand ("the WiFi password is …", "door code: 4521", "key is in the lockbox …"),
+// not only the @ shortcuts or the listing's saved values (E2E test, 16 Dec 2026).
+const CHECKIN_PHRASES = [
+  /\bwi[\s-]?fi\b[^.\n]{0,20}\b(password|passcode|pass|pwd|key|code)\b\s*(is|=|:|-)?\s*\S{3,}/i,
+  /\b(door|gate|main\s*door|lock|lockbox|lock\s*box|key\s*box|keypad|smart\s*lock|access|entry|building|flat|apartment)\s*(code|pin|password|passcode|combination)\b\s*(is|=|:|-)?\s*\S{3,}/i,
+  /\bkeys?\b[^.\n]{0,15}\b(is|are|kept|left|placed)\b[^.\n]{0,10}\b(under|inside|in|behind)\b[^.\n]{0,12}\b(mat|pot|plant|lockbox|lock\s*box|key\s*box|box|meter|shoe)/i
+];
 const CHECKIN_LOCKED_TEXT = 'Check-in details (WiFi, door code, check-in steps) can be sent once the booking is confirmed. Until then, please answer the guest\'s questions without them.';
 async function checkinDetailsBeforeBooking(sql, conv, text) {
   try {
@@ -338,6 +345,7 @@ async function checkinDetailsBeforeBooking(sql, conv, text) {
       if (o && o.status === 'paid') return null;
     }
     if (CHECKIN_KEYWORDS.test(text)) return CHECKIN_LOCKED_TEXT;
+    if (CHECKIN_PHRASES.some(re => re.test(text))) return CHECKIN_LOCKED_TEXT;
     if (!conv.listing_id) return null;
     const l = (await sql`SELECT wifi_password, access_code FROM listings WHERE id = ${conv.listing_id}`)[0] || {};
     let steps = [];
@@ -670,14 +678,39 @@ module.exports = async (req, res) => {
         return res.status(200).json({ prompt: await threadReviewPrompt(sql, null, as, orderId) });
       }
 
+      // GET ?mode=guestBadgeFacts&guestId= → for a host, how a guest's badge was
+      // earned (_badge-facts.js). Only for a guest who has written to or booked
+      // with this host; safe facts only, never money.
+      if (mode === 'guestBadgeFacts') {
+        try {
+          const gid = Number(req.query.guestId) || 0;
+          if (myHostId == null) return res.status(403).json({ error: 'Only hosts can see this.' });
+          const tie = await sql`SELECT 1 FROM conversations WHERE guest_id = ${gid} AND host_id = ${myHostId} LIMIT 1`;
+          if (!tie.length) return res.status(404).json({ error: 'Not found.' });
+          return res.status(200).json({ facts: await require('./_badge-facts').guestFacts(sql, gid) });
+        } catch (err) { return res.status(500).json({ error: 'Could not load this right now.' }); }
+      }
+      // GET ?mode=offer&id= → the guest's own special offer, for "Book with this offer".
+      if (mode === 'offer') {
+        try { return res.status(200).json({ offer: await require('./_special-offers').forGuest(sql, { offerId: Number(req.query.id) || 0, guestId }) }); }
+        catch (err) { return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Could not load this offer right now.' }); }
+      }
       if (mode === 'bookingPdf') {
         const orderId = Number(req.query.orderId) || 0;
         try {
           const o = (await sql`
             SELECT o.*, l.listing_type, COALESCE(NULLIF(btrim(to_jsonb(o)->>'guest_first_name'), ''), to_jsonb(g)->>'first_name') AS g_first, g.name AS g_name
             FROM orders o LEFT JOIN listings l ON l.id = o.listing_id LEFT JOIN guests g ON g.id = ${guestId}
-            WHERE o.id = ${orderId} AND o.status = 'paid'`)[0];
+            WHERE o.id = ${orderId} AND o.status IN ('paid', 'cancelled', 'refunded')`)[0];
           if (!o) return res.status(404).json({ error: 'Booking not found.' });
+          // A cancelled booking keeps its PDF, as a cancellation receipt with what
+          // was refunded (E2E test, 16 Dec 2026: it answered "Booking not found").
+          let cancelled = null;
+          if (o.status !== 'paid') {
+            let back = 0;
+            try { back = Number((await sql`SELECT COALESCE(SUM(amount), 0) AS t FROM refunds WHERE order_id = ${orderId} AND status IN ('pending', 'processed')`)[0].t) / 100 || 0; } catch (e) { back = 0; }   // refunds are kept in paise
+            cancelled = { on: o.cancelled_at || null, refunded: Math.round(back) };
+          }
           let group = null, giftCopy = false;
           if (Number(o.guest_id) !== Number(guestId)) {
             let mine = [];
@@ -712,9 +745,9 @@ module.exports = async (req, res) => {
           const { generateBookingConfirmationPdf } = require('./_confirm-booking');
           const pdf = await generateBookingConfirmationPdf(isStay ? [item] : [], isStay ? [] : [item], o.razorpay_order_id || ('AERVA-' + o.id),
             o.charge_currency || 'INR', n(o.coupon_discount), codes,
-            { sql, guestName: (o.g_first || String(o.g_name || '').split(' ')[0]) || null, group, noPrices: giftCopy, bookingIds: [o.id] });
+            { sql, guestName: (o.g_first || String(o.g_name || '').split(' ')[0]) || null, group, noPrices: giftCopy, bookingIds: [o.id], cancelled });
           res.setHeader('Content-Type', 'application/pdf');
-          res.setHeader('Content-Disposition', `attachment; filename="aerva-booking-${String(o.confirmation_code || o.id).replace(/[^A-Za-z0-9-]/g, '')}.pdf"`);
+          res.setHeader('Content-Disposition', `attachment; filename="aerva-${cancelled ? 'cancellation' : 'booking'}-${String(o.confirmation_code || o.id).replace(/[^A-Za-z0-9-]/g, '')}.pdf"`);
           res.setHeader('Cache-Control', 'private, no-store');
           return res.status(200).send(pdf);
         } catch (err) {
@@ -879,7 +912,8 @@ module.exports = async (req, res) => {
                  to_jsonb(messages)->>'guest_reaction' AS guest_reaction, to_jsonb(messages)->>'host_reaction' AS host_reaction,
                  to_jsonb(messages)->'photo_urls' AS photos,
                  COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience,
-                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label
+                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label,
+                 to_jsonb(messages)->>'offer_id' AS offer_id
           FROM messages WHERE conversation_id = ${conversationId} ORDER BY created_at ASC
         `).map(unsentView);
         // This endpoint is only ever called from the guest-facing chat
@@ -893,7 +927,9 @@ module.exports = async (req, res) => {
         // and the host's replies, all rendered identically as "mine,"
         // making it look like nothing was ever received.
         const viewerRole = isGuest ? 'guest' : 'host';
-        const mine = await whoSent(sql, forViewer(messages, viewerRole), { viewerGuestId: guestId, viewerRole, ownerGuestId: order.guest_id, orderId, hostId: order.host_id });
+        let mine = await whoSent(sql, forViewer(messages, viewerRole), { viewerGuestId: guestId, viewerRole, ownerGuestId: order.guest_id, orderId, hostId: order.host_id });
+        // A host's special offers show as cards (_special-offers.js); never on a shared view.
+        if (!shared) mine = await require('./_special-offers').attach(sql, mine, viewerRole);
         if (shared) {
           // No price for a recipient or a friend: amounts in Aerva's notices are hidden,
           // and the booking's cards (cancel, change, dispute) are the organiser's or buyer's.
@@ -1111,7 +1147,8 @@ module.exports = async (req, res) => {
                  to_jsonb(messages)->>'guest_reaction' AS guest_reaction, to_jsonb(messages)->>'host_reaction' AS host_reaction,
                  to_jsonb(messages)->'photo_urls' AS photos,
                  COALESCE(to_jsonb(messages)->>'audience', 'both') AS audience,
-                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label
+                 to_jsonb(messages)->>'sender_guest_id' AS sender_guest_id, to_jsonb(messages)->>'sender_label' AS sender_label,
+                 to_jsonb(messages)->>'offer_id' AS offer_id
           FROM messages WHERE conversation_id = ${conversationId} ORDER BY created_at ASC
         `).map(unsentView);
         // Opening a conversation marks the OTHER party's messages read.
@@ -1136,7 +1173,8 @@ module.exports = async (req, res) => {
           `;
         }
         const myRole = isHost ? 'host' : 'guest';
-        const mine = await whoSent(sql, forViewer(messages, myRole), { viewerGuestId: guestId, viewerRole: myRole, ownerGuestId: conv.guest_id, orderId: conv.order_id, hostId: conv.host_id });
+        let mine = await whoSent(sql, forViewer(messages, myRole), { viewerGuestId: guestId, viewerRole: myRole, ownerGuestId: conv.guest_id, orderId: conv.order_id, hostId: conv.host_id });
+        if (!(sharedView && !isHost)) mine = await require('./_special-offers').attach(sql, mine, myRole);
         // A gift's recipient or a group's friend (the inbox opens threads here): as in
         // mode 'conversation' — no amounts, and the booking's cards (cancel, change,
         // dispute, review) stay with the organiser or buyer.
@@ -1695,6 +1733,11 @@ module.exports = async (req, res) => {
       // ---- Ask the host before booking (_inquiries.js) ----
       // POST { mode: 'inquiry', listingId, text, arrival?, departure?, guests? }
       if (mode === 'inquiry') {
+        // At most 20 new enquiries a day from one account (16 Dec 2026 audit).
+        try {
+          const n = (await sql`SELECT count(*)::int AS n FROM conversations WHERE guest_id = ${guestId} AND order_id IS NULL AND created_at > now() - interval '1 day'`)[0].n;
+          if (n >= 20) return res.status(429).json({ error: 'You have sent many enquiries today. Please continue in your existing conversations, or try again tomorrow.' });
+        } catch (e) { /* the guard never blocks on its own failure */ }
         if (actingCtx) return res.status(403).json({ error: 'Co-hosts cannot send enquiries.' });
         try {
           const b = req.body || {};
@@ -2042,6 +2085,25 @@ module.exports = async (req, res) => {
         return res.status(200).json({ firstName: first, lastName: last, name: full, idVerificationCleared: idCleared, confirmed });
       }
 
+      // ---- A host's special offer, sent in Messages (_special-offers.js; owner, 16 Dec 2026) ----
+      // POST { mode: 'sendOffer', conversationId, arrival, departure, adults, children, infants, percent }
+      // POST { mode: 'withdrawOffer', offerId }
+      if (mode === 'sendOffer' || mode === 'withdrawOffer') {
+        try {
+          const b = req.body || {};
+          const SO = require('./_special-offers');
+          if (myHostId == null) return res.status(403).json({ error: mode === 'withdrawOffer' ? 'Only the host who sent this offer can withdraw it.' : 'Only hosts can send special offers.' });
+          if (mode === 'withdrawOffer') return res.status(200).json(await SO.withdrawOffer(sql, { offerId: Number(b.offerId) || 0, hostId: myHostId }));
+          const conv = (await sql`SELECT * FROM conversations WHERE id = ${Number(b.conversationId) || 0}`)[0];
+          if (!conv || Number(conv.host_id) !== Number(myHostId)) return res.status(404).json({ error: 'Conversation not found.' });
+          if (actingCtx && actingCtx.listingIds && !actingCtx.listingIds.has(Number(conv.listing_id))) return res.status(403).json({ error: 'You do not have permission to do this.' });
+          return res.status(200).json(await SO.sendOffer(sql, { conv, hostId: myHostId, input: b }));
+        } catch (err) {
+          if (!err.isUserFacing) console.error('special offer failed:', err);
+          return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Could not send the offer right now. Please try again.' });
+        }
+      }
+
       // ---- Changing a booking ----
       // POST { mode: 'changeQuote',   orderId, change } → new price and difference
       // POST { mode: 'requestChange', orderId, change } → sent to the host in Messages
@@ -2052,7 +2114,7 @@ module.exports = async (req, res) => {
           const b = req.body || {};
           // POST { mode: 'confirmTransfer', changeId } → the guest accepts the refund and completes an accepted transfer
           if (mode === 'confirmTransfer') return res.status(200).json(await require('./_booking-changes').confirmTransfer(sql, razorpayClient(), { changeId: Number(b.changeId) || 0, guestId }));
-          if (mode === 'withdrawChange') return res.status(200).json(await withdrawChange(sql, { changeId: Number(b.changeId) || 0, guestId }));
+          if (mode === 'withdrawChange') return res.status(200).json(await withdrawChange(sql, { changeId: Number(b.changeId) || 0, guestId, ctx: require('./_audit-log').requestContext(req) }));
           if (mode === 'changeQuote') return res.status(200).json(changeView(await quoteChange(sql, Number(b.orderId) || 0, guestId, b.change || {})));
           const row = await requestChange(sql, { orderId: Number(b.orderId) || 0, guestId, input: b.change || {} });
           return res.status(200).json({ requested: true, changeId: row.id });
@@ -2062,6 +2124,18 @@ module.exports = async (req, res) => {
         }
       }
 
+      // POST { mode: 'withdrawCancellation', orderId } → the guest's own waiting
+      // request is withdrawn; any Aerva request about it closes (owner, 16 Dec 2026).
+      if (mode === 'withdrawCancellation') {
+        try {
+          const out = await require('./_cancellations').withdrawCancellationRequest(sql, { orderId: Number((req.body || {}).orderId) || 0, guestId, ctx: require('./_audit-log').requestContext(req) });
+          if (out.error) return res.status(out.status || 400).json({ error: out.error });
+          return res.status(200).json({ success: true });
+        } catch (err) {
+          console.error('withdrawCancellation failed:', err);
+          return res.status(500).json({ error: 'Could not withdraw this right now. Please try again.' });
+        }
+      }
       // ---- Guest asks to cancel (any reason) ----
       // POST { mode: 'cancelBooking' | 'requestCancellation', orderId, reasonCode, details, evidence }
       // reasonCode: 'change_of_plans', or a natural disaster ('environmental',
@@ -2221,7 +2295,10 @@ module.exports = async (req, res) => {
           }
           vals[f] = v;
         }
-        const comment = typeof b.comment === 'string' ? b.comment.trim() : '';
+        // Public text: no phone numbers, emails or handles (16 Dec 2026 audit), as in Messages.
+        const commentRaw = typeof b.comment === 'string' ? b.comment.trim() : '';
+        let comment = commentRaw;
+        try { comment = String(require('./_redact').redactContactInfo(commentRaw).displayText || commentRaw); } catch (e) { comment = commentRaw; }
         if (comment.length < 10) {
           return res.status(400).json({ error: 'Please write at least 10 characters about your stay.' });
         }
@@ -2352,6 +2429,16 @@ module.exports = async (req, res) => {
           const blocked = await checkinDetailsBeforeBooking(sql, conv, rawText);
           if (blocked) return res.status(400).json({ error: blocked, checkinLocked: true });
         }
+        // Flooding (16 Dec 2026 audit): at most 15 messages a minute in one
+        // conversation from one side, and 300 a day from one account.
+        try {
+          const lastMin = (await sql`SELECT count(*)::int AS n FROM messages WHERE conversation_id = ${conversationId} AND sender_type = ${senderType} AND created_at > now() - interval '1 minute'`)[0].n;
+          if (lastMin >= 15) return res.status(429).json({ error: 'You are sending messages very quickly. Please wait a minute and try again.' });
+          if (senderType === 'guest') {
+            const lastDay = (await sql`SELECT count(*)::int AS n FROM messages WHERE sender_guest_id = ${guestId} AND created_at > now() - interval '1 day'`)[0].n;
+            if (lastDay >= 300) return res.status(429).json({ error: 'You have sent a lot of messages today. Please try again tomorrow, or contact Aerva Support if something is urgent.' });
+          }
+        } catch (e) { /* counting is a guard, never a reason to lose a message */ }
         if (await require('./_message-guard').messagingClosed(sql, conversationId)) {
           return res.status(400).json({ error: require('./_message-guard').MESSAGING_CLOSED_TEXT, messagingClosed: true });
         }

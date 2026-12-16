@@ -54,12 +54,16 @@ function photosOf(l) {
     .map(p => typeof p === 'string' ? p : (p && p.url)).filter(u => typeof u === 'string' && /^https:\/\//.test(u));
   return [...new Set(all)];
 }
+// The nightly price a guest sees. get-listings (?seo=…) already adds Aerva's
+// guest service fee to nightly_rate before these pages are built, so it is
+// used as it is — never add the fee again here.
+const guestNightly = (l) => Math.round(Number(l && l.nightly_rate) || 0);
 const sleeps = (l) => { const m = String(l.max_guests || '').match(/\d+/g); return m ? Math.max(...m.map(Number)) : null; };
 const ratingOk = (l) => Number(l.review_count) > 0 && l.rating != null && Number(l.rating) > 0;
 function plainDescription(l, max = 155) {
   const d = String(l.description || '').replace(/\s+/g, ' ').trim();
   const lead = `${l.property_type || 'Home'} in ${[l.area, l.city].filter(Boolean).join(', ')}` +
-    (sleeps(l) ? `, sleeps ${sleeps(l)}` : '') + (l.nightly_rate ? `, from ${inr(l.nightly_rate)} a night` : '') + '.';
+    (sleeps(l) ? `, sleeps ${sleeps(l)}` : '') + (l.nightly_rate ? `, from ${inr(guestNightly(l))} a night` : '') + '.';
   const text = d.length > 20 ? `${lead} ${d}` : `${lead} Hand-picked and personally reviewed by Aerva.`;
   return text.length > max ? text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : text;
 }
@@ -144,6 +148,7 @@ h2{font-family:'Bodoni Moda',Georgia,serif;font-weight:400;font-size:24px;margin
 .btn{display:block;text-align:center;background:#1c1a17;color:#f4eadc;text-decoration:none;padding:14px 18px;border-radius:10px;margin-top:16px;letter-spacing:.06em}
 .note{font-size:12.5px;color:var(--ink3);margin-top:10px;text-align:center}
 .rev{border-top:1px solid var(--line);padding:16px 0}.rev b{font-weight:500}.rev p{color:var(--ink2);margin-top:4px}
+.faq details{border-top:1px solid var(--line);padding:12px 0}.faq summary{cursor:pointer;font-weight:500}.faq p{color:var(--ink2);margin-top:6px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:26px;margin-top:20px}
 .card{text-decoration:none;display:block}
 .card .ph{aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:var(--band);display:flex;align-items:center;justify-content:center;font-family:'Bodoni Moda',serif;font-size:48px;color:#c6ad84}
@@ -180,7 +185,7 @@ function cardHtml(l, path) {
     <div class="ph">${ph ? `<img src="${esc(ph)}" alt="${esc(l.property_name)}, ${esc(l.city)}" loading="lazy">` : esc(String(l.property_name || 'A').charAt(0))}</div>
     <h3>${esc(l.property_name)}</h3>
     <div class="meta">${esc([l.area, l.city].filter(Boolean).join(', '))}${l.property_type ? ' · ' + esc(l.property_type) : ''}${sleeps(l) ? ' · sleeps ' + sleeps(l) : ''}</div>
-    <div class="pr">${l.nightly_rate ? `<b>${inr(l.nightly_rate)}</b> a night` : 'Price on request'}${ratingOk(l) ? ` · <span class="star">★</span> ${Number(l.rating).toFixed(1)} (${Number(l.review_count)})` : ''}</div>
+    <div class="pr">${l.nightly_rate ? `<b>${inr(guestNightly(l))}</b> a night` : 'Price on request'}${ratingOk(l) ? ` · <span class="star">★</span> ${Number(l.rating).toFixed(1)} (${Number(l.review_count)})` : ''}</div>
   </a>`;
 }
 
@@ -190,22 +195,51 @@ function stayPage(l, reviewsData, { slug, cityHasPage }) {
   const canonical = base + '/stays/' + slug;
   const photos = photosOf(l);
   const place = [l.area, l.city].filter(Boolean).join(', ');
-  const title = `${l.property_name} — ${l.property_type || 'Stay'} in ${l.city || 'India'} | Aerva`;
-  const description = plainDescription(l);
+  // Title: name, kind of home, the area people search for, and size (owner,
+  // 17 Dec 2026: second Google pass). About 60 characters where it can be.
+  const where = l.area && l.city && l.area.toLowerCase() !== l.city.toLowerCase() ? `${l.area}, ${l.city}` : (l.city || 'India');
+  const size = l.bedrooms ? `${l.bedrooms} BHK` : (sleeps(l) ? `sleeps ${sleeps(l)}` : '');
+  const kind = String(l.property_type || 'Stay').split(' / ')[0];
+  let title = `${l.property_name} · ${kind} in ${where}${size ? ' · ' + size : ''} | Aerva`;
+  if (title.length > 70) title = `${l.property_name} · ${kind} in ${l.city || where} | Aerva`;
   const reviews = (reviewsData && Array.isArray(reviewsData.reviews)) ? reviewsData.reviews.filter(r => r.comment && r.comment.trim()).slice(0, 6) : [];
+  // Stars from verified stays only (owner, 17 Dec 2026): the reviews answer's
+  // own summary, worked out from published reviews of completed stays — not
+  // the listing's stored totals, which can lag behind.
+  const sum = reviewsData && reviewsData.summary;
+  const verified = sum && Number(sum.count) > 0 && Number(sum.score) > 0 ? { rating: Number(Number(sum.score).toFixed(1)), count: Number(sum.count) } : null;
+  const stars = verified || (ratingOk(l) ? { rating: Number(Number(l.rating).toFixed(1)), count: Number(l.review_count) } : null);
   const amenities = (Array.isArray(l.amenities) ? l.amenities : []).map(a => typeof a === 'string' ? a : (a && (a.name || a.label))).filter(Boolean).slice(0, 24);
   const bookHref = `/index.html?listing=${Number(l.id)}`;
   const cityUrl = base + cityPath(l.city);
 
+  const description = (() => {
+    const lead = stars ? `Rated ${stars.rating.toFixed(1)} from ${stars.count} verified stay${stars.count === 1 ? '' : 's'}. ` : '';
+    const d = lead + plainDescription(l, 400);
+    return d.length > 158 ? d.slice(0, 157).replace(/\s+\S*$/, '') + '…' : d;
+  })();
+  // Answers to what people ask about a home, from its own facts only. Shown
+  // on the page as well (search engines only use what people can see).
+  const policyName = { flexible: 'Flexible', moderate: 'Moderate', strict: 'Strict', non_refundable: 'Non-refundable' }[String(l.cancellation_policy || '').toLowerCase()] || '';
+  const hm = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); if (!m) return ''; const h = +m[1]; return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
+  const faq = [
+    l.nightly_rate ? [`How much does ${l.property_name} cost per night?`, `Prices start at ${inr(guestNightly(l))} a night. Choose your dates and guests to see the full total, with every charge and GST, before you pay.`] : null,
+    sleeps(l) ? [`How many guests can stay at ${l.property_name}?`, `Up to ${sleeps(l)} guests${l.bedrooms ? `, in ${l.bedrooms} bedroom${String(l.bedrooms) === '1' ? '' : 's'}` : ''}.`] : null,
+    [`Are pets allowed at ${l.property_name}?`, l.pet_friendly ? 'Yes, pets are welcome. Any pet fee and the types of pet allowed are shown when you book.' : 'No, pets are not allowed at this home. Service animals are always welcome.'],
+    hm(l.check_in_time) && hm(l.check_out_time) ? [`What are the check-in and check-out times?`, `Check-in is from ${hm(l.check_in_time)} and check-out is by ${hm(l.check_out_time)}.`] : null,
+    policyName ? [`What is the cancellation policy?`, `${l.property_name} has Aerva’s ${policyName} cancellation policy. The exact refund for your dates is shown before you pay and in your booking.`] : null,
+    [`Is ${l.property_name} checked by Aerva?`, `Yes. Aerva reviews every home before it goes live, and reviews on Aerva come only from guests who completed a stay.`]
+  ].filter(Boolean);
+  const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) };
   const lodging = {
     '@context': 'https://schema.org', '@type': 'LodgingBusiness',
     '@id': canonical, name: l.property_name, url: canonical, description,
     image: photos.slice(0, 8),
     address: { '@type': 'PostalAddress', addressLocality: l.city || undefined, streetAddress: l.area || undefined, addressCountry: 'IN' },
     ...(l.latitude && l.longitude ? { geo: { '@type': 'GeoCoordinates', latitude: Number(l.latitude), longitude: Number(l.longitude) } } : {}),
-    ...(l.nightly_rate ? { priceRange: `From ${inr(l.nightly_rate)} per night` } : {}),
+    ...(l.nightly_rate ? { priceRange: `From ${inr(guestNightly(l))} per night` } : {}),
     ...(amenities.length ? { amenityFeature: amenities.map(a => ({ '@type': 'LocationFeatureSpecification', name: a, value: true })) } : {}),
-    ...(ratingOk(l) ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(Number(l.rating).toFixed(1)), reviewCount: Number(l.review_count), bestRating: 5, worstRating: 1 } } : {}),
+    ...(stars ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: stars.rating, reviewCount: stars.count, bestRating: 5, worstRating: 1 } } : {}),
     ...(reviews.length ? { review: reviews.map(r => ({ '@type': 'Review', author: { '@type': 'Person', name: r.name }, ...(r.month ? { datePublished: r.month + '-01' } : {}),
       ...(r.score ? { reviewRating: { '@type': 'Rating', ratingValue: Number(Number(r.score).toFixed(1)), bestRating: 5, worstRating: 1 } } : {}), reviewBody: String(r.comment).slice(0, 600) })) } : {})
   };
@@ -221,7 +255,7 @@ function stayPage(l, reviewsData, { slug, cityHasPage }) {
   const body = `
 <div class="crumbs"><a href="/">Aerva</a>${l.city ? ` › <a href="${esc(cityPath(l.city))}">Stays in ${esc(l.city)}</a>` : ''} › ${esc(l.property_name)}</div>
 <h1>${esc(l.property_name)}</h1>
-<p class="sub">${esc(place)}${l.property_type ? ' · ' + esc(l.property_type) : ''}${ratingOk(l) ? ` · <span class="star">★</span> ${Number(l.rating).toFixed(1)} · ${Number(l.review_count)} review${Number(l.review_count) === 1 ? '' : 's'}` : ' · New on Aerva'}</p>
+<p class="sub">${esc(place)}${l.property_type ? ' · ' + esc(l.property_type) : ''}${stars ? ` · <span class="star">★</span> ${stars.rating.toFixed(1)} · ${stars.count} verified review${stars.count === 1 ? '' : 's'}` : ' · New on Aerva'}</p>
 ${photos.length ? `<div class="gallery">${photos.slice(0, 5).map((u, i) => `<img src="${esc(u)}" alt="${esc(l.property_name)} — photo ${i + 1}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}>`).join('')}</div>` : `<div class="noimg">${esc(String(l.property_name || 'A').charAt(0))}</div>`}
 <div class="layout">
   <div>
@@ -231,15 +265,17 @@ ${photos.length ? `<div class="gallery">${photos.slice(0, 5).map((u, i) => `<img
     ${amenities.length ? `<h2>What this place offers</h2><ul class="amen">${amenities.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
     <h2>Reviews</h2>
     ${reviews.length ? reviews.map(r => `<div class="rev"><b>${esc(r.name)}</b>${r.score ? ` · <span class="star">★</span> ${Number(r.score).toFixed(1)}` : ''}${r.month ? ` · <span style="color:var(--ink3)">${esc(monthName(r.month))}</span>` : ''}<p>${esc(r.comment)}</p></div>`).join('') : '<p class="desc">No reviews yet — this home is new on Aerva.</p>'}
+    <h2>Good to know</h2>
+    <div class="faq">${faq.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
     ${l.city && cityHasPage ? `<h2>More stays in ${esc(l.city)}</h2><p><a href="${esc(cityPath(l.city))}">See every Aerva home in and around ${esc(l.city)} ›</a></p>` : ''}
   </div>
   <aside class="book">
-    <div class="price">${l.nightly_rate ? `${inr(l.nightly_rate)} <small>a night</small>` : '<small>Price on request</small>'}</div>
+    <div class="price">${l.nightly_rate ? `${inr(guestNightly(l))} <small>a night</small>` : '<small>Price on request</small>'}</div>
     <a class="btn" href="${esc(bookHref)}">Check dates &amp; book</a>
     <p class="note">You won’t be charged yet. Taxes and fees are shown before you pay.</p>
   </aside>
 </div>`;
-  return page({ title, description, canonical, image: photos[0], jsonLd: [lodging, crumbs], body });
+  return page({ title, description, canonical, image: photos[0], jsonLd: [lodging, crumbs, faqLd], body });
 }
 
 // ---- One city ----
@@ -270,10 +306,22 @@ function cityPage(cityInfo, allListings, slugs) {
   const nearby = anchor ? allListings.filter(l => slugify(l.city) !== cityInfo.slug && l.latitude && l.longitude
     && haversineKm(Number(anchor.latitude), Number(anchor.longitude), Number(l.latitude), Number(l.longitude)) <= 75).slice(0, 12) : [];
   const headline = cityHeadline(homes, city);
-  const prices = homes.map(h => Number(h.nightly_rate)).filter(n => n > 0);
+  const prices = homes.map(h => guestNightly(h)).filter(n => n > 0);
   const from = prices.length ? Math.min(...prices) : null;
   const title = `${headline} — ${homes.length} hand-picked home${homes.length === 1 ? '' : 's'} | Aerva`;
   const description = `${homes.length} hand-picked ${homes.length === 1 ? 'home' : 'homes'} in ${city}${from ? `, from ${inr(from)} a night` : ''}. Every Aerva stay is personally reviewed — villas, apartments and boutique homes with honest reviews.`;
+  // Questions people search about staying in a city, answered from Aerva's own homes there.
+  const top = Math.max(0, ...prices);
+  const petsOk = homes.filter(h => h.pet_friendly).length;
+  const big = homes.filter(h => (sleeps(h) || 0) >= 6).length;
+  const rated = homes.filter(h => ratingOk(h)).sort((a, b) => Number(b.rating) - Number(a.rating))[0];
+  const cityFaq = [
+    [`How many Aerva homes are there in ${city}?`, `Aerva has ${homes.length} hand-picked ${homes.length === 1 ? 'home' : 'homes'} in ${city}, each reviewed by Aerva before it goes live.`],
+    from ? [`How much does a stay in ${city} cost?`, from === top ? `Homes in ${city} are ${inr(from)} a night. The full total for your dates, with every charge and GST, is shown before you pay.` : `Homes in ${city} range from ${inr(from)} to ${inr(top)} a night. The full total for your dates, with every charge and GST, is shown before you pay.`] : null,
+    [`Are there pet-friendly stays in ${city}?`, petsOk ? `Yes, ${petsOk} ${petsOk === 1 ? 'home welcomes' : 'homes welcome'} pets. Each home shows its pet rules and any pet fee.` : `Not at the moment. Service animals are always welcome.`],
+    [`Can a big group stay together in ${city}?`, big ? `Yes, ${big} ${big === 1 ? 'home sleeps' : 'homes sleep'} six or more guests.` : `Most homes here suit couples and small families. You can book more than one home for the same dates.`],
+    rated ? [`Which is the best-rated home in ${city}?`, `${rated.property_name} is rated ${Number(rated.rating).toFixed(1)} out of 5 by guests who stayed there.`] : null
+  ].filter(Boolean);
   const pathOf = (l) => '/stays/' + slugs.byId.get(l.id);
   const others = citySummary(allListings).filter(c => c.slug !== cityInfo.slug).slice(0, 16);
   const list = {
@@ -290,8 +338,11 @@ function cityPage(cityInfo, allListings, slugs) {
 <div class="grid">${homes.map(l => cardHtml(l, pathOf(l))).join('')}</div>
 ${nearby.length ? `<h2>Also near ${esc(city)}</h2><div class="grid">${nearby.map(l => cardHtml(l, pathOf(l))).join('')}</div>` : ''}
 ${others.length ? `<h2>More places to stay</h2><div class="places">${others.map(c => `<a href="${esc(cityPath(c.name))}">${esc(c.name)} (${c.homes.length})</a>`).join('')}</div>` : ''}
+<h2>Good to know</h2>
+<div class="faq">${cityFaq.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
 <p style="margin-top:34px"><a class="btn" style="display:inline-block" href="/index.html">Search dates on Aerva</a></p>`;
-  return page({ title, description, canonical, image: photosOf(homes[0] || {})[0], jsonLd: [list, crumbs], body });
+  return page({ title, description, canonical, image: photosOf(homes[0] || {})[0], jsonLd: [list, crumbs, { '@context': 'https://schema.org', '@type': 'FAQPage',
+    mainEntity: cityFaq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }], body });
 }
 
 // ---- Every place (/stays-in/) ----
@@ -335,4 +386,4 @@ function sitemap(listings, slugs, extra) {
     `\n</urlset>\n`;
 }
 
-module.exports = { orgLd, SAME_AS, slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase, page, cardHtml, photosOf, esc, inr, haversineKm, cityHeadline };
+module.exports = { guestNightly, orgLd, SAME_AS, slugify, staySlug, stayPath, cityPath, slugMap, citySummary, stayPage, cityPage, citiesPage, notFoundPage, sitemap, siteBase, page, cardHtml, photosOf, esc, inr, haversineKm, cityHeadline };

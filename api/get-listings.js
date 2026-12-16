@@ -758,6 +758,10 @@ const JOBS = [
   // Aerva credit ending within 7 days: one final email (_fee-credits.js).
   { name: 'credit_ending_reminders', label: 'Email guests whose Aerva credit ends within 7 days', everyMinutes: 60, lockMinutes: 10,
     run: (c) => require('./_fee-credits').remindEnding(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
+  // A booking started and not paid: one reminder, by email and in the bell,
+  // while the dates are still free (_checkout-reminders.js; owner, 16 Dec 2026).
+  { name: 'checkout_reminders', label: 'Remind guests once about a booking they started and did not pay for, while the dates are still free', everyMinutes: 15,
+    run: (c) => require('./_checkout-reminders').sendDue(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'chat_number_cleanup', label: 'Remove phone numbers from chats of finished or cancelled bookings', everyMinutes: 15,
     run: (c) => require('./_message-guard').scrubEndedConversations(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'photo_scan', label: 'Check photos for contact details (and remove any that show them)', everyMinutes: 5, lockMinutes: 3,
@@ -1707,6 +1711,66 @@ module.exports = async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(200).json({ recorded: true });
     }
+    // GET ?partnerFeed=1&key=…[&days=180][&format=csv] → homes, prices and
+    // taken dates for travel and payment partners (_partner-feed.js; owner,
+    // 16 Dec 2026). Only with a partner's own key; public facts only.
+    if (req.query.partnerFeed === '1') {
+      const PF = require('./_partner-feed');
+      const partner = PF.partnerFor(req.query.key || String(req.headers['x-partner-key'] || ''));
+      if (!partner) return res.status(401).json({ error: 'A valid partner key is needed.' });
+      try {
+        const feed = await PF.buildFeed(sql, { partner, days: req.query.days });
+        res.setHeader('Cache-Control', 'private, max-age=900');
+        try { await require('./_audit-log').logAudit(sql, { action: 'partner_feed_read', success: true, actorType: 'system', actorIdentifier: 'partner:' + partner, metadata: { partner,  homes: feed.count, format: req.query.format === 'csv' ? 'csv' : 'json' } }); } catch (e) { /* best-effort */ }
+        if (req.query.format === 'csv') {
+          res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+          res.setHeader('Content-Disposition', `attachment; filename="aerva-homes-${partner}.csv"`);
+          return res.status(200).send(PF.toCsv(feed));
+        }
+        return res.status(200).json(feed);
+      } catch (err) {
+        console.error('partner feed failed:', err);
+        return res.status(500).json({ error: 'The feed could not be built right now. Please try again in a few minutes.' });
+      }
+    }
+    // GET ?badgeFacts=host|property&listing=<id> → how a host's or a home's
+    // badge was earned (_badge-facts.js; owner, 16 Dec 2026). Safe facts only.
+    if (req.query.badgeFacts === 'host' || req.query.badgeFacts === 'property') {
+      try {
+        const BF = require('./_badge-facts');
+        const id = Number(req.query.listing) || 0;
+        const facts = req.query.badgeFacts === 'host' ? await BF.hostFacts(sql, id) : await BF.propertyFacts(sql, id);
+        res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
+        return res.status(200).json({ facts });
+      } catch (err) { return res.status(200).json({ facts: null }); }
+    }
+    // GET ?fairPrice=<listingId> → Arya's word on whether the price is fair
+    // next to similar homes on Aerva (_price-check.js; owner, 16 Dec 2026).
+    // Ranges only, and nothing unless at least 5 similar homes exist.
+    // GET ?aryaFind=<words> — Arya finds homes (_arya-find.js). Anyone may
+    // ask; 40 an hour per IP. Only live homes, free on the dates asked.
+    if (typeof req.query.aryaFind === 'string') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      try {
+        const AF = require('./_arya-find');
+        const { countRecentAttempts, getClientIp } = require('./_rate-limit');
+        const ip = getClientIp(req);
+        const n = await countRecentAttempts(sql, { action: 'arya_find', windowMinutes: 60, byIp: ip }).catch(() => 0);
+        if (n >= AF.PER_IP_HOUR) return res.status(429).json({ error: 'You have asked Arya a lot in the last hour. Use the search bar, or try again a little later.' });
+        const out = await AF.find(sql, req.query.aryaFind.slice(0, 500));
+        try { await sql`INSERT INTO audit_log (action, success, actor_type, actor_identifier, metadata) VALUES ('arya_find', true, 'system', 'visitor',  ${JSON.stringify({ ip, found: out.homes.length, want: out.want })})`; } catch (e) {}
+        return res.status(200).json(out);
+      } catch (err) {
+        console.error('aryaFind failed:', err);
+        return res.status(200).json({ reply: 'I cannot search right now. Please use the search bar above, and I will be back shortly.', homes: [], want: {} });
+      }
+    }
+    if (req.query.fairPrice !== undefined) {
+      try {
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        return res.status(200).json({ fair: await require('./_price-check').fairPrice(sql, Number(req.query.fairPrice) || 0) });
+      } catch (err) { return res.status(200).json({ fair: null }); }
+    }
     if (req.query.reviewsFor !== undefined) {
       const listingId = Number(req.query.reviewsFor);
       const offset = Math.max(0, Math.min(10000, Number(req.query.offset) || 0));
@@ -1738,20 +1802,46 @@ module.exports = async (req, res) => {
             AND published_at IS NOT NULL AND admin_reverted_at IS NULL
             AND (hygiene IS NOT NULL OR (${isExperience} AND organisation IS NOT NULL))
         `;
+        // Filters and order chosen by the guest (reviews design A, owner 16 Dec 2026):
+        // party = families | couples | solo | groups, photos=1, sort = recent | lowest | highest.
+        const party = ['families', 'couples', 'solo', 'groups'].includes(req.query.party) ? req.query.party : '';
+        const withPhotos = req.query.photos === '1';
+        const sort = ['lowest', 'highest'].includes(req.query.sort) ? req.query.sort : 'recent';
         const rows = await sql`
-          SELECT r.published_at, r.comment,
+          SELECT r.id, r.published_at, r.comment,
                  r.hygiene, r.communication, r.services, r.value_rating, r.location,
                  r.organisation, r.guide, r.safety,
                  COALESCE(to_jsonb(r)->'photos', '[]'::jsonb) AS photos,
-                 g.name AS guest_name
+                 to_jsonb(r)->>'host_reply' AS host_reply, to_jsonb(r)->>'host_reply_at' AS host_reply_at,
+                 g.name AS guest_name, o.arrival, o.nights, o.guests, to_jsonb(o)->>'children' AS children,
+                 (SELECT avg(v) FROM unnest(ARRAY[r.hygiene, r.communication, r.services, r.value_rating, r.location, r.organisation, r.guide, r.safety]::numeric[]) v WHERE v IS NOT NULL) AS avg_score
           FROM listing_reviews r
           LEFT JOIN guests g ON g.id = r.guest_id
+          LEFT JOIN orders o ON o.id = r.order_id
           WHERE r.listing_id = ${listingId}
             AND r.published_at IS NOT NULL AND r.admin_reverted_at IS NULL
             AND (r.hygiene IS NOT NULL OR (${isExperience} AND r.organisation IS NOT NULL))
-          ORDER BY r.published_at DESC, r.id DESC
+            AND (${!withPhotos} OR jsonb_array_length(COALESCE(to_jsonb(r)->'photos', '[]'::jsonb)) > 0)
+            AND (${party} = ''
+                 OR (${party} = 'families' AND COALESCE(NULLIF(to_jsonb(o)->>'children', '')::int, 0) > 0)
+                 OR (${party} = 'couples' AND COALESCE(o.guests, 0) = 2 AND COALESCE(NULLIF(to_jsonb(o)->>'children', '')::int, 0) = 0)
+                 OR (${party} = 'solo' AND COALESCE(o.guests, 0) = 1)
+                 OR (${party} = 'groups' AND COALESCE(o.guests, 0) >= 3 AND COALESCE(NULLIF(to_jsonb(o)->>'children', '')::int, 0) = 0))
+          ORDER BY CASE WHEN ${sort} = 'lowest' THEN (SELECT avg(v) FROM unnest(ARRAY[r.hygiene, r.communication, r.services, r.value_rating, r.location, r.organisation, r.guide, r.safety]::numeric[]) v WHERE v IS NOT NULL) END ASC NULLS LAST,
+                   CASE WHEN ${sort} = 'highest' THEN (SELECT avg(v) FROM unnest(ARRAY[r.hygiene, r.communication, r.services, r.value_rating, r.location, r.organisation, r.guide, r.safety]::numeric[]) v WHERE v IS NOT NULL) END DESC NULLS LAST,
+                   r.published_at DESC, r.id DESC
           LIMIT ${PAGE + 1} OFFSET ${offset}
         `;
+        // The host of this listing, signed in, may reply once to each review.
+        let viewerIsHost = false;
+        try {
+          const auth = String(req.headers['authorization'] || '');
+          const who = auth.startsWith('Bearer ') ? verifyToken(auth.slice(7)) : null;
+          if (who && who.action === 'guest-session') {
+            const h = await sql`SELECT 1 FROM guests g JOIN listings l ON l.host_id = g.host_id WHERE g.id = ${Number(who.listingId) || 0} AND l.id = ${listingId}`;
+            viewerIsHost = h.length > 0;
+          }
+        } catch (e) { viewerIsHost = false; }
         const n = (v) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; };
         const setFor = (f) => (f.organisation > 0 ? EXPERIENCE_FACTORS : REVIEW_FACTORS);
         const sr = summaryRows[0] || {};
@@ -1782,11 +1872,19 @@ module.exports = async (req, res) => {
             month: isNaN(d) ? null : d.toISOString().slice(0, 7),
             score: reviewScore(f, set),
             factors: pick(f, set),
-            comment: String(r.comment || ''),
-            photos: reviewPhotosOut(r.photos)
+            comment: (() => { try { return String(require('./_redact').redactContactInfo(String(r.comment || '')).displayText || ''); } catch (e) { return String(r.comment || ''); } })(),   // older reviews too: no contact details shown
+            photos: reviewPhotosOut(r.photos),
+            verified: true,   // every review on Aerva comes from a paid, completed stay
+            stayedMonth: r.arrival ? String(r.arrival instanceof Date ? r.arrival.toISOString() : r.arrival).slice(0, 7) : null,
+            nights: Number(r.nights) || null,
+            party: (() => { const g = Number(r.guests) || 0, c = Number(r.children) || 0; return !g ? null : c > 0 ? 'Family' : g === 1 ? 'Solo' : g === 2 ? 'Couple' : 'Group'; })(),
+            reply: r.host_reply ? { text: String(r.host_reply), at: r.host_reply_at ? String(r.host_reply_at).slice(0, 10) : null } : null,
+            canReply: viewerIsHost && !r.host_reply ? Number(r.id) : null
           };
         });
+        res.setHeader('Cache-Control', 'private, no-store');   // varies with who is signed in (the host's reply buttons)
         return res.status(200).json({
+          viewerIsHost,
           summary: count ? { count, score: reviewScore(sumFactors, summarySet), factors: pick(sumFactors, summarySet) } : { count: 0 },
           reviews,
           nextOffset: rows.length > PAGE ? offset + PAGE : null
@@ -2279,6 +2377,12 @@ module.exports = async (req, res) => {
                               THEN COALESCE(NULLIF(btrim(to_jsonb(h)->>'alias'), ''), NULLIF(split_part(btrim(h.name), ' ', 1), ''), h.name)
                               ELSE h.name END
                     FROM hosts h WHERE h.id = listings.host_id), host_name) AS host_name,
+        -- Seller details (Consumer Protection (E-Commerce) Rules, Rule 5(3)(a),
+        -- from 1 Jan 2027): a registered business name and GSTIN where the host
+        -- has one (migrations/2026-12-16-04-host-business.sql); otherwise an
+        -- individual host. Public facts only.
+        (SELECT jsonb_build_object('business', NULLIF(btrim(to_jsonb(h)->>'business_name'), ''), 'gstin', NULLIF(btrim(to_jsonb(h)->>'gstin'), ''))
+           FROM hosts h WHERE h.id = listings.host_id) AS host_registration,
         discount_type, discount_value, discount_min_nights, discount_description,
         exterior_photo_urls, interior_photo_urls, cover_photo_url,
         latitude, longitude, formatted_address,

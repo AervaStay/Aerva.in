@@ -331,9 +331,12 @@ async function createRequest(sql, { guestId, category, subject, description, ord
      ${SAY.refBlock({ code: oid ? await bookingCode(sql, oid) : null, ref: ticket.ref })}
      <p>Hi ${esc(String(me.name || '').split(' ')[0] || 'there')}, ${raisedBy ? 'as discussed with our support team, we have raised this request for you' : 'thank you for writing to Aerva'}. Your reference number is <strong>${esc(ticket.ref)}</strong>.</p>
      <p><strong>${esc(subj)}</strong><br><span style="color:#6e675d;">${esc(CATEGORIES[category].label)}</span></p>
+     <p style="margin:0 0 4px;"><strong>Your request, as we recorded it:</strong></p>
+     <blockquote style="margin:0 0 12px; padding:10px 12px; border-left:3px solid #c9a96a; background:#faf6ee; white-space:pre-wrap;">${esc(String(description || '').slice(0, 4000))}</blockquote>
+     <p>We acknowledge every request within 48 hours and resolve it within one month at most.</p>
      <p>A member of our support team will ${callbackPhone ? `call you on <strong>${esc(callbackPhone)}</strong> and ` : ''}reply within ${FIRST_RESPONSE_HOURS} hours, usually much sooner. You can follow your request and add to it at any time:</p>
      ${button(requestLink(ticket.ref), 'View your request')}
-     ${SAY.nextStep(SAY.steps.weAnswerBy(`${FIRST_RESPONSE_HOURS} hours from now`))}
+     ${SAY.nextStep('You do not need to write again; we will reply here and by email.')}
      <p style="font-size:13px; color:#6e675d;">If anyone is in danger, call 112 first.</p>`);
   await sendEmail(SUPPORT_INBOX(), `New request ${ticket.ref}: ${CATEGORIES[category].label}`,
     `<p><strong>${esc(subj)}</strong> · ${esc(CATEGORIES[category].label)} · as ${esc(role)}</p>
@@ -1184,6 +1187,48 @@ async function systemUpdate(sql, ticketId, body, { resolve = false } = {}) {
   } catch (err) { console.error('support update not written:', ticketId, err.message); }
 }
 
+// One line for the record of a withdrawal: the account, the time in IST,
+// and the address and device it came from. Never throws.
+async function withdrawalRecord(sql, guestId, ctx = {}, what = 'request') {
+  let who = 'account #' + guestId;
+  try { const g = (await sql`SELECT name, email FROM guests WHERE id = ${guestId}`)[0]; if (g) who = `${g.name || 'Guest'} (${g.email || 'no email'}, account #${guestId})`; } catch (e) { /* the id is enough */ }
+  const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  return `Withdrawal record: the ${what} was withdrawn by ${who} on ${when} IST, signed in, from IP ${ctx.ip || 'unknown'}${ctx.userAgent ? ' using ' + String(ctx.userAgent).slice(0, 160) : ''}.`;
+}
+
+// The person withdrew what this request was about (a cancellation or a
+// change), so the request closes by itself (owner, 16 Dec 2026: "it should be
+// automatically closed with the email and notification that request has been
+// withdrawn"). The note goes on the request, its bell shows it, and the owner
+// of the request is emailed. Never throws.
+async function closeWithdrawn(sql, ticketId, { note, by = 'guest', record = null } = {}) {
+  if (!ticketId) return false;
+  try {
+    const t = (await sql`SELECT t.id, t.ref, t.subject, t.status, g.email, g.name FROM support_tickets t LEFT JOIN guests g ON g.id = t.guest_id WHERE t.id = ${ticketId}`)[0];
+    if (!t || t.status === 'closed') return false;
+    const body = note || (by === 'guest'
+      ? 'The guest has withdrawn this request, so it is now closed. No further action is needed.'
+      : 'This request has been withdrawn, so it is now closed. No further action is needed.');
+    await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'support', ${body.slice(0, BODY_MAX)})`;
+    // For the customer representative only: who withdrew it, when, and from
+    // where, so a later "I did not withdraw this" can be decided on the
+    // record (owner, 16 Dec 2026). Also in the audit log.
+    if (record) { try { await sql`INSERT INTO support_messages (ticket_id, sender, internal, body) VALUES (${t.id}, 'system', true, ${String(record).slice(0, BODY_MAX)})`; } catch (e) { /* internal notes not there yet */ } }
+    await sql`UPDATE support_tickets SET status = 'closed', closed_at = now(), updated_at = now(), last_support_message_at = now() WHERE id = ${t.id} AND status <> 'closed'`;
+    try { await sql`UPDATE support_tickets SET urgent = false WHERE id = ${t.id}`; } catch (e) { /* column not there yet */ }
+    if (t.email) {
+      const first = String(t.name || '').trim().split(/\s+/)[0];
+      await sendEmail(t.email, `Request ${t.ref} has been withdrawn and closed`,
+        `<p>${first ? 'Dear ' + esc(first) + ',' : 'Hello,'}</p>
+         <p><strong>Request ${esc(t.ref)}</strong> · ${esc(t.subject || '')}</p>
+         <p>${esc(body)}</p>
+         <p><a href="https://aerva.in/index.html?view=help&amp;request=${encodeURIComponent(t.ref)}" style="color:#8a6a2f;">View the request</a></p>
+         <p style="color:#6e675d; font-size:13px;">Aerva Support</p>`);
+    }
+    return true;
+  } catch (err) { console.error('withdrawn request not closed:', ticketId, err.message); return false; }
+}
+
 // ---------------------------------------------------------------- "Can't sign in?"
 // A request raised WITHOUT an account (owner, 10 Nov 2026), from Help →
 // "Can't sign in?" (index.html?view=help&signin=1), for three people who
@@ -1897,7 +1942,7 @@ module.exports = {
   CONDUCT, FEEDBACK_HOURS,
   requestOptions, assistantConversation, createRequest, listRequests, getRequest, replyToRequest, closeRequest, submitFeedback, autoCloseResolved, bellNotifications,
   createChatRequest, appendUserMessage, applyFeedback, ticketView, bookingRole,
-  adminList, adminGet, adminReply, adminSaveCase, eraseForAccount, cleanFiles, openSystemRequest, systemUpdate,
+  adminList, adminGet, adminReply, adminSaveCase, eraseForAccount, cleanFiles, openSystemRequest, systemUpdate, closeWithdrawn, withdrawalRecord,
   hostStep, setHostStep, recordHostReply, HOST_STEP_HOURS, horizon, assignRequest, STAGES, messageHost,
   createSignedOutRequest, signedOutView, signedOutReplyTo, signedOutNewLink, KEY_DAYS, SO_REPLY_MAX, SO_REPLIES_PER_HOUR, SO_NEW_LINK_PER_IP_HOUR, NEW_LINK_ANSWER, SIGNIN_PROBLEMS, SIGNED_OUT_PER_IP_HOUR, SIGNED_OUT_PER_EMAIL_DAY, SIGNED_OUT_BODY_MIN, SIGNED_OUT_BODY_MAX
 };
