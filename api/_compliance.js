@@ -40,7 +40,7 @@ const photosOf = (v) => { let a = v; if (typeof a === 'string') { try { a = JSON
 const MANDATORY = [
   { key: 'mandatory_name', label: 'Property name is missing', what: 'the property name', ok: (l) => str(l.property_name).length > 0 },
   { key: 'mandatory_description', label: 'Description is missing', what: 'a description of the home', ok: (l) => str(l.description).length > 0 },
-  { key: 'mandatory_city_area', label: 'City or area is missing', what: 'the city and the area', ok: (l) => str(l.city).length > 0 && str(l.area).length > 0 },
+  { key: 'mandatory_city_area', label: 'City or area is missing', what: 'the city and the area (the village, neighbourhood or locality)', ok: (l) => str(l.city).length > 0 && str(l.area).length > 0 },
   { key: 'mandatory_pincode', label: 'PIN code is missing', what: 'the PIN code', ok: (l) => /^\s*\d{6}\s*$/.test(str(l.pincode)) },
   { key: 'mandatory_location', label: 'Map location is missing', what: 'the location on the map (pick the address from the suggestions)', ok: (l) => Number(l.latitude) !== 0 && Number(l.longitude) !== 0 && isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && l.latitude != null && l.longitude != null },
   { key: 'mandatory_price', label: 'Nightly price is missing', what: 'the price a night', ok: (l) => l.property_type === 'Resort' || Number(l.nightly_rate) > 0 },
@@ -300,7 +300,7 @@ async function flagListing(sql, listingId, key) {
 // Hidden the same way an overdue listing used to be, so fixing it restores
 // it (resolveSatisfiedComplianceFlags). Only ever a live listing.
 async function hideListing(sql, listingId, check, key) {
-  await sql`UPDATE listings SET status = 'blocked', admin_status_reason = ${check.label + ' — waiting for the host to submit it'},
+  await sql`UPDATE listings SET status = 'blocked', admin_status_reason = ${check.label + (check.what ? '. Add ' + check.what + ' and save.' : '. Fix it and save.')},
               status_before_compliance_block = 'approved'
             WHERE id = ${listingId} AND status = 'approved'`;
   await sql`UPDATE compliance_flags SET auto_blocked = TRUE WHERE listing_id = ${listingId} AND resolved_at IS NULL AND requirement_key = ${key}`;

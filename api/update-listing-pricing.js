@@ -417,7 +417,16 @@ module.exports = async (req, res) => {
       // guests see (all-in prices, owner, 8 Dec 2026). Never fails the load.
       let guestFeeRate = null;
       try { guestFeeRate = (await require('./_rates').ratesFor(sql, listing)).guest; } catch (e) { guestFeeRate = null; }
-      return res.status(200).json({ listing, paidAmenities, blockedDates, promotions, customFields, rooms, bookedRanges, pendingPriceChanges, guestFeeRate, today: localTodayIn(listing.timezone) });
+      // What is still to fix on this home (owner, 16 Dec 2026: "once the pin
+      // is done, it should say all set"): the page checks these as the host
+      // types, and they go away the moment the fix is saved.
+      let openIssues = [];
+      try {
+        const C = require('./_compliance');
+        openIssues = (await sql`SELECT requirement_key FROM compliance_flags WHERE listing_id = ${listing.id} AND resolved_at IS NULL`)
+          .map(f => ({ key: f.requirement_key, label: (C.COMPLIANCE_CHECKS[f.requirement_key] || {}).label || 'A required detail is missing' }));
+      } catch (e) { openIssues = []; }
+      return res.status(200).json({ listing, openIssues, paidAmenities, blockedDates, promotions, customFields, rooms, bookedRanges, pendingPriceChanges, guestFeeRate, today: localTodayIn(listing.timezone) });
     } catch (err) {
       console.error('update-listing-pricing (GET) error:', err);
       return res.status(500).json({ error: 'Could not load your listing right now. Please try again.' });

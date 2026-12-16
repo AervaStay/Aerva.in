@@ -433,9 +433,9 @@
         <input id="listingCity" type="text" placeholder="e.g. Pune" required>
       </div>
       <div class="field">
-        <label for="listingArea">Area <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(optional — neighbourhood or locality)</span></label>
-        <input id="listingArea" type="text" placeholder="e.g. Koregaon Park">
-        <p style="font-size:11.5px; opacity:0.6; margin-top:4px;">Shown to guests as "Area, City" — leave blank if there isn't a well-known one for this address.</p>
+        <label for="listingArea">Area <span style="color:#a3402f;">*</span> <span style="opacity:0.6; text-transform:none; letter-spacing:0;">(village, neighbourhood or locality)</span></label>
+        <input id="listingArea" type="text" placeholder="e.g. Koregaon Park, or Banjar">
+        <p style="font-size:11.5px; opacity:0.6; margin-top:4px;">Shown to guests as "Area, City". For a village or a rural home, use the village or the nearest town.</p>
       </div>
       <p id="listCityAreaWarning" style="font-size:11.5px; color:#a3402f; margin-top:-8px; margin-bottom:16px; display:none;"></p>
 
@@ -872,6 +872,63 @@
   // there directly too, not just dragging the marker itself.
   let leafletMapInstance = null;
   let leafletMarkerInstance = null;
+  // ---- Hidden until fixed: say "All set" the moment it is (owner, 16 Dec
+  // 2026: "Once the pin is done, it should say, all set and notifications
+  // to be removed as soon as fixes are done") ----
+  // The open issues come with the page (update-listing-pricing GET
+  // openIssues). Those this page can check are checked as the host types;
+  // saving resolves them on the server (resolveSatisfiedComplianceFlags),
+  // which brings the home back and clears the dashboard notices and
+  // notifications, which are built from the open issues.
+  let mlIssues = [], mlIssueReason = '', mlLiveAgain = false;
+  const mlVal = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+  const ML_LIVE_CHECKS = {
+    mandatory_name: () => mlVal('listingPropertyName').length > 0,
+    mandatory_city_area: () => mlVal('listingCity').length > 0 && mlVal('listingArea').length > 0,
+    mandatory_pincode: () => /^\d{6}$/.test(mlVal('listPincode')),
+    mandatory_location: () => { const a = Number(mlVal('listLatitude')), b = Number(mlVal('listLongitude')); return isFinite(a) && isFinite(b) && a !== 0 && b !== 0; },
+    mandatory_price: () => { const f = document.getElementById('nightlyRateField'); return (f && f.style.display === 'none') || Number(mlVal('nightlyRate')) > 0; },
+    max_guests_required: () => { const f = document.getElementById('maxGuestsField'); return (f && f.style.display === 'none') || Number(mlVal('maxGuests')) > 0; }
+  };
+  function mlIssueFixed(i){ const c = ML_LIVE_CHECKS[i.key]; return !!(c && c()); }
+  function renderComplianceBanner(){
+    const banner = document.getElementById('complianceBanner');
+    if(!banner) return;
+    const esc = (t) => String(t || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const green = 'background:#eef6ea; border:1px solid #b9d7ad; padding:14px 16px; margin-bottom:20px; border-radius:4px;';
+    const red = 'background:#fdece8; border:1px solid #e0a99c; padding:14px 16px; margin-bottom:20px; border-radius:4px;';
+    if(mlLiveAgain){
+      banner.style.cssText = green;
+      banner.innerHTML = '<p style="font-size:13.5px; margin:0; color:#2f5a2a;"><strong>All set.</strong> Your listing is live again, and the notices about it have been cleared.</p>';
+      return;
+    }
+    const left = mlIssues.filter(i => !mlIssueFixed(i));
+    if(mlIssues.length && !left.length){
+      banner.style.cssText = green;
+      banner.innerHTML = '<p style="font-size:13.5px; margin:0; color:#2f5a2a;"><strong>All set.</strong> Save your changes below and your listing goes back live straight away.</p>';
+      return;
+    }
+    banner.style.cssText = red;
+    const what = left.length ? left.map(i => esc(i.label)).join('; ') : esc(mlIssueReason || 'A required detail is missing.');
+    banner.innerHTML = `<p style="font-size:13.5px; margin:0; color:#a3402f;"><strong>This listing is hidden from guests until this is fixed:</strong> ${what.replace(/[.\s]*$/, '.')} Fix it below and save, and it goes back live straight away.</p>`;
+  }
+  ['input', 'change'].forEach(ev => document.addEventListener(ev, (e) => {
+    if(mlIssues.length && e.target && e.target.closest && e.target.closest('#pricingForm')) renderComplianceBanner();
+  }));
+  // After a save: ask the server what is still open.
+  async function mlRefreshIssues(token){
+    if(!document.getElementById('complianceBanner')) return;
+    try{
+      const fresh = await fetch(API_BASE + '/api/update-listing-pricing?token=' + encodeURIComponent(token)).then(r => r.json());
+      if(!fresh || !fresh.listing) return;
+      mlIssues = Array.isArray(fresh.openIssues) ? fresh.openIssues : [];
+      mlIssueReason = fresh.listing.admin_status_reason || '';
+      mlLiveAgain = !mlIssues.length && fresh.listing.status !== 'blocked';
+      renderComplianceBanner();
+      if(mlLiveAgain) document.getElementById('complianceBanner').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }catch(e){}
+  }
+
   function updateLeafletPreview(lat, lng){
     const container = document.getElementById('listingMapPreview');
     if(!container || !window.L || !lat || !lng) return;
@@ -885,6 +942,9 @@
         maxZoom: 19
       }).addTo(leafletMapInstance);
       leafletMarkerInstance = L.marker(position, { draggable: true }).addTo(leafletMapInstance);
+      // Drawn while the page is still laying out: re-measure, or the map
+      // stays grey apart from one corner.
+      setTimeout(() => { try{ leafletMapInstance.invalidateSize(); }catch(e){} }, 300);
       leafletMarkerInstance.on('dragend', () => {
         const p = leafletMarkerInstance.getLatLng();
         onLeafletPinMoved(p.lat, p.lng);
@@ -963,11 +1023,15 @@
         cityWarningEl.textContent = 'Couldn\'t auto-fill City/Area in English for this address — please type them in yourself below.';
         cityWarningEl.style.display = 'block';
       }
+      // Villages and rural homes often have no sublocality: then the
+      // locality, the tehsil (administrative_area_level_3) or a smaller
+      // division, whichever is not the city itself.
+      const notCity = (c) => (c && (!cityComponent || c.long_name !== cityComponent.long_name)) ? c : null;
       const areaComponent = findAddressComponent(['sublocality_level_1', 'sublocality', 'neighborhood'])
-        || (() => {
-          const locality = findAddressComponent(['locality']);
-          return (locality && cityComponent && locality.long_name !== cityComponent.long_name) ? locality : null;
-        })();
+        || notCity(findAddressComponent(['locality']))
+        || notCity(findAddressComponent(['administrative_area_level_4']))
+        || notCity(findAddressComponent(['administrative_area_level_3']))
+        || notCity(findAddressComponent(['postal_town']));
       const areaName = latinNameFor(areaComponent);
       if(areaName){
         document.getElementById('listingArea').value = areaName;
@@ -994,6 +1058,8 @@
     }
 
     updateLeafletPreview(lat, lng);
+    // Filled from the address, not typed: check the hidden-listing banner now.
+    try{ renderComplianceBanner(); }catch(e){}
   }
 
   // Reverse-geocodes a dragged pin position — refreshes the formatted-
@@ -2193,9 +2259,11 @@
         // yet at all.
         const pricingFormEl = document.getElementById('pricingForm');
         const banner = document.createElement('div');
-        banner.style.cssText = 'background:#fdece8; border:1px solid #e0a99c; padding:14px 16px; margin-bottom:20px; border-radius:4px;';
-        banner.innerHTML = `<p style="font-size:13.5px; margin:0; color:#a3402f;"><strong>This listing is temporarily hidden from guests:</strong> ${escM(l.admin_status_reason || 'An outstanding requirement needs to be fixed.')} It'll go back live automatically as soon as this is fixed and saved.</p>`;
+        banner.id = 'complianceBanner';
         pricingFormEl.parentElement.insertBefore(banner, pricingFormEl);
+        mlIssues = Array.isArray(data.openIssues) ? data.openIssues : [];
+        mlIssueReason = l.admin_status_reason || '';
+        renderComplianceBanner();
       }
 
       document.getElementById('propertyNameHeading').textContent = l.property_name;
@@ -2215,6 +2283,7 @@
         confirmEl.style.display = 'block';
         updateLeafletPreview(l.latitude, l.longitude);
       }
+      try{ renderComplianceBanner(); }catch(e){}
       // Real INR values from the server, kept aside as the baseline —
       // display fields get derived FROM this every time the currency
       // selector changes, rather than converting the already-converted
@@ -2551,6 +2620,7 @@
         // Never "your changes are live" when part of them is not: say so, and point at the note.
         confirmMsg.textContent = data.warning ? 'Saved — except what the note here says is not live yet.' : 'Saved — your changes are live.';
         confirmMsg.style.display = 'block';
+        await mlRefreshIssues(token);
         // Show what was actually saved (not what was typed): the extra-guest numbers as the server now has them.
         try {
           const fresh = await fetch(API_BASE + '/api/update-listing-pricing?token=' + encodeURIComponent(token)).then(r => r.json());
