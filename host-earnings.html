@@ -102,6 +102,9 @@
     font-size:12px; padding:5px 10px; border:1px solid #e0d5c0; background:white;
     font-family:inherit; color:inherit; max-width:220px;
   }
+  /* Same height and type as the buttons beside them on a computer (16 Dec 2026);
+     phones keep 16px so iOS does not zoom in on tap. */
+  @media (min-width:561px){ .an-controls select.an-select{ font-size:12px !important; min-height:28px; padding:4px 10px; } }
   .an-clear{
     font-size:11px; margin-left:8px; padding:2px 8px; border:1px solid #e0d5c0;
     background:white; cursor:pointer; font-family:inherit; color:#8a6c39;
@@ -1869,6 +1872,6 @@ async function loadBookingChanges(){
 }
 if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadBookingChanges); else loadBookingChanges();
 </script>
-<script src="aerva-header.js?v=2026-11-25d" defer></script>
+<script src="aerva-header.js?v=2026-12-16a" defer></script>
 </body>
 </html>

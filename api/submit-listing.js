@@ -243,6 +243,16 @@ module.exports = async (req, res) => {
   // POST { sortPhotos: { photos: [{ id, data }] } } — small copies of the
   // host's photos, sorted into the form's sections (_photo-sort.js).
   // Nothing is saved; the form places them and the host can move them.
+  // POST { describeHome: { name, type, city, area, bedrooms, guests,
+  // amenities, services, pets, checkIn, checkOut, notes } } — Arya's first
+  // draft of the description (_describe-home.js). Nothing is saved.
+  if (req.body && req.body.describeHome && typeof req.body.describeHome === 'object') {
+    try { return res.status(200).json(await require('./_describe-home').describeHome(sql, logAudit, guestId, req.body.describeHome)); }
+    catch (err) {
+      if (!err.isUserFacing) console.error('describeHome failed:', err);
+      return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Arya cannot write a draft right now. Please write a few lines yourself.' });
+    }
+  }
   if (req.body && req.body.sortPhotos) {
     try { return res.status(200).json(await require('./_photo-sort').sortPhotos(sql, logAudit, guestId, req.body.sortPhotos)); }
     catch (err) {
@@ -569,6 +579,10 @@ module.exports = async (req, res) => {
           console.warn('submit-listing rejected: missing required text fields');
           return res.status(400).json({ error: 'Missing required fields' });
         }
+        // A real description, not a placeholder (owner, 16 Dec 2026: "Keep the description mandatory").
+        if (String(description).replace(/\s+/g, ' ').trim().length < 30) {
+          return res.status(400).json({ error: 'Please describe the property in at least one full sentence (30 characters or more).' });
+        }
         // A Resort's real capacity lives in its rooms (see listing_rooms
         // and manage-listing.html's Rooms tab) — max_guests on the
         // listing itself isn't meaningful there, and rooms aren't even
@@ -598,10 +612,9 @@ module.exports = async (req, res) => {
           console.warn('submit-listing rejected: city/area not in Latin script');
           return res.status(400).json({ error: 'Please enter the city and area in English (Latin script) — e.g. "Pune", not a local-script spelling.' });
         }
-        if (!Array.isArray(exteriorPhotoUrls) || exteriorPhotoUrls.length === 0) {
-          console.warn('submit-listing rejected: no exterior photos');
-          return res.status(400).json({ error: 'At least 1 exterior photo is required' });
-        }
+        // Exterior photos are optional (owner, 17 Dec 2026). Every bedroom
+        // and required space below still needs a photo, so a home is never
+        // sent without photos.
         // Named, per-space validation — replacing the old flat "at least
         // N interior photos total" count. A villa/home has one shared
         // Kitchen/Washroom/Living Room worth documenting once; a Resort
@@ -696,8 +709,10 @@ module.exports = async (req, res) => {
     // star, same as the property form) — that choice wins whenever it's
     // actually one of the photos being saved; only falls back to this
     // auto-default when no explicit choice was made at all.
-    const defaultCoverPhotoUrl = safeInteriorUrls[0] || safeExteriorUrls[0] || null;
-    const allSubmittedPhotoUrls = [...safeExteriorUrls, ...safeInteriorUrls];
+    // With no exterior or shared-space photo, the first room photo is the cover.
+    const firstRoomUrl = (Array.isArray(roomPhotos) ? roomPhotos : []).map(r => r && (Array.isArray(r.urls) ? r.urls.find(isAervaBlobUrl) : (isAervaBlobUrl(r.url) ? r.url : null))).find(Boolean) || null;
+    const defaultCoverPhotoUrl = safeInteriorUrls[0] || safeExteriorUrls[0] || firstRoomUrl || null;
+    const allSubmittedPhotoUrls = [...safeExteriorUrls, ...safeInteriorUrls, ...(firstRoomUrl ? [firstRoomUrl] : [])];
     const safeCoverPhotoUrl = (coverPhotoUrl && allSubmittedPhotoUrls.includes(coverPhotoUrl))
       ? coverPhotoUrl
       : defaultCoverPhotoUrl;

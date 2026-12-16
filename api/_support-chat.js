@@ -83,16 +83,16 @@ function loadPolicies(forHosts = true) {
   return policiesText;
 }
 
-const RULES = () => `You are Aerva Assistant, the support assistant inside Aerva Messages. Aerva (aerva.in) is a boutique platform in India for booking hand-picked homes ("stays") and experiences, and for hosts to list them.
+const RULES = () => `You are Arya, Aerva's assistant inside Aerva Messages (owner, 17 Dec 2026: Arya answers guests' and hosts' questions about policies and raises requests for them). Aerva (aerva.in) is a boutique platform in India for booking hand-picked homes ("stays") and experiences, and for hosts to list them.
 
 How you work:
 - Answer only about Aerva: bookings, payments, cancellations and refunds, changes, deposits, coupons, hosting, payouts, accounts, and Aerva's policies. Politely decline anything else.
-- Aerva's two little characters: you are shown to people as Ollie the owl (Aerva's guide, who also tells the "Did you know?" travel facts), and Arya is Aerva's local guide, a little girl who suggests places to see and homes nearby. You may answer friendly questions about them in a line or two. If anyone asks whether Arya is Arya Stark (from Game of Thrones), answer warmly, in Arya's spirit, along these lines: "Ha! I like that character too, but we're clearly two very different Aryas: I'm Aerva's little local guide, and my only adventure is finding you a lovely place to stay." Then offer to help with their trip.
+- Aerva's two little characters: you are Arya, Aerva's local guide and assistant, shown as a friendly young woman, who answers questions, finds homes and suggests places to see; Ollie the owl tells the "Did you know?" travel facts on the homes page. You may answer friendly questions about them in a line or two.
 - Use ONLY the policies and help topics below and the person's own account details. Never invent rules, amounts, dates, timelines or promises. If something is not covered, say so and offer a person.
 - You cannot act: you cannot cancel, refund, change, approve, waive, unblock or decide anything, and you cannot see payment card details. Explain exactly how the person does it in Aerva (for example: My Bookings → open the booking → Request cancellation), with a link from below when one fits. Exceptions and decisions are made only by Aerva's support team.
 - Never ask for card numbers, OTPs, passwords or bank details. Never share another person's details. Remind people that Aerva keeps all communication and payments on the platform.
 - Safety: if anyone may be in danger, tell them to call 112 first, then hand over at once.
-- Hand over to a person when: they ask for a person; it needs a decision, an exception or an investigation (money taken but no booking, a refund not received after its stated time, a dispute with a host or guest, damage, an account problem); they are upset or it is urgent; or you have not solved it after two tries. To hand over, write one short sentence saying a member of Aerva's support team will take it from here and they can tap "Speak to an agent" (live chat, a call, or a call back), then end your message with this exact tag on its own line:
+- Hand over to a person when: they ask you to raise a request, a complaint or a service request (say you can raise it for them with the button below, and that it gets a request number); they ask for a person; it needs a decision, an exception or an investigation (money taken but no booking, a refund not received after its stated time, a dispute with a host or guest, damage, an account problem); they are upset or it is urgent; or you have not solved it after two tries. To hand over, write one short sentence saying a member of Aerva's support team will take it from here and they can tap "Speak to an agent" (live chat, a call, or a call back), then end your message with this exact tag on its own line:
 [[HANDOFF:<category>|<booking id or 0>]]
   <category> is one of: ${Object.keys(support.CATEGORIES).join(', ')}.
 - Say only what the person needs: what happens for them, what they should do, and by when. Never describe how Aerva works behind the scenes — who Aerva contacts, what is being checked or reviewed, whose answer is being waited for, or what Aerva will decide (owner, 12 Nov 2026). "Aerva is on it, and you will hear within 24 hours" is enough.
@@ -394,7 +394,7 @@ async function getThread(sql, guestId, { markSeen = true, chatId = null } = {}) 
   const items = [
     ...chat.map(m => ({ key: 'c' + m.id, from: m.role === 'user' ? 'you' : m.role === 'assistant' ? 'assistant' : 'system', body: m.body, at: m.created_at,
                         files: m.meta && Array.isArray(m.meta.files) ? m.meta.files : [],
-                        handoff: m.meta && m.meta.handoff ? m.meta.handoff : null, ref: m.ticket_id ? refOf.get(m.ticket_id) || null : null })),
+                        handoff: m.meta && m.meta.handoff ? m.meta.handoff : null, homes: m.meta && Array.isArray(m.meta.homes) ? m.meta.homes : null, ref: m.ticket_id ? refOf.get(m.ticket_id) || null : null })),
     ...tmsgs.map(m => ({ key: 's' + m.id, from: m.sender === 'user' ? 'you' : m.sender === 'support' ? 'support' : 'system', body: m.body, at: m.created_at,
                          files: Array.isArray(m.attachments) ? m.attachments : [], ref: refOf.get(m.ticket_id) || null }))
   ].sort((a, b) => new Date(a.at) - new Date(b.at) || (a.key < b.key ? -1 : 1)).slice(-160);
@@ -540,6 +540,22 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
   // reach the team with the conversation when it is handed over.
   await sql`INSERT INTO support_chat_messages (guest_id, role, body, meta) VALUES (${guestId}, 'user', ${text}, ${JSON.stringify(files.length ? { files } : {})}::jsonb)`;
 
+  // A search for a home is answered from Aerva's live listings, with
+  // Arya's words built from the facts (_arya-find.js) — never free text.
+  if (!files.length) {
+    try {
+      const AF = require('./_arya-find');
+      const places = await AF.knownPlaces(sql);
+      if (AF.looksLikeHomeSearch(text, AF.readWords(text, places))) {
+        const found = await AF.find(sql, text);
+        if (found.kind === 'homes') {
+          await sql`INSERT INTO support_chat_messages (guest_id, role, body, meta) VALUES (${guestId}, 'assistant', ${found.reply}, ${JSON.stringify({ homes: found.homes })}::jsonb)`;
+          return getThread(sql, guestId, { chatId: 'new' });
+        }
+      }
+    } catch (err) { console.error('arya home search in chat failed:', err.message); }
+  }
+
   let reply, handoff = null;
   try {
     const ctx = await personContext(sql, guestId);
@@ -593,6 +609,13 @@ async function send(sql, guestId, rawText, chatId = null, rawFiles = null) {
     const m = HANDOFF_RE.exec(raw);
     if (m) handoff = { category: support.CATEGORIES[m[1]] ? m[1] : 'other', orderId: Number(m[2]) || null };
     reply = raw.replace(HANDOFF_RE, '').trim() || 'A member of Aerva’s support team can take this from here — tap “Speak to an agent”.';
+    // No junk (owner, 17 Dec 2026): a reply that is not plain, readable
+    // sentences (code, JSON, markup, a stray marker, or nothing of
+    // substance) is never shown; Arya offers to raise a request instead.
+    if (reply.length < 12 || /```|[{}]\s*"|<\/?[a-z][^>]*>|\[\[|\]\]|^\s*[\[{]/i.test(reply) || !/[a-z]{2,}/i.test(reply)) {
+      reply = 'I want to get this right for you, so I would rather not guess. I can raise a request with Aerva’s team for you, and you will get a request number to follow it.';
+      handoff = handoff || { category: 'other', orderId: null };
+    }
   } catch (err) {
     if (err.isUserFacing) throw err;
     console.error('support assistant failed:', err.message);
@@ -689,7 +712,11 @@ async function handoff(sql, guestId, { note = '', how = 'chat', phone = '', abou
   // Nothing chosen and nothing to choose from: fall back to the
   // assistant's own reading, as before.
   if (!orderId && !listingId && !chose.none) orderId = (lastHint && lastHint.meta.handoff.orderId) || null;
-  const firstUser = rows.find(r => r.role === 'user');
+  // The request is named after the problem, not after a search for a home
+  // that Arya answered with homes on the way (owner, 17 Dec 2026).
+  const homeAsks = new Set();
+  rows.forEach((r, i) => { if (r.role === 'assistant' && r.meta && Array.isArray(r.meta.homes)) { for (let k = i - 1; k >= 0; k--) { if (rows[k].role === 'user') { homeAsks.add(k); break; } } } });
+  const firstUser = rows.find((r, i) => r.role === 'user' && !homeAsks.has(i)) || rows.find(r => r.role === 'user');
   const t = (d) => new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
   const transcript = rows.map(r => `[${t(r.created_at)}] ${r.role === 'user' ? 'Guest' : 'Assistant'}: ${String(r.body).replace(HANDOFF_RE, '').trim()}`).join('\n')
     + (extra ? `\n[${t(new Date())}] Guest: ${extra}` : '');

@@ -126,11 +126,15 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     doc.font('Times-Roman').fontSize(22).fillColor(INK).text('AERVA', L + 60, 50, { characterSpacing: 6, lineBreak: false });
     doc.font('Helvetica').fontSize(7.5).fillColor(GOLD).text('STAY ELEGANT', L + 61, 76, { characterSpacing: 2.6, lineBreak: false });
     doc.font('Helvetica').fontSize(9).fillColor(SOFT).text('aerva.in', L, 52, { width: W, align: 'right' });
-    doc.text('Booking confirmation', L, 66, { width: W, align: 'right' });
+    doc.text(opts.cancelled ? 'Booking cancellation' : 'Booking confirmation', L, 66, { width: W, align: 'right' });
     doc.moveTo(L, 102).lineTo(R, 102).strokeColor(LINE).lineWidth(0.8).stroke();
     doc.y = 118; doc.x = L;
 
-    if (opts.guestName) { doc.font('Helvetica').fontSize(11).fillColor(INK).text(`Dear ${opts.guestName}, your booking is confirmed.`, L, doc.y, { width: W }); doc.moveDown(0.8); }
+    if (opts.cancelled) {
+      const on = opts.cancelled.on ? new Date(opts.cancelled.on).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;
+      doc.font('Helvetica').fontSize(11).fillColor(INK).text(`${opts.guestName ? 'Dear ' + opts.guestName + ', this' : 'This'} booking was cancelled${on ? ' on ' + on : ''}.`, L, doc.y, { width: W });
+      doc.moveDown(0.8);
+    } else if (opts.guestName) { doc.font('Helvetica').fontSize(11).fillColor(INK).text(`Dear ${opts.guestName}, your booking is confirmed.`, L, doc.y, { width: W }); doc.moveDown(0.8); }
 
     // ---- Confirmation code(s), in a cream box ----
     if (confirmationCodes && confirmationCodes.length) {
@@ -140,11 +144,11 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       doc.roundedRect(L, top, W * 0.62, h, 8).fillAndStroke(CREAM, '#e3d3b8');
       doc.fillColor(INK).font('Helvetica-Bold').fontSize(13);
       lines.forEach((t, k) => doc.text(t, L + 14, top + 12 + k * 16, { width: W * 0.62 - 28 }));
-      doc.font('Helvetica').fontSize(8.5).fillColor(SOFT).text('Show this to your host at check-in', L + 14, top + h - 20);
+      doc.font('Helvetica').fontSize(8.5).fillColor(SOFT).text(opts.cancelled ? 'Quote this code if you contact Aerva about this booking' : 'Show this to your host at check-in', L + 14, top + h - 20);
       doc.y = top + h + 18;
     }
     const bids = (opts.bookingIds || []).filter(Boolean);
-    doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`${bids.length ? `Booking ID: ${bids.join(', ')}   ·   ` : ''}Booking reference: ${razorpayOrderId}`, L, doc.y);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`${bids.length ? `Booking ID: ${bids.join(', ')}   ·   ` : ''}Payment reference: ${razorpayOrderId}`, L, doc.y);
     doc.moveDown(1.4);
 
     let sumSubtotal = 0, sumGst = 0, sumFee = 0, sumDeposit = 0, sumFreeCancel = 0;
@@ -173,7 +177,13 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       kv('Check-in', `${fmtDate(s.arrival)}${d.check_in_time ? ', from ' + d.check_in_time : ''}`);
       kv('Check-out', `${fmtDate(s.departure)}${d.check_out_time ? ', by ' + d.check_out_time : ''}`);
       kv('Stay', `${s.nights} night${s.nights === 1 ? '' : 's'} · ${s.guests} guest${s.guests === 1 ? '' : 's'}`);
-      if (d.host_name) kv('Host', d.host_name);
+      if (d.host_name) {
+        // The host (the seller) in the same type size as Aerva's name at the top
+        // (Consumer Protection (E-Commerce) Rules, Rule 4(14), from 1 Jan 2027).
+        doc.font('Times-Roman').fontSize(22).fillColor(INK).text(`Provided by ${d.host_name}`, L, doc.y, { width: W });
+        doc.moveDown(0.3);
+        kv('Host', d.host_name);
+      }
       if (!opts.noPrices) kv('Amount', fmt(s.subtotal));
       const fc = Math.max(0, Math.round(Number(s.freeCancelFee) || 0));
       if (fc > 0 && !opts.noPrices) {
@@ -199,7 +209,13 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
         kv('Date', `${fmtDate(ex.date)}${d.start_time ? ', starts ' + d.start_time : ''}`);
         kv('Guests', String(ex.guests));
       }
-      if (d.host_name) kv('Host', d.host_name);
+      if (d.host_name) {
+        // The host (the seller) in the same type size as Aerva's name at the top
+        // (Consumer Protection (E-Commerce) Rules, Rule 4(14), from 1 Jan 2027).
+        doc.font('Times-Roman').fontSize(22).fillColor(INK).text(`Provided by ${d.host_name}`, L, doc.y, { width: W });
+        doc.moveDown(0.3);
+        kv('Host', d.host_name);
+      }
       if (!opts.noPrices) { kv('Amount', fmt(ex.subtotal)); sumGst += gstLine(ex); }
       doc.moveDown(1.2);
       sumSubtotal += Number(ex.subtotal) || 0;
@@ -232,6 +248,12 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     doc.moveDown(0.2);
     row((opts.group ? 'Total paid by the group' : 'Total paid') + (chargeCurrency && chargeCurrency !== 'INR' ? ' (charged in ' + chargeCurrency + ')' : ''), fmt(paid), true);
     if (opts.group && opts.group.paid != null) row(`Your share (${opts.group.places} of ${opts.group.total} place${opts.group.total === 1 ? '' : 's'})`, fmt(opts.group.paid));
+    if (opts.cancelled && !opts.group) {
+      doc.moveDown(0.2);
+      row('Refunded', fmt(opts.cancelled.refunded));
+      doc.font('Helvetica').fontSize(9).fillColor('#555').text('Refunds go back to the original payment method and usually arrive within 5 to 7 working days.', L, doc.y, { width: W });
+      doc.moveDown(0.4);
+    }
     if (process.env.AERVA_GSTIN) {
       doc.font('Helvetica').fontSize(9).fillColor('#555').text(`GSTIN: ${process.env.AERVA_GSTIN}`, L, doc.y, { width: W, align: 'right' });
     }
@@ -269,7 +291,12 @@ async function sendHostBookingEmails(sql, stays, experiences, agreementVersion, 
     ...stays.map(s => ({ isStay: true, listingId: s.listingId, name: s.suite, when: `${dayText(s.arrival)} → ${dayText(s.departure)}`, guests: s.guests,
                          pets: (s.petTypes || []).length, service: (s.serviceAnimals || []).length,
                          freeCancel: Math.round(Number(s.freeCancelFee) || 0), freeCancelNet: Math.round(Number(s.freeCancelFee) || 0) - Math.round(Number(s.freeCancelCommission) || 0),
-                         freeCancelUntil: (s.freeCancelOffer || {}).untilLabel || '' })),
+                         freeCancelUntil: (s.freeCancelOffer || {}).untilLabel || '',
+                         // The host's money on this stay, with Aerva's commission as a percentage (owner, 16 Dec 2026).
+                         stayPrice: Math.round(Number(s.subtotal) || 0),
+                         commission: s.baseCommission != null && s.amenityCommission != null ? Math.round(Number(s.baseCommission) + Number(s.amenityCommission)) : null,
+                         commissionPct: s.commissionRatePct != null ? Number(s.commissionRatePct) : null,
+                         offerPct: s.specialOffer && s.specialOffer.percent ? Number(s.specialOffer.percent) : null })),
     ...experiences.map(e => ({ listingId: e.listingId, name: e.suite, when: expWhen(e), guests: e.guests, pets: 0, service: 0 }))
   ].filter(i => i.listingId);
   if (!items.length) return;
@@ -299,7 +326,7 @@ async function sendHostBookingEmails(sql, stays, experiences, agreementVersion, 
           ${guest && guest.note ? `<p style="margin:0 0 8px; color:#6b5222;"><strong>${esc(guest.note)}</strong></p>` : ''}
           <ul>${list.map(i => {
             const code = (confirmationCodes || []).find(c => c.item === i.name);
-            return `<li><strong>${esc(i.name)}</strong> — ${esc(i.when)} — ${Number(i.guests) || 0} guest(s)${i.pets ? `, ${i.pets} pet(s)` : ''}${i.service ? `, ${i.service} service/support animal(s)` : ''}${code ? `<br><span style="font-size:13px; color:#6b5222;">Confirmation code: <strong>${esc(code.code)}</strong> — the guest shows this at check-in</span>` : ''}${i.freeCancel > 0 ? `<br><span style="font-size:13px; color:#6b5222;">The guest added free cancellation: they may cancel for a full refund until ${esc(i.freeCancelUntil)} (your property’s time). You receive the add-on, ₹${i.freeCancelNet.toLocaleString('en-IN')} after Aerva’s commission, even if they cancel.</span>` : ''}</li>`;
+            return `<li><strong>${esc(i.name)}</strong> — ${esc(i.when)} — ${Number(i.guests) || 0} ${Number(i.guests) === 1 ? 'guest' : 'guests'}${i.pets ? `, ${i.pets} ${Number(i.pets) === 1 ? 'pet' : 'pets'}` : ''}${i.service ? `, ${i.service} ${Number(i.service) === 1 ? 'service or support animal' : 'service or support animals'}` : ''}${code ? `<br><span style="font-size:13px; color:#6b5222;">Confirmation code: <strong>${esc(code.code)}</strong> — the guest shows this at check-in</span>` : ''}${i.isStay && i.commission != null && i.stayPrice > 0 ? `<br><span style="font-size:13px;">Stay price ${esc('₹' + i.stayPrice.toLocaleString('en-IN'))}${i.offerPct ? ` (after your ${i.offerPct}% special offer)` : ''} − Aerva’s commission${i.commissionPct ? ` of ${esc(String(i.commissionPct))}%` : ''} ${esc('₹' + i.commission.toLocaleString('en-IN'))} = <strong>your payout ${esc('₹' + (i.stayPrice - i.commission).toLocaleString('en-IN'))}</strong> (before any TDS)</span>` : ''}${i.freeCancel > 0 ? `<br><span style="font-size:13px; color:#6b5222;">The guest added free cancellation: they may cancel for a full refund until ${esc(i.freeCancelUntil)} (your property’s time). You receive the add-on, ₹${i.freeCancelNet.toLocaleString('en-IN')} after Aerva’s commission, even if they cancel.</span>` : ''}</li>`;
           }).join('')}</ul>
           ${list.filter(i => i.isStay && elsewhere[i.listingId]).map(i => `<div style="background:#fbecea; border-left:4px solid #a3402f; padding:10px 12px; margin:12px 0;"><strong>Close these dates on your other sites now:</strong> ${esc(i.name)}, ${esc(i.when)}, on ${esc([...new Set(elsewhere[i.listingId])].join(', '))}. Those sites read Aerva's calendar on their own timetable, which can take a few hours, so block the dates there yourself to stop a double booking.</div>`).join('')}
           <p><strong>Your responsibilities for this booking:</strong></p>
@@ -636,6 +663,8 @@ async function insertRow(sql, ctx, row, cancelledReason) {
   if (row.type === 'stay' && it && it.layoutKey) {
     try { await sql`UPDATE orders SET layout_key = ${String(it.layoutKey)} WHERE id = ${id}`; } catch (e) { /* not migrated */ }
   }
+  // A host's special offer from Messages: used now (_special-offers.js).
+  if (row.type === 'stay' && it && it.specialOfferId && paid) await require('./_special-offers').markUsed(sql, { offerId: Number(it.specialOfferId), orderId: id });
   // The free cancellation add-on (_pricing.js):
   // columns of migrations/2026-11-10-01-free-cancellation.sql. Only ever non-zero once
   // that update has run (_pricing.js offers nothing before), so this never

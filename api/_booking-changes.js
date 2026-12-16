@@ -436,12 +436,30 @@ async function requestChange(sql, { orderId, guestId, input }) {
   return row;
 }
 
-async function withdrawChange(sql, { changeId, guestId }) {
+async function withdrawChange(sql, { changeId, guestId, ctx = {} }) {
   const r = await sql`UPDATE booking_changes SET status = 'withdrawn', decided_at = now()
                       WHERE id = ${changeId} AND guest_id = ${guestId} AND status IN ('pending', 'awaiting_payment') RETURNING order_id, razorpay_order_id`;
   if (!r.length) throw userError('This change can no longer be withdrawn.', 409);
   if (r[0].razorpay_order_id) await releaseHolds(sql, { razorpayOrderId: r[0].razorpay_order_id, reason: 'closed' });
   await postThreadMessage(sql, r[0].order_id, 'guest', 'I have withdrawn my change request.');
+  try { await logAudit(sql, { action: 'booking_change_withdrawn', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'order', targetId: r[0].order_id,
+    metadata: { changeId, ip: ctx.ip || null, device: ctx.userAgent || null, at: new Date().toISOString() }, ip: ctx.ip || null, userAgent: ctx.userAgent || null }); } catch (e) { /* audit is best-effort */ }
+  // Withdrawn: any request with Aerva about it closes by itself, and the host,
+  // who was emailed about the change, is told it no longer needs an answer
+  // (owner, 16 Dec 2026).
+  try {
+    const row = (await sql`SELECT to_jsonb(c) AS j FROM booking_changes c WHERE id = ${changeId}`)[0];
+    const j = (row && row.j) || {};
+    const S = require('./_support');
+    const record = (j.guest_ticket_id || j.host_ticket_id) ? await S.withdrawalRecord(sql, guestId, ctx, 'change request') : null;
+    if (j.guest_ticket_id) await S.closeWithdrawn(sql, Number(j.guest_ticket_id), { by: 'guest', record });
+    if (j.host_ticket_id) await S.closeWithdrawn(sql, Number(j.host_ticket_id), { record, note: 'The guest has withdrawn the change request, so this request is now closed. No action is needed from you.' });
+    const o = (await sql`SELECT o.suite_name, l.host_id FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${r[0].order_id}`)[0];
+    const host = o ? (await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0] : null;
+    if (host && host.email) await email(host.email, `Change request withdrawn: ${o.suite_name}`,
+      `<h2 style="font-family:Georgia,serif;">The guest has withdrawn the change request</h2><p><strong>${esc(o.suite_name)}</strong></p>
+       <p>The booking stays as it was. No action is needed from you.</p>`);
+  } catch (e) { console.error('withdrawn change follow-up failed:', e.message); }
   return { ok: true };
 }
 

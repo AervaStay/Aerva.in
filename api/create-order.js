@@ -501,6 +501,20 @@ module.exports = async (req, res) => {
     let safeStays = (Array.isArray(stays) ? stays : []).map(x => Object.assign({}, x, { includedWithExperienceId: undefined, keepArrival: undefined,
       freeCancel: !req.body.group && x && x.freeCancel === true, noFreeCancel: !!req.body.group }));
     const safeExperiences = (Array.isArray(experiences) ? experiences : []).map(x => Object.assign({}, x, { keepDate: undefined }));
+    // A special offer from Messages (_special-offers.js): only the guest it was
+    // sent to can use it, never on a group booking, and only what the database
+    // says about it counts (nothing about the offer is taken from the browser
+    // except its id).
+    for (const x of safeStays) {
+      const offerId = Number(x && x.offerId) || 0;
+      delete x.specialOffer; delete x.offerId;
+      if (!offerId) continue;
+      if (!guestId) { if (quoteOnly) continue; return res.status(401).json({ error: 'Please sign in to use your special offer.' }); }
+      if (req.body.group) return res.status(400).json({ error: 'A special offer cannot be used on a group booking.' });
+      const got = await require('./_special-offers').forCheckout(sql, { offerId, guestId });
+      if (got.error) { if (quoteOnly) continue; return res.status(400).json({ error: got.error, reason: 'offer_unavailable' }); }
+      x.specialOffer = got.offer;
+    }
     const requestedItems = safeStays.length + safeExperiences.length;
 
     if (requestedItems === 0) {

@@ -686,6 +686,8 @@ module.exports = async (req, res) => {
         } catch (err) { /* never blocks the bell */ }
         // Unused Aerva credit: a nudge to use it (_fee-credits.js).
         (await require('./_fee-credits').bellNotice(sql, guest.id)).forEach(n => notifications.push(n));
+        // A booking started and not paid, once reminded (_checkout-reminders.js).
+        (await require('./_checkout-reminders').bellNotifications(sql, guest.id)).forEach(n => notifications.unshift(n));
         // Resolution Center: requests with a reply not opened yet (_support.js).
         (await require('./_support').bellNotifications(sql, guest.id)).forEach(n => notifications.push(n));
         // Payout details: what the host or co-host must do, or is waiting for (_bank-check.js).

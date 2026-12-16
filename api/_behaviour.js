@@ -166,7 +166,20 @@ async function report(sql, { days = 30 } = {}) {
   const order = { high: 0, medium: 1, low: 2 };
   D.sort((a, b) => order[a.priority] - order[b.priority]);
 
-  return { summary, funnel, device, cities, segments, priceBands, priceByCity, guests, mostViewed, lagging, mostWanted,
+  // Partners (owner, 16 Dec 2026): visits, checkouts and paid bookings that came
+  // through a partner's link (?ref=…, _partner-feed.js). Visitors counted once.
+  const partnersMap = {};
+  events.forEach(e => {
+    const r = e.data && e.data.ref; if (!r) return;
+    const p = partnersMap[r] || (partnersMap[r] = { partner: r, visitors: new Set(), checkouts: new Set(), paid: new Set() });
+    p.visitors.add(e.sid);
+    if (e.kind === 'checkout') p.checkouts.add(e.sid);
+    if (e.kind === 'paid') p.paid.add(e.sid);
+  });
+  const partners = Object.values(partnersMap).map(p => ({ partner: p.partner, visitors: p.visitors.size, checkouts: p.checkouts.size, paid: p.paid.size, conversion: pct(p.paid.size, p.visitors.size) }))
+    .sort((a, b) => b.visitors - a.visitors);
+
+  return { summary, funnel, device, cities, segments, priceBands, priceByCity, guests, mostViewed, lagging, mostWanted, partners,
     likes: { factors, loved, disliked }, cancelReasons, supportTopics, arrivalProblems, decisions: D };
 }
 

@@ -378,6 +378,8 @@ function cleanLayouts(input, listing) {
   return { value: { enabled: out.length > 0, items: out.sort((a, b) => a.bedrooms - b.bedrooms) } };
 }
 
+const MAX_NIGHTS = Math.max(1, Number(process.env.AERVA_MAX_NIGHTS) || 90);
+const MAX_DAYS_AHEAD = Math.max(30, Number(process.env.AERVA_MAX_DAYS_AHEAD) || 365);
 async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
   if (!s.listingId || !s.arrival || !s.departure || !s.guests) {
     return { error: `Stay ${i + 1}: missing home selection, dates, or guest count` };
@@ -453,7 +455,7 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       // charge and the capacity check alike.
       const guests = Number(s.guests);
       if (!nights || nights <= 0) {
-        return { error: `Stay ${i + 1}: invalid dates` };
+        return { error: `Stay ${i + 1}: please choose a check-out date after the check-in date.` };
       }
       if (!Number.isInteger(guests) || guests < 1) {
         return { error: `Stay ${i + 1}: please choose the number of guests.` };
@@ -463,7 +465,15 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       // (listings.same_day_until, _booking-rules.js).
       // A change to a booking already under way keeps its original arrival.
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s.arrival)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(s.departure))) {
-        return { error: `Stay ${i + 1}: invalid dates` };
+        return { error: `Stay ${i + 1}: please choose valid dates.` };
+      }
+      // Limits every booking keeps (16 Dec 2026 audit): at most MAX_NIGHTS
+      // nights in one booking (a longer stay is a rental, with its own law
+      // and paperwork), and check-in at most MAX_DAYS_AHEAD days away (hosts'
+      // calendars and prices are not set further out).
+      if (nights > MAX_NIGHTS) return { error: `Stay ${i + 1}: a booking can be for at most ${MAX_NIGHTS} nights. For a longer stay, please contact Aerva Support.`, reason: 'too_long' };
+      if (!s.keepArrival && String(s.arrival) > new Date(Date.now() + MAX_DAYS_AHEAD * 864e5).toISOString().slice(0, 10)) {
+        return { error: `Stay ${i + 1}: bookings open up to ${Math.round(MAX_DAYS_AHEAD / 30)} months ahead. Please choose an earlier check-in date.`, reason: 'too_far' };
       }
       const earliest = earliestArrival(listing.timezone, Date.now(), Number(listing.same_day_until) || 24);
       if (!s.keepArrival && String(s.arrival) < earliest) {
@@ -585,7 +595,22 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       // A promotion set on one resort room applies to that room only; one
       // with no room (room_id NULL) applies to the whole listing.
       const promoRows = await activePromotions(sql, listing.id, room ? room.id : null);
-      const discountAmount = calculateDiscount(listing, nights, s.arrival, beforeDiscount, promoRows);
+      let discountAmount = calculateDiscount(listing, nights, s.arrival, beforeDiscount, promoRows);
+      // A host's special offer from Messages (_special-offers.js), already
+      // checked for this guest by create-order.js. It holds only for its own
+      // home, dates and guests; the bigger discount wins, never both.
+      let specialOfferId = null;
+      if (s.specialOffer && s.specialOffer.id) {
+        const so = s.specialOffer;
+        const sameGuests = Number(so.adults) === Number(s.adults || guests) && Number(so.children || 0) === Number(s.children || 0) && Number(so.infants || 0) === Number(s.infants || 0);
+        if (Number(so.listingId) !== Number(listing.id) || so.arrival !== s.arrival || so.departure !== s.departure || !sameGuests || room) {
+          const nd = (x) => new Date(x + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+          return { error: `Stay ${i + 1}: the special offer is for ${nd(so.arrival)} – ${nd(so.departure)} with ${so.adults} ${Number(so.adults) === 1 ? 'adult' : 'adults'}${so.children ? `, ${so.children} ${Number(so.children) === 1 ? 'child' : 'children'}` : ''}${so.infants ? `, ${so.infants} ${Number(so.infants) === 1 ? 'infant' : 'infants'}` : ''}. Please keep those dates and guests to use it, or book without the offer.`, reason: 'offer_mismatch' };
+        }
+        const pct = Math.max(0, Math.min(20, Math.round(Number(so.percent) || 0)));
+        discountAmount = Math.max(discountAmount, Math.round(beforeDiscount * pct / 100));
+        specialOfferId = Number(so.id);
+      }
 
       // Amenities are priced fresh from the database and are never
       // discounted — the discount applies to the room rate only, not to
@@ -723,6 +748,7 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
         nights,
         subtotal: staySubtotal,
         discountAmount,
+        specialOfferId,
         extraGuestCharge: extraTotal, // broken out for the guest-facing summary
         includedGuests: egTerms.included, extraGuestFee: egTerms.fee, extraGuests,
         petFeeAmount, // broken out for the guest-facing summary

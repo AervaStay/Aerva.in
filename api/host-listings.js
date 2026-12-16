@@ -1942,7 +1942,9 @@ module.exports = async (req, res) => {
         }
         vals[f] = v;
       }
-      const comment = typeof b.comment === 'string' ? b.comment.trim() : '';
+      const commentRaw = typeof b.comment === 'string' ? b.comment.trim() : '';
+      let comment = commentRaw;   // no contact details in a review (16 Dec 2026 audit)
+      try { comment = String(require('./_redact').redactContactInfo(commentRaw).displayText || commentRaw); } catch (e) { comment = commentRaw; }
       if (comment.length < 10) return res.status(400).json({ error: 'Please write at least 10 characters about this guest.' });
 
       // guest_reviews.rating predates the factor columns and is still read
@@ -2198,8 +2200,16 @@ module.exports = async (req, res) => {
       try { viewerAbout = ((await sql`SELECT profile_about FROM guests WHERE id = ${guestId}`)[0] || {}).profile_about || null; } catch (e) {}
       const profile = await buildProfile(sql, guest, { viewerAbout });
 
+      // The guest's badge (tier_current, as the guest's own header shows it) and
+      // the id the host's "how was this earned" popover asks about (_badge-facts.js).
+      let tier = null;
+      try {
+        const cur = await sql`SELECT tier_key FROM tier_current WHERE subject_type = 'guest' AND subject_id = ${guest.guest_id}`;
+        const T = require('./_tiers'); const t = T.tierByKey(T.GUEST_TIERS, cur[0] && cur[0].tier_key);
+        tier = t && t.key !== 'guest' ? { key: t.key, label: t.label } : null;
+      } catch (e) { tier = null; }
       return res.status(200).json({
-        guest: { name: profile.name },
+        guest: { name: profile.name, id: guest.guest_id, tier },
         profile,
         summary: sumF ? { count: reviews.length, score: reviewScore(sumF, GUEST_FACTORS), factors: pick(sumF) } : { count: reviews.length },
         reviews: out
@@ -2210,6 +2220,34 @@ module.exports = async (req, res) => {
     }
   }
 
+  // GET ?priceCheck=1&listingId=&min=&max= → prices of similar homes, guest
+  // demand and how offers did (_price-check.js; owner, 16 Dec 2026).
+  if (req.method === 'GET' && req.query.priceCheck === '1') {
+    try {
+      const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      const out = await require('./_price-check').hostReport(sql, { hostId: g.host_id, listingId: Number(req.query.listingId) || 0, min: req.query.min, max: req.query.max });
+      if (out.error) return res.status(out.status || 400).json({ error: out.error });
+      return res.status(200).json(out);
+    } catch (err) {
+      console.error('priceCheck failed:', err);
+      return res.status(500).json({ error: 'Could not load the price check right now. Please try again.' });
+    }
+  }
+  // GET ?coach=1&listingId= → Arya's plan when bookings are not coming (_host-coach.js).
+  if (req.method === 'GET' && req.query.coach === '1') {
+    try {
+      const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      const manage = typeof req.query.manage === 'string' && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=[\w.\-~%]+$/.test(req.query.manage) ? req.query.manage : '';
+      const out = await require('./_host-coach').plan(sql, { hostId: g.host_id, listingId: Number(req.query.listingId) || 0, manageLink: manage });
+      if (out.error) return res.status(out.status || 400).json({ error: out.error });
+      return res.status(200).json(out);
+    } catch (err) {
+      console.error('coach failed:', err);
+      return res.status(500).json({ error: 'Could not load Arya’s plan right now.' });
+    }
+  }
   if (req.method === 'GET' && req.query.analytics === '1') {
     try {
       const guestRows = await sql`SELECT host_id FROM guests WHERE id = ${guestId}`;
@@ -3942,6 +3980,32 @@ module.exports = async (req, res) => {
       return res.status(200).json(await respondDispute(sql, { disputeId: Number(b.disputeId) || 0, hostId: g.host_id, response: b.response, evidence: b.evidence }));
     } catch (err) {
       return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'Could not send your reply.' });
+    }
+  }
+  // POST { replyToReview: { reviewId, text } } → the host's one public reply to
+  // a guest's review of their home (owner, 16 Dec 2026; Reviews Policy).
+  if (req.method === 'POST' && req.body && req.body.replyToReview) {
+    try {
+      const b = req.body.replyToReview;
+      const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      const text = String(b.text || '').replace(/\s+/g, ' ').trim();
+      if (text.length < 2) return res.status(400).json({ error: 'Please write your reply.' });
+      if (text.length > 1000) return res.status(400).json({ error: 'A reply can be at most 1,000 characters.' });
+      // No contact details in a public reply, as in Messages (_redact.js).
+      let clean = text;
+      try { const out = require('./_redact').redactContactInfo(text); clean = String(typeof out === 'string' ? out : (out && out.displayText) || text); } catch (e) { clean = text; }
+      const r = await sql`UPDATE listing_reviews r SET host_reply = ${clean}, host_reply_at = now()
+                          FROM listings l
+                          WHERE r.id = ${Number(b.reviewId) || 0} AND l.id = r.listing_id AND l.host_id = ${g.host_id}
+                            AND r.published_at IS NOT NULL AND r.admin_reverted_at IS NULL AND r.host_reply IS NULL
+                          RETURNING r.id`;
+      if (!r.length) return res.status(409).json({ error: 'This review cannot be replied to (it is not yours, or it already has a reply).' });
+      try { await require('./_audit-log').logAudit(sql, { action: 'review_host_reply', success: true, actorType: 'host', actorIdentifier: String(g.host_id), targetType: 'review', targetId: r[0].id, metadata: { length: clean.length } }); } catch (e) { /* best-effort */ }
+      return res.status(200).json({ success: true, reply: clean });
+    } catch (err) {
+      console.error('replyToReview failed:', err);
+      return res.status(500).json({ error: 'Could not save your reply right now.' });
     }
   }
   if (req.method === 'POST' && req.body && req.body.respondBookingChange) {

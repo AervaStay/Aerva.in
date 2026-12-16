@@ -44,7 +44,7 @@ const MANDATORY = [
   { key: 'mandatory_pincode', label: 'PIN code is missing', what: 'the PIN code', ok: (l) => /^\s*\d{6}\s*$/.test(str(l.pincode)) },
   { key: 'mandatory_location', label: 'Map location is missing', what: 'the location on the map (pick the address from the suggestions)', ok: (l) => Number(l.latitude) !== 0 && Number(l.longitude) !== 0 && isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && l.latitude != null && l.longitude != null },
   { key: 'mandatory_price', label: 'Nightly price is missing', what: 'the price a night', ok: (l) => l.property_type === 'Resort' || Number(l.nightly_rate) > 0 },
-  { key: 'mandatory_photo', label: 'Photos are missing', what: 'at least one photo of the home', ok: (l) => photosOf(l.exterior_photo_urls).length > 0 || str(l.cover_photo_url).length > 0 }
+  { key: 'mandatory_photo', label: 'Photos are missing', what: 'at least one photo of the home', ok: (l) => photosOf(l.exterior_photo_urls).length > 0 || photosOf(l.interior_photo_urls).length > 0 || str(l.cover_photo_url).length > 0 }
   // Only fields a host can fix in Manage listing belong here, or the
   // listing would stay hidden with no way back.
 ];
@@ -93,6 +93,7 @@ const COMPLIANCE_CHECKS = {
 for (const m of MANDATORY) {
   COMPLIANCE_CHECKS[m.key] = {
     label: m.label,
+    what: m.what,
     notDone: (f) => `${f.property_name || 'This listing'}: immediate attention required — the host has not submitted ${m.what}.`,
     message: `Immediate attention required: please submit ${m.what} in Manage listing. Bookings already made are not affected.`,
     deadlineDays: 0,
@@ -213,6 +214,7 @@ async function emailHostAboutFlag(listing, check, deadline) {
       <div style="font-family:sans-serif; max-width:520px;">
         <h2 style="font-family:Georgia,serif;">Action needed on ${esc(listing.property_name)}</h2>
         <p>${esc(check.message)}</p>
+        ${Array.isArray(check.list) && check.list.length ? `<ul style="padding-left:18px;">${check.list.map(t => `<li style="margin:4px 0;">${esc(t)}</li>`).join('')}</ul>` : ''}
         ${check.hideAtOnce
           ? `<p><strong>Immediate attention required: please submit the missing details for ${esc(listing.property_name)}.</strong> Bookings already made are not affected and stay on the terms they were made under.</p>`
           : `<p><strong>Please do this by ${esc(due)}.</strong> If it is still outstanding after that, Aerva may pause the listing until it is fixed. Bookings already confirmed are not affected.</p>`}
@@ -256,6 +258,20 @@ async function runComplianceScan(sql, key) {
 
 // Flags one listing for one requirement (once), hides it at once when the
 // requirement says so, and emails the host. Returns true when newly flagged.
+// While a batch is open, the emails wait and each listing gets ONE email
+// naming everything missing (E2E test, 16 Dec 2026: three missing details
+// sent the host three identical emails at once).
+let emailBatch = null;
+async function flushEmailBatch() {
+  const batch = emailBatch; emailBatch = null;
+  if (!batch) return;
+  for (const { listing, items } of batch.values()) {
+    if (items.length === 1) { await emailHostAboutFlag(listing, items[0].check, items[0].deadline); continue; }
+    const hideAtOnce = items.some(x => x.check.hideAtOnce);
+    const first = items.reduce((a, x) => (!a || new Date(x.deadline) < new Date(a) ? x.deadline : a), null);
+    await emailHostAboutFlag(listing, { hideAtOnce, message: 'Please submit the following details in Manage listing:', list: items.map(x => x.check.what ? x.check.what.charAt(0).toUpperCase() + x.check.what.slice(1) : x.check.message) }, first);
+  }
+}
 async function flagListing(sql, listingId, key) {
   const check = COMPLIANCE_CHECKS[key];
   if (!check) return false;
@@ -272,7 +288,12 @@ async function flagListing(sql, listingId, key) {
   if (!inserted[0]) return false;
   if (check.hideAtOnce) await hideListing(sql, listingId, check, key);
   const lr = await sql`SELECT id, property_name, host_email FROM listings WHERE id = ${listingId}`;
-  if (lr[0]) await emailHostAboutFlag(lr[0], check, inserted[0].deadline);
+  if (lr[0]) {
+    if (emailBatch) {
+      const e = emailBatch.get(lr[0].id) || { listing: lr[0], items: [] };
+      e.items.push({ check, deadline: inserted[0].deadline }); emailBatch.set(lr[0].id, e);
+    } else await emailHostAboutFlag(lr[0], check, inserted[0].deadline);
+  }
   return true;
 }
 
@@ -290,6 +311,7 @@ async function hideListing(sql, listingId, check, key) {
 // opens their dashboard, so a new mandatory field reaches them on their
 // next visit, and a fix done anywhere brings the listing back.
 async function checkHostListings(sql, hostId) {
+  const ownBatch = !emailBatch; if (ownBatch) emailBatch = new Map();
   try {
     const rows = await liveStays(sql, hostId);
     for (const l of rows) {
@@ -303,6 +325,7 @@ async function checkHostListings(sql, hostId) {
   } catch (err) {
     console.error('checkHostListings failed (non-fatal):', err.message);
   }
+  if (ownBatch) await flushEmailBatch();
 }
 
 // Every requirement, scanned in turn. What the daily job runs.
@@ -314,6 +337,7 @@ async function runAllComplianceScans(sql) {
     const open = await sql`SELECT DISTINCT listing_id FROM compliance_flags WHERE resolved_at IS NULL`;
     for (const r of open) await resolveSatisfiedComplianceFlags(sql, r.listing_id, {});
   } catch (err) { console.error('compliance heal failed:', err.message); }
+  const ownBatch = !emailBatch; if (ownBatch) emailBatch = new Map();
   for (const key of Object.keys(COMPLIANCE_CHECKS)) {
     try {
       out.push(await runComplianceScan(sql, key));
@@ -322,6 +346,7 @@ async function runAllComplianceScans(sql) {
       out.push({ key, error: true });
     }
   }
+  if (ownBatch) await flushEmailBatch();
   return out;
 }
 

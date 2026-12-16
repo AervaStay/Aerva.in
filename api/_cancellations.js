@@ -213,7 +213,7 @@ async function cancellationQuote(sql, orderId, guestId) {
   if (guestId != null) {
     try {
       const openChange = await sql`SELECT 1 FROM booking_changes WHERE order_id = ${main.id} AND status IN ('pending', 'awaiting_payment') LIMIT 1`;
-      if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled until your host has answered that request. Once your host accepts or declines it, you can cancel.', status: 409, reason: 'change_open' };
+      if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled while your host is considering that request. Please wait for your host’s answer, or withdraw your change request first; you can then ask to cancel.', status: 409, reason: 'change_open' };
     } catch (e) { /* before the booking-changes update */ }
   }
   // A transferred booking: the guest cannot cancel any part of it (owner's
@@ -681,7 +681,7 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
   const guestNext = (disaster || asCredit)
     ? (heldAsCredit > 0 ? `Nothing for you to do — ${SAY.inr(heldAsCredit)} is on your Aerva credit now, ready to use or to take back to your card whenever you like.` : 'Nothing for you to do.')
     : refundCash > 0
-      ? `Nothing for you to do — your refund of ${SAY.inr(refundCash)} should be in your account by ${byDate}.`
+      ? `Nothing for you to do. You should see the refund in your account by ${byDate}.`
       : 'Nothing for you to do. Nothing is refunded for this cancellation.';
   await email(main.guest_email, SAY.subject(`Your booking at ${main.suite_name} is cancelled`, guestGets, (disaster || asCredit) ? 'as Aerva credit' : 'on its way'),
     `<div style="font-family:sans-serif; max-width:480px;"><h2 style="font-family:Georgia,serif;">Your booking is cancelled</h2>
@@ -691,7 +691,7 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
         : disaster && groupBooking ? `<p>Each person who paid gets their own share as Aerva credit in their own account (emailed separately) — usable for new dates, or refunded to their own payment at any time from your Aerva wallet.${refundCash > 0 ? ` The security deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''}</p>`
         : disaster ? `<p>What you paid${heldAsCredit > 0 ? ` — <strong>${inr(heldAsCredit)}</strong>, including GST and Aerva’s service fee —` : ''} is held for you as Aerva credit${couponBack > 0 ? `, and ${inr(couponBack)} paid by coupon comes back as a new coupon (sent separately)` : ''}. Use it for new dates on any stay or experience on Aerva (it comes off the price automatically), or have it refunded to your original payment method at any time from your Aerva wallet.${refundCash > 0 ? ` Your security deposit of ${inr(refundCash)} is refunded to your original payment method now.` : ''}</p>`
         : asCredit && groupBooking ? `<p>Each person who paid gets their own share as Aerva credit in their own account (emailed separately): use it on another booking, or have it refunded to their own payment at any time from your Aerva wallet.${refundCash > 0 ? ` The deposit (${inr(refundCash)}) is refunded to the payments it came from.` : ''}</p>`
-        : asCredit ? `<p>Everything you paid${heldAsCredit > 0 ? ` — <strong>${inr(heldAsCredit)}</strong>` : ''} is held for you as Aerva credit (details in a separate email): use it on another booking, or have it refunded to your original payment method at any time from your Aerva wallet.${refundCash > 0 ? ` Your deposit of ${inr(refundCash)} is refunded to your original payment method.` : ''}</p>` : `<p>Refund to your original payment method: <strong>${inr(refundCash)}</strong>${couponBack > 0 ? `, plus ${inr(couponBack)} returned as a coupon (sent separately)` : ''}${creditBack > 0 ? `, plus ${inr(creditBack)} back on your Aerva credit (the part paid with it; see your Aerva wallet)` : ''}. Refunds usually arrive in 5–7 working days.${sum('couponLost') > 0 ? ` The ${inr(sum('couponLost'))} paid by coupon is not returned: a coupon comes back only when the host cancels.` : ''}${sum('feeRefunded') > 0 ? ' This includes Aerva’s service fee.' : ' Aerva’s service fee is non-refundable.'}${sum('addOnKept') > 0 ? ' The free cancellation add-on is not refunded.' : ''}</p>`}
+        : asCredit ? `<p>Everything you paid${heldAsCredit > 0 ? ` — <strong>${inr(heldAsCredit)}</strong>` : ''} is held for you as Aerva credit (details in a separate email): use it on another booking, or have it refunded to your original payment method at any time from your Aerva wallet.${refundCash > 0 ? ` Your deposit of ${inr(refundCash)} is refunded to your original payment method.` : ''}</p>` : `<p>Refund to your original payment method: <strong>${inr(refundCash)}</strong>${couponBack > 0 ? `, plus ${inr(couponBack)} returned as a coupon (sent separately)` : ''}${creditBack > 0 ? `, plus ${inr(creditBack)} back on your Aerva credit (the part paid with it; see your Aerva wallet)` : ''}.${sum('couponLost') > 0 ? ` The ${inr(sum('couponLost'))} paid by coupon is not returned: a coupon comes back only when the host cancels.` : ''}${sum('feeRefunded') > 0 ? ' This includes Aerva’s service fee.' : ' Aerva’s service fee is non-refundable.'}${sum('addOnKept') > 0 ? ' The free cancellation add-on is not refunded.' : ''}</p>`}
       ${(disaster || asCredit) && heldAsCredit > 0 ? SAY.moneyNote('credit') : refundCash > 0 ? SAY.moneyNote('refund') : ''}
       ${couponBack > 0 ? SAY.moneyNote('coupon') : ''}
       ${SAY.nextStep(guestNext)}
@@ -703,8 +703,8 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
       <p><strong>${escH(main.suite_name)}</strong> (${escH(when)}) — the dates are open again.</p>
       ${hostShare > 0 ? `<p>Your payout for this booking: <strong>${inr(hostShare)}</strong>, on the usual payout day.</p>` : ''}
       ${SAY.nextStep(hostShare > 0
-        ? `Nothing for you to do — ${SAY.inr(hostShare)} goes out on the usual payout day, and the dates are already open again.`
-        : 'Nothing for you to do — the dates are already open again.')}</div>`);
+        ? 'Nothing for you to do.'
+        : 'Nothing for you to do.')}</div>`);
   // The thread is read by both sides, so what each side is owed is written
   // to that side alone (owner, 12 Nov 2026): the host reads what it means
   // for their payout and never the guest's refund, and the guest reads
@@ -959,7 +959,7 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
   // booking is waiting (for the host, or for payment), it cannot be cancelled.
   try {
     const openChange = await sql`SELECT 1 FROM booking_changes WHERE order_id = ${orderId} AND status IN ('pending', 'awaiting_payment') LIMIT 1`;
-    if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled until your host has answered that request. Once your host accepts or declines it, you can cancel.', status: 409, reason: 'change_open' };
+    if (openChange.length) return { error: 'You have asked to change this booking, so it cannot be cancelled while your host is considering that request. Please wait for your host’s answer, or withdraw your change request first; you can then ask to cancel.', status: 409, reason: 'change_open' };
   } catch (e) { /* before the booking-changes update */ }
   const instant = reasonCode === 'change_of_plans' && q.instant === true && !!razorpay;
   const clean = String(details || '').trim().slice(0, 800);
@@ -1014,18 +1014,18 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
     await postThreadMessage(sql, orderId, 'system', `${kindWord}: your cancellation request has been sent to Aerva.${gRef ? ` Request number: ${gRef}.` : ''} Aerva will review your proof and make a decision. All updates will appear under Messages → Issues${gRef ? ' on this request' : ''}.`, { audience: 'guest' });
     const stay = `<strong>${escH(o.suite_name)}</strong> (${escH(niceDay(o.arrival))} → ${escH(niceDay(o.departure))})`;
     await email(o.guest_email, `Cancellation request received${gRef ? ` (request ${gRef})` : ''}: ${o.suite_name}`,
-      `<div style="font-family:sans-serif; max-width:480px;"><p>We have received your request to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}).</p>
+      `<div style="font-family:sans-serif; max-width:480px;"><p>We have received your request to cancel ${stay}.</p><p><strong>Reason:</strong> ${escH(EMERGENCY_REASONS[reasonCode])}</p>
         ${gRef ? `<p>Your request number is <strong>${escH(gRef)}</strong>.</p>` : ''}
         <p>Aerva will review your proof and make a decision. We will update you under Messages → Issues and by email.</p>
         <p><a href="https://aerva.in/index.html?openSupport=1" style="color:#8a6c39;">View your request</a></p></div>`);
     await email(host && host.email, `${kindWord}: your guest asked to cancel ${o.suite_name}`,
-      `<div style="font-family:sans-serif; max-width:480px;"><p>Your guest has asked to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}) and has sent proof to Aerva.</p>
+      `<div style="font-family:sans-serif; max-width:480px;"><p>Your guest has asked to cancel ${stay} and has sent proof to Aerva.</p><p><strong>Reason:</strong> ${escH(EMERGENCY_REASONS[reasonCode])}</p>
         ${hRef ? `<p>Request number: <strong>${escH(hRef)}</strong>.</p>` : ''}
         <p>Aerva reviews the proof and makes the decision; there is nothing for you to accept or decline. If Aerva approves it, the booking is cancelled and there is no payout for it. If not, the booking stands.</p>
         <p>You can add anything Aerva should know by replying to the request under Messages → Issues.</p>
         <p><a href="https://aerva.in/index.html?openSupport=1" style="color:#8a6c39;">Open the request</a></p></div>`);
     await email(process.env.SUPPORT_EMAIL || process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in', `${gRef ? 'NEW REQUEST' : 'DECIDE'} — ${kindWord.toLowerCase()} cancellation #${orderId}${gRef ? ` (${gRef})` : ''}`,
-      `<p>A guest asked to cancel ${stay} (${escH(EMERGENCY_REASONS[reasonCode])}) and attached ${proof.length} proof file${proof.length === 1 ? '' : 's'}.</p><p>${gRef ? `It is waiting in Admin → Support as request <strong>${escH(gRef)}</strong>${hRef ? ` (the host’s: ${escH(hRef)})` : ''}. A customer representative checks the proof and proposes the outcome (Propose an action → Decide the natural disaster / government order cancellation); it then goes to Approvals. Please do this before check-in.` : 'Check the proof and decide in Admin → Approvals → Natural disaster cancellations before check-in.'}</p>`);
+      `<p>Reason: ${escH(EMERGENCY_REASONS[reasonCode])}.</p><p>A guest asked to cancel ${stay} and attached ${proof.length} proof file${proof.length === 1 ? '' : 's'}.</p><p>${gRef ? `It is waiting in Admin → Support as request <strong>${escH(gRef)}</strong>${hRef ? ` (the host’s: ${escH(hRef)})` : ''}. A customer representative checks the proof and proposes the outcome (Propose an action → Decide the natural disaster / government order cancellation); it then goes to Approvals. Please do this before check-in.` : 'Check the proof and decide in Admin → Approvals → Natural disaster cancellations before check-in.'}</p>`);
     return { request, caseRef: gRef, caseId: guestTicket ? guestTicket.id : null };
   }
   if (instant) {
@@ -1058,7 +1058,6 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
       `<div style="font-family:sans-serif; max-width:480px;"><h2 style="font-family:Georgia,serif;">A guest has asked to cancel</h2>
         ${SAY.refBlock({ code: o.confirmation_code, listing: o.suite_name })}
         <p><strong>${escH(o.suite_name)}</strong> (${escH(require('./_booking-rules').niceDay(o.arrival))} → ${escH(require('./_booking-rules').niceDay(o.departure))})</p>
-        <p>Please answer in Messages within ${HOST_DECISION_TIMEOUT_HOURS} hours.</p>
         ${SAY.nextStep(SAY.steps.answerBy(by + ' IST', pct > 0
           ? `this is cancelled for you at ${pct}% back to the guest`
           : 'this is cancelled for you with nothing refunded to the guest'))}
@@ -1390,7 +1389,40 @@ async function bellNotifications(sql, { guestId, hostId = null } = {}) {
   return out;
 }
 
-module.exports = { closeOpenRequests, bellNotifications,
+// The guest withdraws their own cancellation request while it is still
+// waiting (owner, 16 Dec 2026). The booking stays as it is. Any request with
+// Aerva about it (a natural disaster or government order goes to a customer
+// representative first) closes by itself with a note, an email and a bell
+// notification, and the host is told there is nothing to answer.
+async function withdrawCancellationRequest(sql, { orderId, guestId, ctx = {} }) {
+  const r = (await sql`UPDATE cancellation_requests SET status = 'withdrawn', decided_at = now()
+                        WHERE order_id = ${orderId} AND guest_id = ${guestId} AND status = 'pending' AND decided_at IS NULL
+                        RETURNING *`)[0];
+  if (!r) return { error: 'This cancellation request can no longer be withdrawn.', status: 409 };
+  // The record goes against the request number the guest was given (owner, 16 Dec 2026).
+  let guestRef = null, hostRef = null;
+  try {
+    if (r.guest_ticket_id) guestRef = ((await sql`SELECT ref FROM support_tickets WHERE id = ${r.guest_ticket_id}`)[0] || {}).ref || null;
+    if (r.host_ticket_id) hostRef = ((await sql`SELECT ref FROM support_tickets WHERE id = ${r.host_ticket_id}`)[0] || {}).ref || null;
+  } catch (e) { /* the ids are kept below */ }
+  try { await logAudit(sql, { action: 'cancellation_request_withdrawn', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'order', targetId: orderId,
+    metadata: { requestId: r.id, requestRef: guestRef, hostRequestRef: hostRef, reasonCode: r.reason_code, guestTicketId: r.guest_ticket_id || null, hostTicketId: r.host_ticket_id || null, ip: ctx.ip || null, device: ctx.userAgent || null, at: new Date().toISOString() }, ip: ctx.ip || null, userAgent: ctx.userAgent || null }); } catch (e) { /* audit is best-effort */ }
+  try { await postThreadMessage(sql, orderId, 'guest', 'I have withdrawn my cancellation request. The booking stays as it is.'); } catch (e) { /* thread is best-effort */ }
+  const S = require('./_support');
+  const record = await S.withdrawalRecord(sql, guestId, ctx, `cancellation request${guestRef ? ' ' + guestRef : ''}`);
+  if (r.guest_ticket_id) await S.closeWithdrawn(sql, r.guest_ticket_id, { record, note: 'You have withdrawn your cancellation request, so this request is now closed. Your booking stays as it is.' });
+  if (r.host_ticket_id) await S.closeWithdrawn(sql, r.host_ticket_id, { record, note: 'The guest has withdrawn the cancellation request, so this request is now closed. The booking stays as it is, and no action is needed from you.' });
+  try {
+    const o = (await sql`SELECT o.suite_name, l.host_id FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${orderId}`)[0];
+    const host = o ? (await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0] : null;
+    if (host && host.email && !r.host_ticket_id) await email(host.email, `Cancellation request withdrawn: ${o.suite_name}`,
+      `<div style="font-family:sans-serif; max-width:480px;"><h2 style="font-family:Georgia,serif;">The guest has withdrawn the cancellation request</h2>
+        <p><strong>${escH(o.suite_name)}</strong></p><p>The booking stays as it is. No action is needed from you.</p></div>`);
+  } catch (e) { console.error('withdrawn cancellation email failed:', e.message); }
+  return { ok: true, caseRef: guestRef };
+}
+
+module.exports = { withdrawCancellationRequest, closeOpenRequests, bellNotifications,
   requestsForAerva, decideByAerva, closeRequestsAtCheckin,
   POLICIES, HOST_DECISION_TIMEOUT_HOURS, FREE_CANCEL_REFUNDS_SERVICE_FEE, HOST_CANCELLATIONS_PER_YEAR, EMERGENCY_REASONS, RETIRED_REASONS, REQUEST_REASONS, REASON_LABELS, AERVA_REASONS,
   isDisaster, isLegacyEmergency, disasterOutcome,

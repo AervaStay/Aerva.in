@@ -679,7 +679,7 @@ window.AERVA_POLICIES = {
         'At checkout choose “This stay is for someone else” and give the recipient’s first and last name (as on their government ID), email, and optionally a phone number and a message of up to 300 characters. Contact details in the message are removed.',
         'A problem on arrival at a gifted stay: the guest staying (the person who accepted the gift) can report it from their own My Bookings, under Aerva’s check-in promise. The report belongs to the booking: the person who paid is informed, chooses any new place Aerva offers, and receives any refund. The guest staying is kept informed as it goes — on their own booking and by email, without prices — but makes no decisions and receives no money.',
         'An upcoming booking can also be sent as a gift from My Bookings before check-in. Until check-in, the person who booked can change the recipient (the old link stops working) or stop the gift.',
-        'The person who booked and paid is the customer: the booking, its invoice, changes, cancellations, transfers and refunds stay with their account and payment.',
+        'The person who booked and paid is the booking holder: the booking, its invoice, changes, cancellations, transfers and refunds stay with their account and payment.',
         'The recipient gets an email with the stay, dates, address, check-in details and confirmation code — never the price. To accept, they log in or create an Aerva account and give their first name, last name and a mobile number the host can reach them on.',
         'A gift link works once, for that booking only, until check-out. From an account with the email the gift was sent to, the gift can also be accepted from My Bookings.',
         'Until the gift is accepted, the host sees “Gift, not yet accepted” and no phone number. Once accepted, the host has the recipient’s name and phone, and checks the recipient’s government photo ID at check-in.',
@@ -780,8 +780,87 @@ window.AERVA_POLICIES = {
       { title: 'Rules', points: [
         'Guests and hosts may review each other within 15 days of check-out.',
         'Reviews must be honest, first-hand and about the stay or experience. Do not offer or accept anything in return for a review, and do not use reviews to threaten or retaliate.',
-        'Guests may add up to 5 photos of the stay to a review. Do not show anyone’s face without their consent, and no contact details. Aerva may remove any photo.',
-        'Aerva may remove any review.'
+        'Guests may add up to 5 photos of the stay to a review. Do not show anyone’s face without their consent, and no contact details. Aerva may remove a photo that breaks these rules.',
+        'Only a guest who completed a paid stay, and that stay’s host, can review it. Every review shows that it comes from a verified stay.'
+      ]},
+      { title: 'What Aerva publishes and removes', points: [
+        'Aerva publishes every genuine review, positive or negative. A review is never removed, hidden or moved down because it is negative or because a host or guest asks.',
+        'Aerva removes a review only if it breaks these rules or the law: for example, it is fake or paid for, it is not about the stay, it shares personal or contact details, it is abusive, discriminatory or threatening, or it is the subject of a court or government order. The writer is informed of the reason.',
+        'The host may publish one public reply to each review of their home. Replies follow the same rules, and contact details are removed from them.',
+        'Ratings shown on Aerva are worked out from all published reviews. Aerva does not pay for reviews and does not let anyone pay to change a rating.'
+      ]}
+    ]},
+    // ---- Added 16 Dec 2026 for the Consumer Protection (E-Commerce) (Amendment)
+    // Rules 2026 (in force 1 January 2027), the Guidelines for Prevention and
+    // Regulation of Dark Patterns 2023, and the features released that day.
+    // To be reviewed by Aerva's lawyer before 1 January 2027.
+    { id: 'offers-discounts', title: 'Special Offers, Promotions and Discounts', summary: 'How offers and discounts work on Aerva, and how discounted prices are shown.', sections: [
+      { title: 'Special offers from a host', points: [
+        'A host may send a guest a special offer only in Messages, in a conversation with that guest about that home. An offer is for set dates and guests, is between 1% and 20% off the stay price, and is open for 24 hours.',
+        'Only the guest it was sent to can use it, once, for exactly those dates and guests. The dates are not held until the guest pays. The host may withdraw an open offer, and a new offer replaces an earlier one.',
+        'A special offer applies to the room price (the nightly price and any extra-guest charge). Paid add-ons, pet fees, the security deposit, GST and Aerva’s guest service fee are not discounted.'
+      ]},
+      { title: 'Promotions and coupons', points: [
+        'Discounts never stack: if more than one discount applies to a stay, the guest gets the single largest one. A coupon, including a partner’s coupon, is applied as described when it is entered.',
+        'A coupon or offer that has expired, been withdrawn or been used cannot be applied. Aerva may refuse a coupon used in breach of its terms.'
+      ]},
+      { title: 'How a discounted price is shown', points: [
+        'Where Aerva shows a price as reduced, the earlier price it is compared with is the lowest price at which the stay was offered on Aerva in the 30 days before the discount was announced.',
+        'The total price, with GST, Aerva’s guest service fee and any security deposit shown separately, is shown before payment. Nothing is added after the guest confirms the total.'
+      ]}
+    ]},
+    { id: 'ranking', title: 'How Homes Are Shown and Ordered', summary: 'The main things that decide which homes are shown and in what order.', sections: [
+      { title: 'Order of results', points: [
+        'In the main list, stays come before experiences, and then the most recently listed homes come first. These are the main factors, in that order of weight.',
+        'A search shows only homes that match what was asked for (place, dates, guests, price range and filters). Homes already booked for the chosen dates are not shown as available.',
+        '“Near me” orders homes by distance from the guest’s location, when the guest allows it.',
+        'Suggestions from Arya and Ollie may use the interests a guest has shared on Aerva, to choose what to show first. A guest can change or clear these in their profile.',
+        'When a guest asks Arya for a home, she shows up to four live homes that match the place, dates, guests and anything else asked for, and that are free on those dates. Homes with higher ratings from verified stays come first; then, if a budget was given, the homes nearest that budget; otherwise the lower prices. If nothing matches everything, Arya says so and shows the closest homes. With dates, the total shown is the full price for those dates and guests, with every charge and GST.',
+        'Arya’s words about homes are written from Aerva’s own listing details. She does not decide or change a price, a booking or a refund; questions she cannot answer are passed to Aerva’s team as a request, with a request number.'
+      ]},
+      { title: 'No paid placement', points: [
+        'No host can pay for a better position or a featured place on Aerva. If paid or sponsored placement is ever offered, it will be clearly marked “Sponsored” wherever it appears.',
+        'Homes are only removed from results or moved down for the reasons in Aerva’s Terms and policies, such as missing mandatory details, a suspension, or the home being unavailable.'
+      ]}
+    ]},
+    { id: 'price-insights', title: 'Price Insights from Arya', summary: 'What Arya’s price comparisons mean for guests and hosts.', sections: [
+      { title: 'For guests', points: [
+        'On a home’s page, Arya may say whether its price is good value, in line with, or above similar homes on Aerva in the same city. This is general information from prices on Aerva only, not a guarantee or advice, and the host alone sets the price.',
+        'Arya shows this only when at least 5 similar homes exist, and only as a typical price, so no other home or host can be identified.'
+      ]},
+      { title: 'For hosts', points: [
+        'The price check compares a host’s home with similar homes on Aerva and shows what guests search for, as ranges and percentages only. It never shows another host’s home, earnings or bookings, or any guest’s details.',
+        'Suggestions are optional. A price changes only when the host changes it in Manage listing, where Aerva’s usual price checks apply.'
+      ]}
+    ]},
+    { id: 'partners-communications', title: 'Partner Links, Reminders and Messages from Aerva', summary: 'Links from partner apps, partner coupons, and the reminders Aerva sends.', sections: [
+      { title: 'Partner links', points: [
+        'Some apps and websites show Aerva homes and link to Aerva. A booking made through such a link is made with Aerva on these Terms, and paid on Aerva; the partner does not take payment or receive the guest’s payment details.',
+        'Aerva records that a visit came from a partner link, to count bookings for that partner. Aerva does not share a guest’s personal details with the partner, except as the guest agrees or the law requires.',
+        'A partner’s coupon may be filled in for the guest. The coupon’s own terms apply, and Aerva checks it as for any coupon.'
+      ]},
+      { title: 'Reminders and notifications', points: [
+        'Aerva sends messages needed for a booking or request (confirmations, changes, cancellations, payments, support replies) by email and on the site.',
+        'If a signed-in guest starts a booking and does not pay, Aerva may send one reminder while the dates are still free. Dates are never held by a reminder.',
+        'The site can play a sound for new messages and notifications. It can be turned off in the notifications panel.',
+        'Offers emails from Aerva can be stopped at any time from Account Settings → Privacy, or with the unsubscribe link in every such email.'
+      ]}
+    ]},
+    { id: 'host-details', title: 'Information About Hosts', summary: 'What Aerva shows about the host of each home, and how to ask for more.', sections: [
+      { title: 'What is shown', points: [
+        'Each home shows its host’s name, whether the host is an individual or a registered business (with its GSTIN where the host has one), the city and area of the home, the host’s rating, and how to contact the host and Aerva through Aerva.',
+        'The full address of the home is shared with the guest once the booking is confirmed.',
+        'After a booking, a guest may ask Aerva in writing (Help → Raise a request) for the host’s full details as required by law, and Aerva will provide them.'
+      ]}
+    ]},
+    { id: 'fair-practices', title: 'Fair Design and Consumer Commitments', summary: 'Aerva’s commitments under India’s consumer protection rules.', sections: [
+      { title: 'No dark patterns', points: [
+        'Aerva does not use false urgency, hidden charges, pre-ticked add-ons, confusing cancellation steps, disguised advertising or any other dark pattern listed in the Guidelines for Prevention and Regulation of Dark Patterns, 2023. Countdowns and availability shown on Aerva are real.',
+        'Aerva reviews its site for dark patterns at least once a year and publishes the result here.'
+      ]},
+      { title: 'Complaints', points: [
+        'Every complaint receives a reference number. Aerva acknowledges it within 48 hours, sends the guest or host a copy of the complaint as recorded, and resolves it within one month.',
+        'Complaints may also be made to the Grievance Officer named in these Terms, or to the National Consumer Helpline (consumerhelpline.gov.in, 1915).'
       ]}
     ]},
     { id: 'community', title: 'Community Policies', summary: 'What Aerva expects of everyone in its community.', sections: [

@@ -810,7 +810,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-12-16a"></script>
+<script src="aerva-policies.js?v=2026-12-17c"></script>
 </head>
 <body>
 
@@ -3818,6 +3818,7 @@
           <div><h4>Most opened</h4>${table(['Home', 'Opened', 'Booked', 'Conversion'], d.mostViewed.map(h => [e(h.name || '#' + h.id), n(h.views), n(h.paid), h.conversion + '%']))}</div>
           <div><h4>Looked at, not booked</h4>${table(['Home', 'Opened', 'Compared', 'Wishlisted'], d.lagging.map(h => [e(h.name || '#' + h.id), n(h.views), n(h.compares), n(h.wishlists)]))}
           <h4>Most wanted (wishlist + compare)</h4>${table(['Home', 'Wishlisted', 'Compared', 'Booked'], d.mostWanted.map(h => [e(h.name || '#' + h.id), n(h.wishlists), n(h.compares), n(h.paid)]))}</div></div></section>
+        <section class="bh-s"><h3>Partners (links from apps and sites)</h3>${(d.partners || []).length ? table(['Partner', 'Visitors', 'Started checkout', 'Booked', 'Conversion'], d.partners.map(p => [e(p.partner), n(p.visitors), n(p.checkouts), n(p.paid), p.conversion + '%'])) : '<p style="opacity:.7">No visits from partner links yet. Partner links carry ?ref=&lt;partner&gt; (Vercel: PARTNER_FEED_KEYS).</p>'}</section>
         <section class="bh-s"><h3>What guests love and dislike</h3><div class="bh-2">
           <div><h4>Ratings, best first</h4>${table(['Part of the stay', 'Average', 'Reviews'], d.likes.factors.map(f => [e(f.factor), f.avg, n(f.n)]))}</div>
           <div><h4>Words in top reviews</h4><p>${d.likes.loved.map(w => `<span class="bh-chip bh-good">${e(w.word)} · ${w.count}</span>`).join(' ') || '—'}</p>
