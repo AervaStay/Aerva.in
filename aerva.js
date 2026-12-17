@@ -16027,15 +16027,9 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(Number(listing.max_guests) > 0) lvbBits.push(`up to ${Number(listing.max_guests)} guests`);
     lvbBits.push(firmPolicy ? 'Firm refunds' : 'Flexible refunds');
     const lvbSummary = escapeMessageHtml(lvbBits.join(' · '));
-    return `
-      <div class="listing-modal-content lv2 lvb">
-        <div class="lvb-top">
-          <div class="lvb-left">
-            <div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>
-            ${listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) })}
-            ${listingFactsHtml(listing, { important: true })}
-          </div>
-          <aside class="listing-col-booking lv2-book lvb-book" id="lv2Book" data-refund="${firmPolicy ? 'Firm refunds' : 'Flexible refunds'}">
+    // The booking steps, shared by every layout (ids unchanged: the
+    // calendar, guests and checkout code find them by id).
+    const lvBookFlow = `
             <div class="price">${priceLine}</div>
             ${listing.nightly_rate ? '<div class="price-allin">No extra fees · GST extra</div>' : ''}
             ${lv2Offer ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${lv2Offer}</div>` : ''}
@@ -16133,7 +16127,40 @@ function aervaAmenityGridHtml(list, opts = {}){
               <p id="listingBookConfirm" style="display:none; color:#3a7d44; font-size:13.5px; margin-top:10px; line-height:1.6;"></p>
             </div>
             <p class="lv2-trust">${firmPolicy ? 'Full refund 30+ days before check-in (Firm)' : 'Full refund 30+ days before check-in (Flexible)'}${listing.free_cancel_offered === true ? ' · <span data-free-cancel-line>Free cancellation available at checkout</span>' : ''} · Secure payment by UPI, card or net banking</p>
-          </aside>
+`;
+    const lvGallery = `<div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>`;
+    const lvStanding = listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) });
+    const lvFacts = listingFactsHtml(listing, { important: true });
+    const lvMap = (listing.latitude && listing.longitude) ? `
+            <div class="listing-map-embed" id="listingMapEmbed"></div>
+            <div style="margin-top:8px;">${mapLinkHtml}</div>`
+      : `<p style="font-size:13px; opacity:0.6;">No location set for this property yet.</p>`;
+    const lvAbout = `${aervaSpecialHereHtml(listing)}${buildWalkthroughTeaserHtml(listing)}<h2 class="lv2-h">About this home</h2><p class="desc lv2-desc">${escapeMessageHtml(listing.description)}</p>`;
+    const lvIncluded = `<div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>${paidAmenitiesHtml}`;
+    const lvLocation = `${lvMap}<div class="listing-nearby" data-nearby-for="${listing.id}"></div>${aervaHostRecsHtml(listing)}`;
+    const lvReviews = `<div class="listing-reviews" data-reviews-for="${listing.id}"></div>`;
+    const lvRules = `${petPolicyHtml}<div class="lv2-host">${aervaHostDetailsHtml(listing)}${buildAskHostHtml(listing)}</div>`;
+    const refundAttr = firmPolicy ? 'Firm refunds' : 'Flexible refunds';
+    // Which layout (owner, 18 Dec 2026, comparing B, C and D): ?layout=b|c|d
+    // on the page address, else the chosen default.
+    const lvLayout = (() => { try{ const q = new URLSearchParams(location.search).get('layout'); if(/^[bcde]$/i.test(q || '')) return q.toLowerCase(); }catch(e){} return window.AERVA_STAY_LAYOUT || 'd'; })();
+
+    if(lvLayout === 'c') return `
+      <div class="listing-modal-content lv2">
+        ${lvGallery}${lvStanding}${lvFacts}
+        <section class="listing-col-booking lv2-book" id="lv2Book" data-refund="${refundAttr}">${lvBookFlow}</section>
+        <section class="lv2-sec">${lvAbout}</section>
+        <section class="lv2-sec">${lvIncluded}</section>
+        <div class="lv2-sec">${lvReviews}</div>
+        <section class="lv2-sec"><h2 class="lv2-h">Where you’ll be</h2>${lvMap}<details class="lv2-fold"><summary>What’s nearby</summary><div class="listing-nearby" data-nearby-for="${listing.id}"></div></details>${aervaHostRecsHtml(listing)}</section>
+        <section class="lv2-sec">${lvRules}</section>
+      </div>`;
+
+    if(lvLayout === 'b') return `
+      <div class="listing-modal-content lv2 lvb">
+        <div class="lvb-top">
+          <div class="lvb-left">${lvGallery}${lvStanding}${lvFacts}</div>
+          <aside class="listing-col-booking lv2-book lvb-book" id="lv2Book" data-refund="${refundAttr}">${lvBookFlow}</aside>
         </div>
         <div class="lvb-tabs" role="tablist" aria-label="About this home">
           <button type="button" class="lvb-tab" role="tab" aria-selected="true" data-lvb-tab="overview">Overview</button>
@@ -16142,33 +16169,71 @@ function aervaAmenityGridHtml(list, opts = {}){
           <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="reviews">Reviews</button>
           <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="rules">Rules and policies</button>
         </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="overview">
-          ${aervaSpecialHereHtml(listing)}
-          ${buildWalkthroughTeaserHtml(listing)}
-          <h2 class="lv2-h">About this home</h2>
-          <p class="desc lv2-desc">${escapeMessageHtml(listing.description)}</p>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="overview">${lvAbout}</div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="included" hidden>${lvIncluded}</div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="location" hidden>${lvLocation}</div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="reviews" hidden>${lvReviews}</div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="rules" hidden>${lvRules}</div>
+      </div>`;
+
+    // E (owner, 18 Dec 2026: "try E"): a bar pinned to the top of the screen
+    // with the name, the price, the dates, the guests and Reserve; the photos,
+    // the key facts and the details scroll underneath. Tapping a date or
+    // Reserve opens the booking steps under the photos (as in D).
+    if(lvLayout === 'e') return `
+      <div class="listing-modal-content lv2 lvd lve">
+        <div class="lve-bar">
+          <div class="lve-id"><strong>${escapeMessageHtml(listing.property_name || '')}</strong><span>${listing.nightly_rate ? `${guestPrice(gRate(listing, aervaLowestRate(listing)))} a night · ` : ''}${refundAttr}</span></div>
+          <div class="lvd-row" role="group" aria-label="Your dates and guests">
+            <button type="button" class="lvd-field" data-lvd-open="dates"><span class="lvd-k">Check-in</span><span class="lvd-v" data-lvd-in>Add date</span></button>
+            <button type="button" class="lvd-field" data-lvd-open="dates"><span class="lvd-k">Check-out</span><span class="lvd-v" data-lvd-out>Add date</span></button>
+            <button type="button" class="lvd-field" data-lvd-open="guests"><span class="lvd-k">Guests</span><span class="lvd-v" data-lvd-guests>1 guest</span></button>
+            <button type="button" class="btn solid lvd-go" data-lvd-open="go"><span data-lvd-go>${listing.instant_book === false ? 'Request to book' : 'Reserve'}</span><small></small></button>
+          </div>
         </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="included" hidden>
-          <div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>
-          ${paidAmenitiesHtml}
+        ${lvGallery}${lvStanding}${lvFacts}
+        <section class="listing-col-booking lv2-book lvd-book lve-book" id="lv2Book" data-refund="${refundAttr}"><div class="lvd-flow" data-lvd-flow hidden>${lvBookFlow}</div></section>
+        <section class="lv2-sec">${lvAbout}</section>
+        <section class="lv2-sec"><h2 class="lv2-h">What’s included</h2>${lvIncluded}</section>
+        <section class="lv2-sec"><h2 class="lv2-h">Where you’ll be</h2>${lvMap}<details class="lv2-fold"><summary>What’s nearby</summary><div class="listing-nearby" data-nearby-for="${listing.id}"></div></details>${aervaHostRecsHtml(listing)}</section>
+        <div class="lv2-sec">${lvReviews}</div>
+        <section class="lv2-sec"><h2 class="lv2-h">Rules and policies</h2>${lvRules}</section>
+      </div>`;
+
+    // D (owner, 18 Dec 2026: "now show design D"): the photos, the name, a
+    // few chips that say what matters, ONE booking row (check-in, check-out,
+    // guests, Reserve) — the full calendar and the rest of the booking steps
+    // open under it when the guest taps a date or Reserve — the key facts,
+    // then everything else folded, one tap each.
+    const chip = (t) => `<span class="lvd-chip">${escapeMessageHtml(t)}</span>`;
+    const chips = [];
+    if(Number(listing.bedrooms) > 0) chips.push(chip(`${Number(listing.bedrooms)} bedroom${Number(listing.bedrooms) === 1 ? '' : 's'}`));
+    if(Number(listing.max_guests) > 0) chips.push(chip(`Up to ${Number(listing.max_guests)} guests`));
+    aervaSpecialItems(listing).slice(0, 3).forEach(t => chips.push(chip(t)));
+    chips.push(`<span class="lvd-chip lvd-chip-ok">${firmPolicy ? 'Full refund 30+ days before (Firm)' : 'Full refund 30+ days before (Flexible)'}</span>`);
+    const fold = (title, body, open) => `<details class="lvd-fold"${open ? ' open' : ''}><summary>${title}</summary><div class="lvd-fold-body">${body}</div></details>`;
+    return `
+      <div class="listing-modal-content lv2 lvd">
+        ${lvGallery}${lvStanding}
+        <div class="lvd-chips">${chips.join('')}</div>
+        <section class="listing-col-booking lv2-book lvd-book" id="lv2Book" data-refund="${refundAttr}">
+          <div class="lvd-row" role="group" aria-label="Your dates and guests">
+            <button type="button" class="lvd-field" data-lvd-open="dates"><span class="lvd-k">Check-in</span><span class="lvd-v" data-lvd-in>Add date</span></button>
+            <button type="button" class="lvd-field" data-lvd-open="dates"><span class="lvd-k">Check-out</span><span class="lvd-v" data-lvd-out>Add date</span></button>
+            <button type="button" class="lvd-field" data-lvd-open="guests"><span class="lvd-k">Guests</span><span class="lvd-v" data-lvd-guests>1 guest</span></button>
+            <button type="button" class="btn solid lvd-go" data-lvd-open="go"><span data-lvd-go>${listing.instant_book === false ? 'Request to book' : 'Reserve'}</span><small>${listing.nightly_rate ? `${guestPrice(gRate(listing, aervaLowestRate(listing)))} a night` : ''}</small></button>
+          </div>
+          <div class="lvd-flow" data-lvd-flow hidden>${lvBookFlow}</div>
+        </section>
+        ${lvFacts}
+        <div class="lvd-folds">
+          ${fold('About this home', lvAbout, true)}
+          ${fold('What’s included', lvIncluded)}
+          ${fold('Location and what’s nearby', lvLocation)}
+          ${fold('Reviews', lvReviews)}
+          ${fold('Rules and policies', lvRules)}
         </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="location" hidden>
-          ${(listing.latitude && listing.longitude) ? `
-            <div class="listing-map-embed" id="listingMapEmbed"></div>
-            <div style="margin-top:8px;">${mapLinkHtml}</div>
-          ` : `<p style="font-size:13px; opacity:0.6;">No location set for this property yet.</p>`}
-          <div class="listing-nearby" data-nearby-for="${listing.id}"></div>
-          ${aervaHostRecsHtml(listing)}
-        </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="reviews" hidden>
-          <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
-        </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="rules" hidden>
-          ${petPolicyHtml}
-          <div class="lv2-host">${aervaHostDetailsHtml(listing)}${buildAskHostHtml(listing)}</div>
-        </div>
-      </div>
-    `;
+      </div>`;
   }
 
   // ---- Reviews under the photos ----
@@ -17187,7 +17252,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       const dm = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
       const g = counts.adults + counts.children;
       const lay = aervaLayoutOf(listing);
-      window.aervaBarTotal = { listingId: String(listing.id), price: fmtGuest(grandTotalInr), nights,
+      window.aervaBarTotal = { listingId: String(listing.id), price: fmtGuest(grandTotalInr), nights, arrival, departure, guests: g,
         line: `${lay ? lay.label + ' · ' : ''}${dm(arrival)} – ${dm(departure)} · ${g} guest${g === 1 ? '' : 's'}` };
     }
     // Payment always actually happens in INR (see the note on fmtGuest) —
@@ -23877,6 +23942,10 @@ function aervaOpenThirdParty({ link, name, kind, listingId }){
 // piece of text is escaped. A recommendation's link is a third party, so it
 // opens only through the "You are leaving Aerva" notice (aervaOpenThirdParty),
 // recorded with kind 'host_recommendation'.
+// The host's "What's special" lines, as plain text (layout D's chips).
+function aervaSpecialItems(listing){
+  return (Array.isArray(listing && listing.special_highlights) ? listing.special_highlights : []).map(t => String(t || '').trim()).filter(Boolean).slice(0, 5);
+}
 function aervaSpecialHereHtml(listing){
   const esc = escapeMessageHtml;
   const items = (Array.isArray(listing && listing.special_highlights) ? listing.special_highlights : []).map(t => String(t || '').trim()).filter(Boolean).slice(0, 5);
@@ -24972,7 +25041,8 @@ function aervaOpenGiftForm(b, opts){
   }
   function sync(){
     // Phones; and every screen on the one-column stay page (owner, 18 Dec 2026, layout C).
-    var col = (window.innerWidth <= 900 || document.querySelector('.listing-modal-content.lv2')) ? bookingColumn() : null;
+    var col = document.querySelector('.listing-modal-content.lve') ? null   // layout E: the bar is at the top
+      : (window.innerWidth <= 900 || document.querySelector('.listing-modal-content.lv2')) ? bookingColumn() : null;
     var show = false, priceText = '', subText = '', label = 'Check dates', ready = false;
     if(col && !otherWindowOpen() && !typing()){
       var r = col.getBoundingClientRect();
@@ -25005,12 +25075,14 @@ function aervaOpenGiftForm(b, opts){
       // Reserve goes to the booking steps; "Check dates" and the dates line go to the calendar.
       bar.querySelector('.reserve-bar-btn').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
+        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false;   // layout D: open the booking steps
         var act = c.querySelector('#listingBookingAction, #resortBookingAction');
         var cal = c.querySelector('#availabilityCalendar');
         (act && visible(act) ? act : (cal || c)).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       bar.querySelector('.rb-sub').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
+        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false;
         var cal = c.querySelector('#availabilityCalendar');
         (cal || c).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
@@ -25041,6 +25113,44 @@ function supFilesHtml(files){
 }
 
 
+// Layout D's booking row (owner, 18 Dec 2026): tapping a date, the guests or
+// Reserve opens the booking steps under it (the calendar first); the row
+// shows the dates and guests chosen, and Reserve goes on to the details.
+(function(){
+  function root(){ return document.querySelector('.listing-modal-content.lvd'); }
+  function open(what){
+    var r = root(); if(!r) return;
+    var flow = r.querySelector('[data-lvd-flow]'); if(!flow) return;
+    flow.hidden = false; r.classList.add('lvd-open');
+    var act = r.querySelector('#listingBookingAction');
+    var target = what === 'guests' ? r.querySelector('.guest-row') : (what === 'go' && act && act.offsetParent) ? act : r.querySelector('#availabilityCalendar');
+    (target || flow).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('[data-lvd-open]'); if(!b) return;
+    open(b.getAttribute('data-lvd-open'));
+  });
+  // A folded section with the map in it: the map takes its real size once opened.
+  document.addEventListener('toggle', function(e){
+    if(e.target && e.target.classList && e.target.classList.contains('lvd-fold') && e.target.open) setTimeout(function(){ window.dispatchEvent(new Event('resize')); }, 30);
+  }, true);
+  function day(iso){ try{ return new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); }catch(e){ return iso; } }
+  function sync(){
+    var r = root(); if(!r) return;
+    var cal = r.querySelector('#availabilityCalendar'), t = window.aervaBarTotal;
+    var mine = t && cal && cal.getAttribute('data-listing-id') === t.listingId;
+    var set = function(sel, v){ var el = r.querySelector(sel); if(el && el.textContent !== v) el.textContent = v; };
+    set('[data-lvd-in]', mine && t.arrival ? day(t.arrival) : 'Add date');
+    set('[data-lvd-out]', mine && t.departure ? day(t.departure) : 'Add date');
+    var a = r.querySelector('#lgCountAdults'), c = r.querySelector('#lgCountChildren');
+    var g = (a ? Number(a.textContent) || 0 : 1) + (c ? Number(c.textContent) || 0 : 0);
+    set('[data-lvd-guests]', g + ' guest' + (g === 1 ? '' : 's'));
+    var go = r.querySelector('.lvd-go small');
+    if(go && mine && t.price){ var v = t.price + ' for ' + t.nights + ' night' + (t.nights === 1 ? '' : 's'); if(go.textContent !== v) go.textContent = v; }
+  }
+  setInterval(sync, 600);
+})();
+
 // The stay page's tabs (layout B, owner 18 Dec 2026): one panel at a time.
 function aervaLvbShow(name){
   var root = document.querySelector('.listing-modal-content.lvb'); if(!root) return false;
@@ -25068,6 +25178,7 @@ document.addEventListener('keydown', function(e){
   function go(el){
     var root = el.closest('.listing-modal-content, #listingModalBody, #listingFullView, body');
     var slot = root && root.querySelector('.listing-reviews');
+    var fd = slot && slot.closest('details.lvd-fold'); if(fd) fd.open = true;
     if(slot && slot.closest('.lvb-panel') && aervaLvbShow('reviews')){ var tabs = document.querySelector('.lvb-tabs'); (tabs || slot).scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if(slot) slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
