@@ -15857,9 +15857,25 @@ function aervaAmenityGridHtml(list, opts = {}){
     }
     if(!facts.length) return '';
     if(opts && opts.important){
-      const ic = (k) => FACT_ICONS[k] ? `<svg class="kf-ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FACT_ICONS[k]}</svg>` : '';
-      return `<section class="key-facts" aria-label="Good to know before you book"><h2 class="key-facts-title">Good to know before you book</h2>
-        <dl class="key-facts-grid">${facts.map(([k, v]) => `<div class="kf${k === 'Extra guests' ? ' kf-wide' : ''}">${ic(k)}<div><dt>${k}</dt><dd>${v}</dd></div></div>`).join('')}</dl></section>`;
+      // Plain sentences, not boxes (owner, 18 Dec 2026: "good to know section
+      // might confuse people"): white cards under the booking row read as more
+      // fields to fill in, and "Guests: Up to 4" beside "1 guest" read as a second
+      // guests field. Each line now says what it is, in words.
+      const ic = (k) => FACT_ICONS[k] ? `<svg class="kf-ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FACT_ICONS[k]}</svg>` : '';
+      const get = (k) => (facts.find(f => f[0] === k) || [])[1];
+      const lines = [];
+      if(get('Guests')) lines.push(['Guests', `Sleeps up to <strong>${max} guest${max === 1 ? '' : 's'}</strong>`]);
+      if(get('Bedrooms')) { const b = Number(listing.bedrooms); lines.push(['Bedrooms', `<strong>${b} bedroom${b === 1 ? '' : 's'}</strong>`]); }
+      const cin = listing.check_in_time ? nice(listing.check_in_time) : '', cout = listing.check_out_time ? nice(listing.check_out_time) : '';
+      if(cin || cout) lines.push(['Check-in', [cin ? `Check-in from <strong>${cin}</strong>` : '', cout ? `check-out by <strong>${cout}</strong>` : ''].filter(Boolean).join(', ').replace(/^c/, 'C')]);
+      lines.push(['Refund policy', `<strong>${pol}</strong> refund policy · <a href="index.html?view=policies&doc=cancellation-stays" target="_blank" rel="noopener">See details</a>`]);
+      if(Number(listing.security_deposit) > 0) lines.push(['Security deposit', `<strong>${guestPrice(listing.security_deposit)}</strong> security deposit, refunded after your stay`]);
+      if(!isResort){
+        const t = extraGuestTermsOf(listing);
+        if(max > t.included) lines.push(['Extra guests', t.fee > 0 ? `Price covers ${t.included} guest${t.included === 1 ? '' : 's'}; <strong>${guestPrice(gx(listing, t.fee))}</strong> per extra guest, per night` : `No extra charge for up to ${max} guests`]);
+      }
+      return `<section class="key-facts kf2" aria-label="Good to know"><h2 class="key-facts-title">Good to know</h2>
+        <ul class="kf2-list">${lines.map(([k, v]) => `<li>${ic(k)}<span>${v}</span></li>`).join('')}</ul></section>`;
     }
     return `<dl class="listing-facts" aria-label="About this stay">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   }
@@ -16206,24 +16222,23 @@ function aervaAmenityGridHtml(list, opts = {}){
         <section class="lv2-sec">${lvRules}</section>
       </div>`;
 
+    // The details as tabs (owner, 18 Dec 2026: "also show tabs below instead of +").
+    // A tab with nothing in it (no amenities listed, say) is left out.
+    const lvHasText = (h) => String(h || '').replace(/<[^>]*>/g, '').replace(/\s+/g, '').length > 0 || /<(img|iframe|svg)\b/i.test(String(h || ''));
+    const lvTabList = [['overview', 'Overview', lvAbout], ['included', 'What’s included', lvIncluded], ['location', 'Location', lvLocation], ['reviews', 'Reviews', lvReviews], ['rules', 'Rules and policies', lvRules]]
+      .filter(([k, , h]) => k === 'overview' || k === 'reviews' || lvHasText(h));
+    const lvTabs = `
+        <div class="lvb-tabs" role="tablist" aria-label="About this home">
+          ${lvTabList.map(([k, t], i) => `<button type="button" class="lvb-tab" role="tab" aria-selected="${i ? 'false' : 'true'}" data-lvb-tab="${k}">${t}</button>`).join('')}
+        </div>
+        ${lvTabList.map(([k, , h], i) => `<div class="lvb-panel" role="tabpanel" data-lvb-panel="${k}"${i ? ' hidden' : ''}>${h}</div>`).join('')}`;
     if(lvLayout === 'b') return `
       <div class="listing-modal-content lv2 lvb">
         <div class="lvb-top">
           <div class="lvb-left">${lvGallery}${lvStanding}${lvFacts}</div>
           <aside class="listing-col-booking lv2-book lvb-book" id="lv2Book" data-refund="${refundAttr}">${lvBookFlow}</aside>
         </div>
-        <div class="lvb-tabs" role="tablist" aria-label="About this home">
-          <button type="button" class="lvb-tab" role="tab" aria-selected="true" data-lvb-tab="overview">Overview</button>
-          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="included">What’s included</button>
-          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="location">Location</button>
-          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="reviews">Reviews</button>
-          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="rules">Rules and policies</button>
-        </div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="overview">${lvAbout}</div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="included" hidden>${lvIncluded}</div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="location" hidden>${lvLocation}</div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="reviews" hidden>${lvReviews}</div>
-        <div class="lvb-panel" role="tabpanel" data-lvb-panel="rules" hidden>${lvRules}</div>
+        ${lvTabs}
       </div>`;
 
     // E (owner, 18 Dec 2026: "try E"): a bar pinned to the top of the screen
@@ -16261,7 +16276,6 @@ function aervaAmenityGridHtml(list, opts = {}){
     if(Number(listing.max_guests) > 0) chips.push(chip(`Up to ${Number(listing.max_guests)} guests`));
     aervaSpecialItems(listing).slice(0, 3).forEach(t => chips.push(chip(t)));
     chips.push(`<span class="lvd-chip lvd-chip-ok">${firmPolicy ? 'Full refund 30+ days before (Firm)' : 'Full refund 30+ days before (Flexible)'}</span>`);
-    const fold = (title, body, open) => `<details class="lvd-fold"${open ? ' open' : ''}><summary>${title}</summary><div class="lvd-fold-body">${body}</div></details>`;
     return `
       <div class="listing-modal-content lv2 lvd">
         ${lvGallery}${lvStanding}
@@ -16287,13 +16301,7 @@ function aervaAmenityGridHtml(list, opts = {}){
           <div class="lvd-flow" data-lvd-flow hidden>${lvSplit.price}${lvSplit.rest}</div>` : `<div class="lvd-flow" data-lvd-flow hidden>${lvBookFlow}</div>`}
         </section>
         ${lvFacts}
-        <div class="lvd-folds">
-          ${fold('About this home', lvAbout, true)}
-          ${fold('What’s included', lvIncluded)}
-          ${fold('Location and what’s nearby', lvLocation)}
-          ${fold('Reviews', lvReviews)}
-          ${fold('Rules and policies', lvRules)}
-        </div>
+        ${lvTabs}
       </div>`;
   }
 
@@ -24481,16 +24489,19 @@ function aervaBookOptionsHtml(listing){
       <p class="ag-help">Contact details in the message are removed, as in Messages.</p>
     </div>
     <label class="ag-opt" id="listingSplitOpt"${isRequest ? ' hidden' : ''}><input type="checkbox" id="listingSplitToggle">
-      <span><strong>Split the payment with friends</strong><em>Everyone pays for their own share. You pay for yours now; your friends have 2 hours. The place is not held until the last payment, and a confirmed group booking is non-refundable.</em></span></label>
+      <span><strong>Split the payment with friends</strong><em>Everyone pays their own share. Your friends have 2 hours.</em></span></label>
     <p class="ag-help" id="splitNeedsTwo" hidden>Splitting needs at least 2 guests — add a guest under “Who is coming” to use it.</p>
     <div class="ag-sub" id="listingSplitFields" hidden>
       <div class="field"><label for="splitPayNow">Shares you pay for now</label><select id="splitPayNow"></select></div>
       <p class="ag-help" id="splitSummary">Choose your dates and guests to see each share.</p>
       <p class="ag-help ag-warn" id="splitNotHeld"><strong>Not held until the last payment.</strong> Anyone else can still book these dates while your friends pay; if that happens, everyone who paid is refunded in full. The last payment holds the place for its 5 minutes and confirms the booking.</p>
-      <label class="ag-opt ag-tick" id="splitCommitOpt"><input type="checkbox" id="splitCommit">
-        <span><strong>I’ll pay for any shares my friends don’t pay within 2 hours.</strong><em>If shares are unpaid at 2 hours, you have 30 minutes to pay the rest. If you don’t, nothing is booked, everyone is refunded in full, and the unpaid amount is recorded on your account.</em></span></label>
-      <label class="ag-opt ag-tick" id="splitNonRefOpt"><input type="checkbox" id="splitNonRef" class="ag-nonref">
-        <span><strong>${'I understand'}: once the booking is confirmed it is non-refundable.</strong><em>If plans change, nothing is refunded, whatever the listing’s refund policy (any deposit is still refunded). Only a natural disaster or government order approved by Aerva, a cancellation by the host, or Aerva’s check-in promise changes that.</em></span></label>
+      <label class="ag-opt ag-tick" id="splitCommitOpt" hidden><input type="checkbox" id="splitCommit" tabindex="-1">
+        <span><strong>I’ll pay any shares my friends don’t pay within 2 hours, and I understand a confirmed group booking is non-refundable.</strong></span></label>
+      <p class="ag-help ag-why-lead">You agree to this with the booking agreement tick below.</p>
+      <details class="ag-why"><summary>What this means</summary>
+        <p>If shares are unpaid at 2 hours, you have 30 minutes to pay the rest. If you don’t, nothing is booked, everyone is refunded in full, and the unpaid amount is recorded on your account.</p>
+        <p>Once the booking is confirmed, nothing is refunded if plans change, whatever the listing’s refund policy (any deposit is still refunded). Only a natural disaster or government order approved by Aerva, a cancellation by the host, or Aerva’s check-in promise changes that.</p>
+      </details>
       <p class="ag-help">Coupons, Aerva credit and free cancellation cannot be used on a split payment.</p>
     </div>
   </div>`;
@@ -24517,6 +24528,31 @@ function aervaRefreshSplit(q){
   if(sum) sum.innerHTML = n < 2 ? 'Splitting needs at least 2 guests.'
     : `${n} shares · <strong>${agShareWords(shares)}</strong> — ${AG_INR(shares.reduce((a, b) => a + b, 0))} in all, including GST, service fee${/deposit/i.test(document.getElementById('listingPriceSummary') ? document.getElementById('listingPriceSummary').textContent : '') ? ' and deposit' : ''}. You pay <strong>${AG_INR(shares.slice(0, k).reduce((a, b) => a + b, 0))}</strong> now.`;
 }
+// A split booking: one tick, not two (owner, 18 Dec 2026: "does this needed
+// twice? one when also agreeing to agreement"). With split on, the booking
+// agreement tick also says the organiser pays unpaid shares and that a
+// confirmed group booking is non-refundable; ticking it ticks both.
+const AG_SPLIT_EXTRA = ', I’ll pay any shares my friends don’t pay within 2 hours, and I understand a confirmed group booking is non-refundable.';
+function aervaSplitAgreeSync(){
+  const btn = document.getElementById('listingBookNowBtn');
+  const split = document.getElementById('listingSplitToggle'), commit = document.getElementById('splitCommit');
+  const box = btn && btn.previousElementSibling;
+  if(!btn || !split || !commit || !box || !box.classList.contains('agreement-box')) return;
+  const span = box.querySelector('.agreement-accept > span'), check = box.querySelector('.agreement-check');
+  if(!span || !check) return;
+  if(!span.dataset.base) span.dataset.base = span.textContent;
+  const on = split.checked;
+  const want = on ? span.dataset.base.replace(/\.\s*$/, '') + AG_SPLIT_EXTRA : span.dataset.base;
+  if(span.textContent !== want){
+    span.textContent = want;
+    if(on && check.checked && !commit.checked) check.checked = false;   // the wording changed: tick again
+  }
+  commit.checked = on && check.checked;
+}
+document.addEventListener('change', (e) => {
+  if(e.target && (e.target.id === 'listingSplitToggle' || e.target.classList && e.target.classList.contains('agreement-check'))) aervaSplitAgreeSync();
+});
+document.addEventListener('click', (e) => { if(e.target.closest && e.target.closest('#listingBookNowBtn')) aervaSplitAgreeSync(); }, true);
 function aervaSyncBookOptions(e){
   const gift = document.getElementById('listingGiftToggle'), split = document.getElementById('listingSplitToggle');
   if(!gift || !split) return;
@@ -24613,8 +24649,8 @@ function aervaReadBookOptions(errorEl, guests){
   }
   if(split && split.checked){
     if(!(guests >= 2)) return fail('Splitting the payment needs at least 2 guests.');
-    if(!(document.getElementById('splitCommit') || {}).checked) return fail('Please tick “I’ll pay for any shares my friends don’t pay within 2 hours.” to split the payment.');
-    if(!(document.getElementById('splitNonRef') || {}).checked) return fail('Please tick that you understand: once the booking is confirmed it is non-refundable.');
+    // One tick covers both (owner, 18 Dec 2026): paying any unpaid shares, and no refund once confirmed.
+    if(!(document.getElementById('splitCommit') || {}).checked) return fail('Please tick the booking agreement: it includes paying any shares your friends don’t pay within 2 hours, and that a confirmed group booking is non-refundable.');
     out.group = { payNow: Number((document.getElementById('splitPayNow') || {}).value) || 1, commit: true, nonRefundable: true };
   }
   return out;
@@ -25178,6 +25214,15 @@ function aervaOpenGiftForm(b, opts){
         }
       }
       show = !onScreen;
+      // Layout D (owner, 18 Dec 2026: "why I see check dates option?"): the
+      // booking row is the way to book, so the bar shows only once that row is
+      // off the screen, and says Reserve.
+      var row = col.querySelector('.lvd-row');
+      if(row && visible(row)){
+        var rr = row.getBoundingClientRect();
+        show = !(rr.bottom > 70 && rr.top < window.innerHeight - 90);
+        label = 'Reserve';
+      }
     }
     if(!show){ if(bar) bar.hidden = true; document.body.classList.remove('has-reserve-bar'); return; }
     if(!bar){
@@ -25188,6 +25233,14 @@ function aervaOpenGiftForm(b, opts){
       // Reserve goes to the booking steps; "Check dates" and the dates line go to the calendar.
       bar.querySelector('.reserve-bar-btn').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
+        var row = c.querySelector('.lvd-row');
+        if(row && visible(row)){
+          // Back to the booking row: the calendar opens if no dates are chosen yet, else the next step.
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          var go = row.querySelector('.lvd-go');
+          setTimeout(function(){ if(go) go.click(); }, 380);
+          return;
+        }
         var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false; if(window.aervaBkMeSync) aervaBkMeSync();   // layout D: open the booking steps
         var act = c.querySelector('#listingBookingAction, #resortBookingAction');
         var cal = c.querySelector('#availabilityCalendar');
@@ -25307,7 +25360,7 @@ document.addEventListener('scroll', function(e){
 
 // The stay page's tabs (layout B, owner 18 Dec 2026): one panel at a time.
 function aervaLvbShow(name){
-  var root = document.querySelector('.listing-modal-content.lvb'); if(!root) return false;
+  var root = document.querySelector('.listing-modal-content.lvb, .listing-modal-content.lvd'); if(!root) return false;
   var found = false;
   root.querySelectorAll('.lvb-tab').forEach(function(t){ var on = t.getAttribute('data-lvb-tab') === name; t.setAttribute('aria-selected', on ? 'true' : 'false'); if(on) found = true; });
   if(!found) return false;
