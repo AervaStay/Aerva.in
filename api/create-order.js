@@ -528,6 +528,9 @@ module.exports = async (req, res) => {
     if (!quoteOnly && !String(email || '').trim()) {
       return res.status(400).json({ error: 'Please enter your email address.' });
     }
+    if (!quoteOnly && (String(email).trim().length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email).trim()))) {
+      return res.status(400).json({ error: 'Please enter a complete email address, like you@gmail.com.' });
+    }
     if (safeStays.length > MAX_STAYS) {
       return res.status(400).json({ error: 'Too many stays in one booking. Please book them separately.' });
     }

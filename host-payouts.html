@@ -80,6 +80,7 @@
   <p class="lead">Where Aerva sends your earnings, and the payouts already sent.</p>
 
   <div id="payoutsBody"><p class="loading">Loading…</p></div>
+  <div id="gstBox"></div>
 </div>
 
 <script>
@@ -447,7 +448,8 @@
       const months = []; for (let i = 0; i < 12; i++){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
       const stmt = '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 12px;"><span class="sub">Monthly statement for your CA:</span>'
         + '<select id="stmtMonth" style="padding:6px; border:1px solid #d9cfc2; border-radius:6px;">' + months.map(m => `<option value="${m}">${new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</option>`).join('') + '</select>'
-        + '<button type="button" id="stmtGo" style="padding:7px 14px; border:1px solid #1c1a17; background:#1c1a17; color:#fff; border-radius:6px; cursor:pointer;">Download (CSV)</button></div>';
+        + '<button type="button" id="stmtView" style="padding:7px 14px; border:1px solid #1c1a17; background:#1c1a17; color:#fff; border-radius:6px; cursor:pointer;">View statement</button>'
+        + '<button type="button" id="stmtGo" style="padding:7px 14px; border:1px solid #1c1a17; background:#fff; color:#1c1a17; border-radius:6px; cursor:pointer;">Download (CSV)</button></div>';
       // This list is NOT only the ones that have gone out: ?myPayouts=1
       // returns waiting payouts too, each carrying state: 'sent' |
       // 'waiting'. Until 22 Nov 2026 this page ignored that and stamped
@@ -472,15 +474,88 @@
         ? list.map(row).join('')
         : '<p class="empty">No payouts yet. Each one appears here as soon as it is due.</p>') + '</div>';
       const go = document.getElementById('stmtGo');
+      const view = document.getElementById('stmtView');
+      if(view) view.addEventListener('click', () => openStatement(document.getElementById('stmtMonth').value, view));
       if(go) go.addEventListener('click', async () => {
         const m = document.getElementById('stmtMonth').value;
         const r = await fetch(API + '?payoutStatement=' + encodeURIComponent(m), { headers: { 'Authorization': 'Bearer ' + token } });
-        if(!r.ok){ alert('Could not make the statement right now.'); return; }
+        if(!r.ok){ go.insertAdjacentHTML('afterend', '<span class="sub" style="color:#a3402f;"> Could not make the statement right now.</span>'); return; }
         const blob = await r.blob();
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aerva-payouts-' + m + '.csv';
         document.body.appendChild(a); a.click(); a.remove();
       });
     }catch(err){ /* leave the page as it is */ }
+  }
+
+  // Monthly payout statement, printable (owner, 18 Dec 2026: MMT-style
+  // final calculation). Same figures as the CSV (?payoutStatement=&format=json).
+  async function openStatement(month, btn){
+    const label = btn.textContent; btn.disabled = true; btn.textContent = 'Opening…';
+    let d;
+    try{
+      const r = await fetch(API + '?payoutStatement=' + encodeURIComponent(month) + '&format=json', { headers: { 'Authorization': 'Bearer ' + token } });
+      d = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(d.error || 'Could not make the statement right now.');
+    }catch(err){ btn.disabled = false; btn.textContent = label; btn.insertAdjacentHTML('afterend', '<span class="sub" style="color:#a3402f;"> ' + esc(err.message) + '</span>'); return; }
+    btn.disabled = false; btn.textContent = label;
+    const T = d.totals || {}, rows = d.rows || [];
+    const m = new Date(d.month + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const R = (v) => '\u20b9' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const anyGst = rows.some(x => x.gst > 0 || x.tcs > 0);
+    const calc = [
+      ['1', 'Earnings from stays (after co-host shares)', T.gross - T.cohost],
+      ...(anyGst ? [['2', 'GST on stays, collected for you', T.gst]] : []),
+      ['A', 'Gross amount', T.gross - T.cohost + T.gst, true],
+      ['3', 'Aerva commission', -T.commission],
+      ['4', 'TDS (section 194-O)', -T.tds],
+      ...(anyGst ? [['5', 'TCS (section 52, CGST Act)', -T.tcs]] : []),
+      ...(T.deductions ? [['6', 'Coupons and other deductions', -T.deductions]] : []),
+      ...(T.reimb ? [['7', 'Coupon reimbursements', T.reimb]] : []),
+      ['', 'Paid to you this month', T.net, true, true]
+    ];
+    const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Payout statement ${esc(m)}</title><style>
+      *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:26px;font-size:13px;line-height:1.5}
+      h1{font-size:22px;margin:0} .sm{font-size:11.5px;color:#5a5650} .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px;margin-bottom:14px}
+      table{width:100%;border-collapse:collapse;margin:8px 0 16px} th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;text-align:right;border-bottom:1px solid #1c1b19;padding:5px 4px} th:first-child,th:nth-child(2){text-align:left}
+      td{border-bottom:1px solid #e7e0d4;padding:6px 4px;text-align:right;vertical-align:top;white-space:nowrap} td:first-child,td:nth-child(2){text-align:left;white-space:normal}
+      .calc td{white-space:normal} .calc .s td{font-weight:700;background:#faf6ef} .calc .t td{font-weight:700;font-size:15px;border-top:2px solid #1c1b19;border-bottom:none}
+      h2{font-size:14px;margin:18px 0 4px;text-transform:uppercase;letter-spacing:.06em;color:#7a6a4f} ul{padding-left:18px;font-size:11.5px;color:#5a5650}
+      @media (max-width:640px){ body{padding:12px;font-size:12px} .wide{overflow-x:auto} }
+      @media print{ body{padding:0} @page{margin:12mm} }
+    </style></head><body>
+      <div class="top"><div><h1>Payout statement</h1><div>${esc(m)}</div><div class="sm">${esc(d.payee.name)}${d.payee.gstins && d.payee.gstins.length ? ' · GSTIN ' + d.payee.gstins.map(esc).join(', ') : ''}</div></div>
+        <div style="text-align:right"><strong>Aerva Stays</strong><div class="sm">${esc(d.aerva.name)} · ${esc(d.aerva.address)}<br>GSTIN ${esc(d.aerva.gstin || '')} · PAN ${esc(d.aerva.pan)} · TAN ${esc(d.aerva.tan)}</div></div></div>
+      <h2>Final calculation</h2>
+      <table class="calc"><tbody>${calc.map(([n, l, v, sum, tot]) => `<tr class="${tot ? 't' : sum ? 's' : ''}"><td>${n ? (/[A-Z]/.test(n) ? '(' + n + ')' : n + '.') : ''} ${esc(l)}</td><td></td><td>${v < 0 ? '−' : ''}${R(Math.abs(v))}</td></tr>`).join('')}</tbody></table>
+      <h2>Payouts sent (${rows.length})</h2>
+      ${rows.length ? `<div class="wide"><table><thead><tr><th>Sent</th><th>Booking</th><th>Earnings</th><th>Commission</th>${anyGst ? '<th>GST to you</th>' : ''}<th>TDS</th>${anyGst ? '<th>TCS</th>' : ''}<th>Deductions</th><th>Paid</th></tr></thead><tbody>
+        ${rows.map(x => `<tr><td>${esc(x.sentOn)}<div class="sm">${esc(x.reference)}</div></td><td>${esc(x.listing)} · ${esc(x.booking)}<div class="sm">${esc(x.type)}${x.as === 'Co-host' ? ' · as co-host' : ''} · ${esc(x.arrival)} to ${esc(x.departure)}</div></td>
+          <td>${R(x.gross - x.cohost)}</td><td>${R(x.commission)}</td>${anyGst ? `<td>${R(x.gst)}</td>` : ''}<td>${R(x.tds)}</td>${anyGst ? `<td>${R(x.tcs)}</td>` : ''}<td>${R(x.deductions - x.reimb)}</td><td><strong>${R(x.net)}</strong></td></tr>`).join('')}
+      </tbody></table></div>` : '<p>No payouts were sent this month.</p>'}
+      <ul>
+        <li>TDS is deducted under section 194-O of the Income-tax Act and credited against your PAN; it shows in your Form 26AS.</li>
+        ${anyGst ? '<li>GST to you: GST guests paid on stays you supplied as a GST-registered host, for you to pay on your GST return. TCS is deposited by Aerva against your GSTIN; claim it on your return.</li>' : '<li>Aerva paid the GST on your stays as the electronic commerce operator; there is no GST for you to pay on them.</li>'}
+        <li>Computer-generated statement. Questions: ${esc(d.aerva.email)}.</li>
+      </ul></body></html>`;
+    document.getElementById('stmtOverlay')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'stmtOverlay'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', 'Payout statement ' + m);
+    wrap.style.cssText = 'position:fixed; inset:0; z-index:5000; background:rgba(20,18,15,.55); display:flex; align-items:center; justify-content:center; padding:12px;';
+    wrap.innerHTML = '<div style="background:#fffdf9; border-radius:14px; width:min(980px,100%); height:min(92vh,1200px); display:flex; flex-direction:column; overflow:hidden;">'
+      + '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid #ece4d8; flex-wrap:wrap;"><strong style="font-family:\'Bodoni Moda\',Georgia,serif; font-weight:500; font-size:18px;">Payout statement · ' + esc(m) + '</strong>'
+      + '<span style="display:flex; gap:8px;"><button type="button" class="btn-solid" data-st="print">Print or save as PDF</button><button type="button" class="btn-line" data-st="close">Close</button></span></div>'
+      + '<iframe title="Payout statement" style="flex:1; border:0; width:100%; background:#fff;"></iframe></div>';
+    document.body.appendChild(wrap);
+    const frame = wrap.querySelector('iframe'); frame.srcdoc = doc;
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if(e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('click', (e) => {
+      if(e.target === wrap) return close();
+      const b = e.target.closest('[data-st]'); if(!b) return;
+      if(b.dataset.st === 'close') return close();
+      try{ frame.contentWindow.focus(); frame.contentWindow.print(); }catch(err){}
+    });
   }
 
   load();
@@ -533,5 +608,80 @@
 })();
 </script>
 <script src="aerva-header.js?v=2026-12-16a" defer></script>
+
+<script>
+// GST registration (api/_host-gst.js; owner, 18 Dec 2026: "same as MMT").
+// A host with a GSTIN for a home's state supplies that home's stays: the GST
+// goes to them with the payout, Aerva keeps back TCS, and the guest's
+// invoice is issued in their name. Hosts only, never a co-host.
+(function(){
+  const box = document.getElementById('gstBox');
+  const API = (window.AERVA_API || 'https://aerva-in.vercel.app') + '/api/host-listings';
+  const token = (function(){ try{ return localStorage.getItem('aerva_guest_session'); }catch(e){ return null; } })();
+  if(!box || !token) return;
+  if(window.AervaCohost && typeof window.AervaCohost.get === 'function' && window.AervaCohost.get()) return;
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const day = (v) => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  const inputCss = 'width:100%; box-sizing:border-box; padding:11px 12px; border:1px solid #d9cfc2; border-radius:8px; font:inherit; font-size:15px; margin:4px 0 10px;';
+  let tcsRate = 0.5;
+  function render(list, msg){
+    box.innerHTML = `<div class="card"><h2>GST registration</h2>
+      <p class="note" style="opacity:0.85;">Registered for GST? Add your GSTIN and you become the supplier of your stays in that state, as on MakeMyTrip and Airbnb:</p>
+      <ul class="note" style="opacity:0.85; padding-left:18px; margin:6px 0 10px;">
+        <li>The guest still pays the same price. The GST they pay comes to you with your payout, for you to pay on your GST return.</li>
+        <li>Aerva keeps back TCS of ${tcsRate}% of the stay value and deposits it against your GSTIN; you can claim it on your return.</li>
+        <li>The guest's tax invoice is issued in your name and GSTIN, by Aerva on your behalf.</li>
+        <li>It applies to bookings paid after you add it. Earlier bookings do not change.</li>
+      </ul>
+      <p class="note" style="opacity:0.85;">Not registered? Leave this empty: Aerva pays the GST on your stays and issues the invoice, as now.</p>
+      ${list.length ? list.map(r => `<div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; border-top:1px solid #f0e9df; padding:12px 0;">
+          <span><strong>${esc(r.gstin)}</strong> · ${esc(r.state)}<br><span class="note" style="margin:0;">${esc(r.legalName)} · ${esc(r.address)}<br>Added ${esc(day(r.addedAt))}</span></span>
+          <button type="button" class="btn-line" data-gst-remove="${Number(r.id)}">Remove</button></div>`).join('') : ''}
+      <form id="gstForm" style="border-top:1px solid #f0e9df; padding-top:12px; margin-top:4px;">
+        <strong style="font-size:15px;">${list.length ? 'Add a GSTIN for another state' : 'Add your GSTIN'}</strong>
+        <label style="display:block; font-size:14px; margin-top:10px;">GSTIN<input name="gstin" maxlength="15" required placeholder="27ABCDE1234F1Z5" style="${inputCss} text-transform:uppercase;" autocomplete="off"></label>
+        <label style="display:block; font-size:14px;">Legal name, as on the GST certificate<input name="legalName" maxlength="150" required style="${inputCss}"></label>
+        <label style="display:block; font-size:14px;">Principal place of business, as on the GST certificate<input name="address" maxlength="300" required style="${inputCss}"></label>
+        <label style="display:flex; gap:8px; align-items:flex-start; font-size:14px; line-height:1.5; margin:2px 0 12px;"><input type="checkbox" name="confirm" required style="margin-top:4px;">
+          <span>I am registered for GST with this GSTIN. I will pay the GST on my stays in this state and file my GST returns.</span></label>
+        <button type="submit" class="btn-solid">Add GSTIN</button>
+        <p id="gstMsg" class="note" role="status" style="color:#a3402f; opacity:1;">${esc(msg || '')}</p>
+      </form></div>`;
+  }
+  async function call(body){
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify({ gstRegistration: body }) });
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || 'Could not save your GST details. Please try again.');
+    return d.registrations || [];
+  }
+  async function load(){
+    try{
+      const r = await fetch(API + '?gstRegistrations=1', { headers: { 'Authorization': 'Bearer ' + token } });
+      if(r.status === 403) return;                       // not a host
+      const d = await r.json().catch(() => ({}));
+      if(d.tcsRate) tcsRate = d.tcsRate;
+      render(r.ok ? (d.registrations || []) : []);
+    }catch(e){}
+  }
+  box.addEventListener('submit', async (e) => {
+    if(e.target.id !== 'gstForm') return;
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try{
+      const list = await call({ action: 'add', gstin: f.elements.namedItem('gstin').value, legalName: f.elements.namedItem('legalName').value, address: f.elements.namedItem('address').value });
+      render(list, '');
+    }catch(err){ document.getElementById('gstMsg').textContent = err.message; btn.disabled = false; }
+  });
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-gst-remove]'); if(!b) return;
+    if(b.dataset.sure !== '1'){ b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; return; }
+    b.disabled = true;
+    try{ render(await call({ action: 'remove', id: Number(b.dataset.gstRemove) })); }
+    catch(err){ b.disabled = false; b.textContent = 'Remove'; b.dataset.sure = ''; const m = document.getElementById('gstMsg'); if(m) m.textContent = err.message; }
+  });
+  load();
+})();
+</script>
 </body>
 </html>

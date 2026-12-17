@@ -141,7 +141,7 @@ function notEarnedFor(b, byGuest) {
 // guest-auth.js, submit-listing.js, approve-listing.js) — never throws;
 // a failed notification email shouldn't undo a cancellation that's
 // already happened and already been refunded.
-// Reasons a host may give for cancelling (the guest is told the reason).
+// Reasons a host may give for cancelling (the guest is informed the reason).
 const HOST_CANCEL_REASONS = {
   property_unavailable: 'Property unavailable (repairs or damage)',
   double_booking: 'Double booking',
@@ -1582,6 +1582,7 @@ module.exports = async (req, res) => {
       const rows = await sql`
         SELECT p.id, p.payee_type, COALESCE(to_jsonb(p)->>'kind', 'booking') AS kind, p.gross, p.commission, p.cohost_shares, p.deductions, p.tds, p.tds_rate, p.pan_furnished, p.net,
                (to_jsonb(p)->>'tds_base')::numeric AS tds_base,
+               COALESCE((to_jsonb(p)->>'gst_passed')::numeric, 0) AS gst_passed, COALESCE((to_jsonb(p)->>'tcs')::numeric, 0) AS tcs,
                p.deducted_penalty_ids, p.sent_at, p.reference, COALESCE(o.confirmation_code, '#' || o.id) AS code, o.suite_name, o.arrival, o.departure
         FROM payouts p JOIN orders o ON o.id = p.order_id
         WHERE p.status = 'sent' AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') >= ${start}::timestamp AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp
@@ -1600,11 +1601,12 @@ module.exports = async (req, res) => {
       // (what Form 26AS shows as the amount credited) — for a booking, the amount
       // due after commission and co-host shares; for a reimbursement to a
       // co-host, the coupon amount.
-      const head = ['Payout ID', 'As', 'Type', 'Booking', 'Listing', 'Check-in', 'Check-out', 'Gross (INR)', 'Aerva commission (INR)', 'Co-host shares (INR)', 'Deductions (INR)', 'TDS deducted on (INR)', 'TDS (INR)', 'TDS rate %', 'PAN given', 'Coupon reimbursement (INR)', 'Net paid (INR)', 'Sent on', 'Bank reference', 'Notes'];
+      const head = ['Payout ID', 'As', 'Type', 'Booking', 'Listing', 'Check-in', 'Check-out', 'Gross (INR)', 'Aerva commission (INR)', 'Co-host shares (INR)', 'Deductions (INR)', 'TDS deducted on (INR)', 'TDS (INR)', 'TDS rate %', 'PAN given', 'Coupon reimbursement (INR)', 'GST passed to you (INR)', 'TCS (INR)', 'Net paid (INR)', 'Sent on', 'Bank reference', 'Notes'];
       const lines = [`Aerva payout statement — ${me.name || me.email || ''} — ${m[1]}-${m[2]}`, '', head.join(',')];
-      const tot = { gross: 0, commission: 0, cohost: 0, deductions: 0, tds: 0, net: 0, reimb: 0, tdsOn: 0 };
+      const tot = { gross: 0, commission: 0, cohost: 0, deductions: 0, tds: 0, net: 0, reimb: 0, tdsOn: 0, gst: 0, tcs: 0 };
       const rupees = (v) => '₹' + (Math.round(Number(v || 0) * 100) / 100).toLocaleString('en-IN');
       let anyReimb = false;
+      const js = [];
       for (const r of rows) {
         const isReimb = r.kind === cohostCoupon.PAYOUT_KIND;
         const taken = isReimb ? [] : await cohostCoupon.deductionLines(sql, r.deducted_penalty_ids || []);
@@ -1616,14 +1618,32 @@ module.exports = async (req, res) => {
           : taken.map(x => `${x.label}: −${rupees(x.amount)}`).join('; ');
         if (isReimb || taken.length) anyReimb = true;
         lines.push([r.id, r.payee_type === 'host' ? 'Host' : 'Co-host', r.kind === 'deposit' ? 'Deposit compensation' : isReimb ? 'Coupon reimbursed by host' : 'Booking', r.code, r.suite_name, d(r.arrival), d(r.departure),
-          n(gross), n(r.commission), n(r.cohost_shares), n(deductions), n(tdsOn), n(r.tds), n(r.tds_rate), r.pan_furnished ? 'Yes' : 'No', n(reimb), n(r.net), d(r.sent_at), r.reference || '', note].map(q).join(','));
+          n(gross), n(r.commission), n(r.cohost_shares), n(deductions), n(tdsOn), n(r.tds), n(r.tds_rate), r.pan_furnished ? 'Yes' : 'No', n(reimb), n(r.gst_passed), n(r.tcs), n(r.net), d(r.sent_at), r.reference || '', note].map(q).join(','));
+        tot.gst += Number(r.gst_passed) || 0; tot.tcs += Number(r.tcs) || 0;
+        js.push({ id: r.id, as: r.payee_type === 'host' ? 'Host' : 'Co-host', type: r.kind === 'deposit' ? 'Deposit compensation' : isReimb ? 'Coupon reimbursed by host' : 'Booking',
+          booking: r.code, listing: r.suite_name, arrival: d(r.arrival), departure: d(r.departure), gross: Number(n(gross)), commission: Number(n(r.commission)), cohost: Number(n(r.cohost_shares)),
+          deductions: Number(n(deductions)), reimb: Number(n(reimb)), tds: Number(n(r.tds)), tdsRate: Number(r.tds_rate) || 0, gst: Number(n(r.gst_passed)), tcs: Number(n(r.tcs)), net: Number(n(r.net)),
+          sentOn: d(r.sent_at), reference: r.reference || '', note });
         tot.gross += gross; tot.commission += Number(r.commission) || 0; tot.cohost += Number(r.cohost_shares) || 0;
         tot.deductions += deductions; tot.tds += Number(r.tds) || 0; tot.net += Number(r.net) || 0; tot.reimb += reimb; tot.tdsOn += tdsOn;
       }
-      lines.push(['Total', '', '', '', '', '', '', n(tot.gross), n(tot.commission), n(tot.cohost), n(tot.deductions), n(tot.tdsOn), n(tot.tds), '', '', n(tot.reimb), n(tot.net), '', '', ''].map(q).join(','));
+      lines.push(['Total', '', '', '', '', '', '', n(tot.gross), n(tot.commission), n(tot.cohost), n(tot.deductions), n(tot.tdsOn), n(tot.tds), '', '', n(tot.reimb), n(tot.gst), n(tot.tcs), n(tot.net), '', '', ''].map(q).join(','));
+      if (tot.gst || tot.tcs) lines.push('GST passed to you: the GST guests paid on stays you supplied as a GST-registered host, for you to pay on your GST return. TCS: tax collected at source (section 52 of the CGST Act), deposited by Aerva against your GSTIN; claim it on your GST return.');
       lines.push('', 'TDS is deducted under section 194-O and credited against your PAN; it shows in your Form 26AS. Questions: raise a request in the Resolution Center at aerva.in/index.html?view=help');
       lines.push('TDS deducted on: the amount credited to you that the row’s TDS applies to, as in Form 26AS (for a booking, the amount due after Aerva’s commission and co-host shares).');
       if (anyReimb) lines.push('Coupon reimbursement: a guest’s cancellation coupon paid by a co-host and covered by the host, moved by Aerva between their two payouts, with no commission and no fee. Host: the full coupon amount is taken after the host’s own TDS, which it does not change. Co-host: TDS is deducted from the reimbursement at the co-host’s own rate, as on their share (0.1% with a PAN; 5% without one or with an inoperative PAN); it is in the TDS column of that row, counts in the co-host’s total for the year and shows in their Form 26AS. Please confirm the treatment in your books with your CA.');
+      // ?format=json: the same statement for the printable page (host-payouts.html).
+      if (req.query.format === 'json') {
+        const L = require('./_legal').LEGAL;
+        let gstins = [];
+        try { gstins = me.host_id ? (await require('./_host-gst').list(sql, me.host_id)).map(x => x.gstin) : []; } catch (e) { gstins = []; }
+        const r2 = (v) => Math.round(v * 100) / 100;
+        return res.status(200).json({
+          month: `${m[1]}-${m[2]}`, payee: { name: me.name || me.email || '', gstins },
+          aerva: { name: L.name, gstin: require('./_legal').gstin(), pan: L.pan, tan: L.tan, address: L.officeShown, email: L.email },
+          rows: js, totals: Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, r2(v)])), anyReimb
+        });
+      }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="aerva-payouts-${m[1]}-${m[2]}.csv"`);
       return res.status(200).send('\ufeff' + lines.join('\r\n'));
@@ -1765,7 +1785,7 @@ module.exports = async (req, res) => {
         action: 'host_phone_otp_sent', windowMinutes: 10, byEmail: String(guest.host_id)
       });
       if (recentSends >= 5) {
-        return res.status(429).json({ error: 'Too many OTP requests — please wait a few minutes and try again.' });
+        return res.status(429).json({ error: 'Too many code requests. Please wait a few minutes and try again.' });
       }
 
       const otp = String(crypto.randomInt(100000, 1000000)); // 6 digits, never starts with 0 so it always displays as 6 characters
@@ -2012,7 +2032,7 @@ module.exports = async (req, res) => {
     // any of the usual ways is accepted and stored one way.
     const phone = normalizeToE164(phoneRaw);
     if (!phone) {
-      return res.status(400).json({ error: 'Please enter a phone number with country code, like +919876543210, so we can call you back.' });
+      return res.status(400).json({ error: 'Please enter a phone number with its country code, like +919876543210, so we can call you back.' });
     }
     if (message.length < 10) {
       return res.status(400).json({ error: 'Please tell us a little more about what needs looking at (at least 10 characters).' });
@@ -2235,6 +2255,30 @@ module.exports = async (req, res) => {
     }
   }
   // GET ?coach=1&listingId= → Arya's plan when bookings are not coming (_host-coach.js).
+  // ---- GST registration (_host-gst.js; owner, 18 Dec 2026: "same as MMT") ----
+  // GET ?gstRegistrations=1 → this host's GSTINs in use.
+  // POST { gstRegistration: { action: 'add', gstin, legalName, address } | { action: 'remove', id } }
+  if ((req.method === 'GET' && req.query.gstRegistrations === '1') || (req.method === 'POST' && req.body && req.body.gstRegistration)) {
+    try {
+      const g = (await sql`SELECT g.host_id, h.pan_number FROM guests g JOIN hosts h ON h.id = g.host_id WHERE g.id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      const HG = require('./_host-gst');
+      if (req.method === 'GET') return res.status(200).json({ registrations: await HG.list(sql, g.host_id), tcsRate: HG.TCS_RATE });
+      const b = req.body.gstRegistration || {};
+      let out;
+      if (b.action === 'add') {
+        const { decryptField } = require('./_secure-fields');
+        let pan = null; try { pan = g.pan_number ? decryptField(g.pan_number) : null; } catch (e) { pan = null; }
+        out = await HG.add(sql, { hostId: g.host_id, gstin: b.gstin, legalName: b.legalName, address: b.address, hostPan: pan });
+      } else if (b.action === 'remove') out = await HG.remove(sql, { hostId: g.host_id, id: b.id });
+      else return res.status(400).json({ error: 'Something went wrong. Please refresh the page and try again.' });
+      return out.error ? res.status(out.status || 400).json({ error: out.error }) : res.status(200).json(out);
+    } catch (err) {
+      console.error('gstRegistration failed:', err.message);
+      return res.status(500).json({ error: 'Could not save your GST details right now. Please try again in a minute.' });
+    }
+  }
+
   // ---- Booking requests (instant book off, _booking-requests.js) ----
   // GET ?bookingRequests=1 → this host's requests (pending first).
   // POST { bookingRequest: { id, action: 'accept' | 'decline', note } }
@@ -2607,7 +2651,7 @@ module.exports = async (req, res) => {
     try {
       const { listingId, roomId, date } = req.body.toggleBlockedDate;
       if (!listingId || !date || !isRealDate(date)) {
-        return res.status(400).json({ error: 'Missing or invalid listing/date.' });
+        return res.status(400).json({ error: 'Please choose a listing and a date.' });
       }
       const listingRows = await sql`
         SELECT l.id FROM listings l
@@ -2667,7 +2711,7 @@ module.exports = async (req, res) => {
       const { listingId, roomId, startDate, endDate, scope } = req.body.unblockRange;
       if (!listingId || !startDate || !endDate
           || !isRealDate(startDate) || !isRealDate(endDate)) {
-        return res.status(400).json({ error: 'Missing or invalid listing/date range.' });
+        return res.status(400).json({ error: 'Please choose a listing and the dates.' });
       }
       if (endDate <= startDate) {
         return res.status(400).json({ error: 'That date range is empty.' });
@@ -2725,7 +2769,7 @@ module.exports = async (req, res) => {
       const { listingId, roomId, startDate, endDate, reason } = req.body.bulkBlockRange;
       const realDay = (t) => /^\d{4}-\d{2}-\d{2}$/.test(String(t || '')) && new Date(t + 'T00:00:00Z').toISOString().slice(0, 10) === t;
       if (!listingId || !realDay(startDate) || !realDay(endDate)) {
-        return res.status(400).json({ error: 'Missing or invalid listing/date range.' });
+        return res.status(400).json({ error: 'Please choose a listing and the dates.' });
       }
       if (endDate <= startDate) {
         return res.status(400).json({ error: 'The last night must be on or after the first night.' });
@@ -2791,12 +2835,12 @@ module.exports = async (req, res) => {
     try {
       const { listingId, roomId, name, discountType, discountValue, minNights, startDate, endDate } = req.body.addPromotion;
       if (!listingId || !startDate || !endDate || !isRealDate(startDate) || !isRealDate(endDate)) {
-        return res.status(400).json({ error: 'Missing or invalid listing/date range.' });
+        return res.status(400).json({ error: 'Please choose a listing and the dates.' });
       }
       if (endDate <= startDate) return res.status(400).json({ error: 'The promotion must end after it starts.' });
       if (minNights !== undefined && minNights !== null && String(minNights).trim() !== '' && !(Number.isInteger(Number(minNights)) && Number(minNights) >= 1)) return res.status(400).json({ error: 'Minimum nights must be 1 or more.' });
       if (!name || !name.trim()) return res.status(400).json({ error: 'Please give this promotion a name.' });
-      if (discountType !== 'flat' && discountType !== 'percentage') return res.status(400).json({ error: 'Invalid discount type.' });
+      if (discountType !== 'flat' && discountType !== 'percentage') return res.status(400).json({ error: 'Please choose a discount type.' });
       const value = Number(discountValue);
       if (!value || value <= 0) return res.status(400).json({ error: 'Please enter a discount amount greater than 0.' });
       if (discountType === 'percentage' && value > 100) return res.status(400).json({ error: "A percentage discount can't be more than 100." });
@@ -2887,7 +2931,7 @@ module.exports = async (req, res) => {
   if (req.method === 'POST' && req.body && req.body.removePromotion) {
     try {
       const { promotionId } = req.body.removePromotion;
-      if (!promotionId) return res.status(400).json({ error: 'Missing promotion.' });
+      if (!promotionId) return res.status(400).json({ error: 'Please choose a promotion.' });
       const rows = await sql`
         SELECT lp.id FROM listing_promotions lp
         JOIN listings l ON l.id = lp.listing_id
@@ -2914,7 +2958,7 @@ module.exports = async (req, res) => {
     try {
       const { promotionId, date } = req.body.removePromotionDay;
       if (!promotionId || !date || !isRealDate(date)) {
-        return res.status(400).json({ error: 'Missing promotion or date.' });
+        return res.status(400).json({ error: 'Please choose a promotion and a date.' });
       }
       const rows = await sql`
         SELECT lp.id, lp.listing_id, lp.room_id, lp.name, lp.discount_type, lp.discount_value, lp.min_nights, lp.is_active,
@@ -2971,7 +3015,7 @@ module.exports = async (req, res) => {
     try {
       const { listingId, roomId, date } = req.body.removePromotionRun;
       if (!listingId || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        return res.status(400).json({ error: 'Missing listing or date.' });
+        return res.status(400).json({ error: 'Please choose a listing and a date.' });
       }
       const owns = await sql`
         SELECT l.id FROM listings l JOIN guests g ON g.host_id = l.host_id
@@ -3113,7 +3157,7 @@ module.exports = async (req, res) => {
         action: 'deposit_dispute_raised', success: true, actorType: 'host', actorIdentifier: String(guest.host_id),
         targetType: 'order', targetId: orderId
       });
-      // The guest is told and invited to give their side; the support inbox is alerted.
+      // The guest is informed and invited to give their side; the support inbox is alerted.
       await require('./_deposits').notifyDepositDispute(sql, orderId, 'raised');
 
       return res.status(200).json({ success: true });
@@ -3548,7 +3592,7 @@ module.exports = async (req, res) => {
       const sums = (await sql`SELECT COALESCE(total, 0)::int AS total, COALESCE(deposit_amount, 0)::int AS deposit,
                                      COALESCE(payout_amount, 0)::int AS payout FROM orders WHERE id = ${orderId}`)[0] || { total: 0, deposit: 0, payout: 0 };
       return res.status(200).json({
-        // The host is told only that the guest gets a full refund — not how
+        // The host is informed only that the guest gets a full refund — not how
         // much, nor how it is paid back (Aerva credit, card, deposit): that
         // is the guest's own payment detail (owner, 16 Dec 2026: "why host
         // needs to know how much guest will get as aerva credit?").
@@ -3574,7 +3618,7 @@ module.exports = async (req, res) => {
     try {
       const { orderId, reasonCode } = req.body.cancelBooking;
       const details = String(req.body.cancelBooking.details || req.body.cancelBooking.reason || '').trim().slice(0, 800);
-      // A reason from the list is required; the guest is told it.
+      // A reason from the list is required; the guest is informed of it.
       // Older cached pages send free text as "reason" (no list): kept as "Other".
       const legacyText = !reasonCode && req.body.cancelBooking.reason && String(req.body.cancelBooking.reason).trim();
       const reasonLabel = HOST_CANCEL_REASONS[reasonCode] || (legacyText ? 'Other' : null);
@@ -3785,7 +3829,7 @@ module.exports = async (req, res) => {
         return res.status(200).json({ success: true, hostingStatus: 'deactivated', listingsDeactivated: changed.length });
       }
       // Same name-per-pincode check as reactivating one listing: a listing
-      // whose name was taken meanwhile stays deactivated, and the host is told.
+      // whose name was taken meanwhile stays deactivated, and the host is informed.
       const toRestore = await sql`SELECT id, property_name, pincode, property_type, listing_type FROM listings
                                   WHERE host_id = ${g.host_id} AND status = 'deactivated' AND deactivated_by = 'hosting'`;
       const keepOff = [];
@@ -3828,7 +3872,7 @@ module.exports = async (req, res) => {
   // GET ?cancellationRequests=1 → open requests on my listings.
   // POST { respondCancellationRequest: { requestId, accept, note } }
   //   accept → full refund (booking and deposit), no coupon, no charge to
-  //   the host; decline → the guest is told. Host, or co-host with cancel
+  //   the host; decline → the guest is informed. Host, or co-host with cancel
   //   access on that listing.
   if (req.method === 'GET' && (req.query || {}).cancellationRequests === '1') {
     try {

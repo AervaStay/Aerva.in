@@ -16,7 +16,7 @@ require('./_email-shell');
 //     to it as its revision kind says (agreements.hostRevision in
 //     aerva-policies.js; owner, 9 Nov 2026):
 //       'minor'  — rewording, same meaning: nothing happens;
-//       'notice' — material change: hosts are told at least 30 days ahead
+//       'notice' — material change: hosts are informed at least 30 days ahead
 //                  (AERVA_POLICIES.updates → job 'policy_update_notices',
 //                  _policy-updates.js); from its effective date, a host
 //                  still hosting has accepted it (recorded here as

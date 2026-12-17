@@ -86,7 +86,7 @@ module.exports = async (req, res) => {
       razorpay_order_id = oid; razorpay_payment_id = pay.id; source = 'browser-check';
     } else {
       if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-        return res.status(400).json({ error: 'Missing payment details' });
+        return res.status(400).json({ error: 'The payment details are missing. Please try again.' });
       }
       if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
         // A forged or tampered response — never confirm the booking.
@@ -212,6 +212,6 @@ module.exports = async (req, res) => {
     }
   } catch (err) {
     console.error('verify-payment error:', err);
-    return res.status(500).json({ error: 'Verification failed' });
+    return res.status(500).json({ error: 'We could not confirm your payment just now. If money was taken, we check it again automatically and email you; please do not pay twice.' });
   }
 };

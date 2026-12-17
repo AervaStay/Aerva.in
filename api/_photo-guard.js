@@ -410,7 +410,7 @@ async function alertRemoval({ url, places, findings, context, offences, removalI
       <p style="margin:0 0 4px;">What the photo showed:</p><ul style="margin:0 0 12px;">${found}</ul>
       <p style="margin:0 0 4px;">Removed from:</p><ul style="margin:0 0 12px;">${places.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
       <p><a href="${esc(url)}"><img src="${esc(url)}" width="260" style="border-radius:6px; border:1px solid #ddd;"></a></p>
-      <p style="font-size:13px; color:#6e675d;">The photo was taken down at once and the account holder was not told. If this was a mistake, restore it in Admin → Removed photos (#${removalId}).</p>
+      <p style="font-size:13px; color:#6e675d;">The photo was taken down at once and the account holder was not informed. If this was a mistake, restore it in Admin → Removed photos (#${removalId}).</p>
     </div>`);
 }
 
@@ -643,7 +643,7 @@ async function screenForWalkthrough(sql, urls, { listing = {}, deadlineMs = 6500
           <p style="margin:0 0 12px;">${esc(listing.hostName || '')} (${esc(listing.hostEmail || 'unknown')})${offences > 1 ? ` — <strong>refused photo #${offences}</strong> for this account` : ''}, listing ${esc(listing.name || '')} (#${listing.id || '?'})</p>
           <p style="margin:0 0 4px;">What the photo showed:</p><ul style="margin:0 0 12px;">${found}</ul>
           <p><a href="${esc(b.url)}"><img src="${esc(b.url)}" width="260" style="border-radius:6px; border:1px solid #ddd;"></a></p>
-          <p style="font-size:13px; color:#6e675d;">The photo was refused at save and told to the host as "can't be used". It was never shown to guests.</p>
+          <p style="font-size:13px; color:#6e675d;">The photo was refused at save and shown to the host as "can't be used". It was never shown to guests.</p>
         </div>`);
     } catch (err) { console.error('walkthrough block alert failed:', err.message || err); }
   }

@@ -131,7 +131,7 @@ const TAB_KEYS = {
   rates:     { get: ['feeRates'], post: ['setFeeRate', 'cancelFeeRate'] },
   insights:  { get: ['insights', 'audience', 'type'], post: [] },
   behaviour: { get: ['behaviour'], post: [] },
-  accounts:  { get: ['accountsReport', 'month', 'adminSummary', 'tdsReport', 'fy'], post: [] },
+  accounts:  { get: ['accountsReport', 'month', 'adminSummary', 'tdsReport', 'fy', 'taxInvoicesCsv', 'tcsCsv'], post: [] },
   // Transactions reads get-listings.js ?transactions=1, which checks this tab.
   money:     { get: [], post: [] },
   payouts:   { get: ['payouts', 'tdsReport', 'fy'],

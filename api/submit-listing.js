@@ -81,9 +81,10 @@ const ADMIN_EMAIL = process.env.ADMIN_ALERT_EMAIL || 'hello@aerva.in';
 // reads "12+" as 12. null = not a valid answer.
 function normalizeMaxGuests(raw) {
   const t = String(raw == null ? '' : raw).trim();
-  if (/^\d{1,3}\+$/.test(t) && Number(t.slice(0, -1)) >= 1) return String(Number(t.slice(0, -1))) + '+';
+  // 1 to 100 guests (bad-input sweep, 17 Dec 2026: 999 was accepted).
+  if (/^\d{1,3}\+$/.test(t) && Number(t.slice(0, -1)) >= 1 && Number(t.slice(0, -1)) <= 100) return String(Number(t.slice(0, -1))) + '+';
   const n = Number(t);
-  if (t && Number.isFinite(n) && n >= 1) return String(Math.floor(n));
+  if (t && Number.isFinite(n) && n >= 1 && n <= 100) return String(Math.floor(n));
   return null;
 }
 
@@ -490,7 +491,7 @@ module.exports = async (req, res) => {
       if (isExperience) {
         if (!description || !hostName || !hostPhone) {
           console.warn('submit-listing rejected: missing required experience text fields');
-          return res.status(400).json({ error: 'Missing required fields' });
+          return res.status(400).json({ error: 'Please fill in all the required fields.' });
         }
         if (experienceType !== 'with_stay' && experienceType !== 'without_stay') {
           return res.status(400).json({ error: 'Please choose whether this experience includes a stay.' });
@@ -521,6 +522,9 @@ module.exports = async (req, res) => {
           if (!pincode || !String(pincode).trim()) {
             return res.status(400).json({ error: 'Please enter the PIN/postal code for this experience.' });
           }
+          if (!/^\d{6}$/.test(String(pincode).trim())) {
+            return res.status(400).json({ error: 'Please enter the 6-digit PIN code (the postal code) for this experience.' });
+          }
           if (hasNonLatinScript(city) || hasNonLatinScript(area)) {
             return res.status(400).json({ error: 'Please enter the city and area in English (Latin script) — e.g. "Pune", not a local-script spelling.' });
           }
@@ -533,6 +537,9 @@ module.exports = async (req, res) => {
         }
         if (!nightlyRate || Number(nightlyRate) <= 0) {
           return res.status(400).json({ error: 'Please set a price for this experience.' });
+        }
+        if (Number(nightlyRate) > 1000000) {
+          return res.status(400).json({ error: 'The price can be at most ₹10,00,000.' });
         }
         // Logistics — all host-defined, all mandatory. A guest booking
         // sight-unseen needs to know whether they'll be picked up, where
@@ -572,12 +579,12 @@ module.exports = async (req, res) => {
         }
         if (!Array.isArray(exteriorPhotoUrls) || exteriorPhotoUrls.length === 0) {
           console.warn('submit-listing rejected: no experience photos');
-          return res.status(400).json({ error: 'At least 1 photo is required' });
+          return res.status(400).json({ error: 'Please add at least one photo of your home.' });
         }
       } else {
         if (!city || !description || !hostName || !hostPhone) {
           console.warn('submit-listing rejected: missing required text fields');
-          return res.status(400).json({ error: 'Missing required fields' });
+          return res.status(400).json({ error: 'Please fill in all the required fields.' });
         }
         // A real description, not a placeholder (owner, 16 Dec 2026: "Keep the description mandatory").
         if (String(description).replace(/\s+/g, ' ').trim().length < 30) {
@@ -604,6 +611,9 @@ module.exports = async (req, res) => {
         }
         if (!pincode || !String(pincode).trim()) {
           return res.status(400).json({ error: 'Please enter the PIN/postal code.' });
+        }
+        if (!/^\d{6}$/.test(String(pincode).trim())) {
+          return res.status(400).json({ error: 'Please enter the 6-digit PIN code (the postal code).' });
         }
         if (!latitude || !longitude) {
           return res.status(400).json({ error: 'Please select your property\'s location from the address suggestions.' });
@@ -684,6 +694,9 @@ module.exports = async (req, res) => {
       rate = bedroomPrices.length ? Math.min(...bedroomPrices) : null;
     } else {
       rate = nightlyRate ? Number(nightlyRate) : null;
+    }
+    if (rate != null && (!Number.isFinite(rate) || rate > 1000000)) {
+      return res.status(400).json({ error: 'The nightly rate can be at most ₹10,00,000.' });
     }
     // Only accept strings that look like real Blob URLs — defensive against
     // a tampered request trying to inject arbitrary content here. Capped
@@ -1243,6 +1256,6 @@ module.exports = async (req, res) => {
       note: specialNotes.length ? specialNotes.join(' ') : undefined, specialSkipped: specialSaved.skipped || undefined });
   } catch (err) {
     console.error('submit-listing error:', err);
-    return res.status(500).json({ error: 'Could not save listing' });
+    return res.status(500).json({ error: 'Could not save your listing right now. Please try again.' });
   }
 };

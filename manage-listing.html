@@ -917,12 +917,12 @@
     const left = mlIssues.filter(i => !mlIssueFixed(i));
     if(mlIssues.length && !left.length){
       banner.style.cssText = green;
-      banner.innerHTML = '<p style="font-size:13.5px; margin:0; color:#2f5a2a;"><strong>All set.</strong> Save your changes below and your listing goes back live straight away.</p>';
+      banner.innerHTML = '<p style="font-size:13.5px; margin:0; color:#2f5a2a;"><strong>All set.</strong> Your changes save on their own, and your listing goes back live straight away.</p>';
       return;
     }
     banner.style.cssText = red;
     const what = left.length ? left.map(i => esc(i.label)).join('; ') : esc(mlIssueReason || 'A required detail is missing.');
-    banner.innerHTML = `<p style="font-size:13.5px; margin:0; color:#a3402f;"><strong>This listing is hidden from guests until this is fixed:</strong> ${what.replace(/[.\s]*$/, '.')} Fix it below and save, and it goes back live straight away.</p>`;
+    banner.innerHTML = `<p style="font-size:13.5px; margin:0; color:#a3402f;"><strong>Immediate attention required:</strong> ${what.replace(/[.\s]*$/, '.')} Fix it below. Your changes save on their own, and the listing goes back live straight away.</p>`;
   }
   ['input', 'change'].forEach(ev => document.addEventListener(ev, (e) => {
     if(mlIssues.length && e.target && e.target.closest && e.target.closest('#pricingForm')) renderComplianceBanner();

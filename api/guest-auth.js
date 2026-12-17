@@ -989,7 +989,7 @@ module.exports = async (req, res) => {
   if (mode === 'reset-password') {
     const { resetToken, newPassword } = req.body || {};
     if (!resetToken) {
-      return res.status(400).json({ error: 'This reset link is missing its token — please request a new one.' });
+      return res.status(400).json({ error: 'This reset link is incomplete. Please request a new one.' });
     }
     if (passwordProblem(newPassword)) {
       return res.status(400).json({ error: passwordProblem(newPassword) });
@@ -1300,5 +1300,5 @@ module.exports = async (req, res) => {
     }
   }
 
-  return res.status(400).json({ error: 'Invalid request. mode must be "check-email", "signup", "login", or "resend-verification".' });
+  return res.status(400).json({ error: 'Something went wrong. Please refresh the page and try again.' });
 };

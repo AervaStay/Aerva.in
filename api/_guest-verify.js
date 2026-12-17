@@ -789,7 +789,7 @@ async function adminDecide(sql, razorpay, { reviewId, action, docType, last4, re
     if (!g || !nameDone(g)) throw userError('This account has no first and last name to check the ID against. Reject it and ask the guest to add their name.');
   } else {
     cleanReason = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-    if (!cleanReason) throw userError('Please give the reason for rejecting this ID — the guest is told.');
+    if (!cleanReason) throw userError('Please give the reason for rejecting this ID — the guest is informed.');
   }
   // An ID with Aerva at the deadline keeps its bookings waiting (to 10 AM on
   // the check-in day): worked out now, while it still counts as waiting.

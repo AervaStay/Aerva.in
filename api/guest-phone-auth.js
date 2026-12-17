@@ -104,7 +104,7 @@ module.exports = async (req, res) => {
   // the canonical form.
   const cleanPhone = normalizeToE164(phone);
   if (!cleanPhone || !E164_PATTERN.test(cleanPhone)) {
-    return res.status(400).json({ error: 'Please enter your phone number with country code, like +919876543210.' });
+    return res.status(400).json({ error: 'Please enter your phone number with its country code, like +919876543210.' });
   }
 
   // ---- Request an OTP ----
@@ -373,5 +373,5 @@ module.exports = async (req, res) => {
     }
   }
 
-  return res.status(400).json({ error: 'Invalid request. mode must be "request" or "verify".' });
+  return res.status(400).json({ error: 'Something went wrong. Please refresh the page and try again.' });
 };

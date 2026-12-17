@@ -1028,6 +1028,11 @@
   }
   .category-item-dropdown:hover .category-item-submenu,
   .category-item-submenu:hover{ opacity:1; visibility:visible; }
+  /* The strip dims items that are not selected (opacity .75); a menu inside
+     one inherits that and the page shows through it (seen 18 Dec 2026 over
+     the search card's "Who"). Full strength while the menu is open. */
+  .category-item-dropdown:hover, .category-item-dropdown:focus-within{ opacity:1; }
+  .category-item-submenu{ z-index:5; }
   .category-item-submenu a{
     display:block; padding:11px 20px; font-size:12px; letter-spacing:0.06em;
     text-transform:uppercase; color:var(--ink); opacity:0.8; white-space:nowrap;
@@ -5898,3 +5903,18 @@ html.aerva-locked, html.aerva-locked body{ overflow:hidden; overscroll-behavior:
 .br-pill.ok{ background:#e3f1e6; color:#2f6b3a; }
 .br-pill.wait{ background:#fdf1dc; color:#8a5a12; }
 .ag-opt[hidden]{ display:none !important; }
+
+/* Payout: the final calculation (owner, 18 Dec 2026 — MMT host voucher style) */
+.payout-line{ border-bottom:1px solid #f3ede3; }
+.payout-line .payout-n{ display:inline-block; min-width:1.4em; color:#8a7d6a; }
+.payout-sum{ font-weight:600; background:#faf6ef; padding-left:8px; padding-right:8px; margin:2px -8px; border-radius:6px; border-bottom:none; }
+.payout-total{ border-top:2px solid #1c1a17; border-bottom:none; font-size:17px; }
+.payout-notes{ margin:14px 0 0; padding-left:18px; font-size:12.5px; line-height:1.55; color:#6e675d; }
+.payout-notes li{ margin:0 0 4px; }
+.payout-print-row{ margin:16px 0 0; }
+@media print{
+  body > *:not(.payout-overlay){ display:none !important; }
+  .payout-overlay{ position:static !important; background:none !important; padding:0 !important; display:block !important; }
+  .payout-sheet{ box-shadow:none !important; max-width:none !important; padding:0 !important; }
+  .payout-close, .payout-print-row{ display:none !important; }
+}

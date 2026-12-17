@@ -72,9 +72,10 @@ function hasNonLatinScript(str) {
 // parseMaxGuests (_pricing.js), which reads "12+" as 12. null = not valid.
 function normalizeMaxGuests(raw) {
   const t = String(raw == null ? '' : raw).trim();
-  if (/^\d{1,3}\+$/.test(t) && Number(t.slice(0, -1)) >= 1) return String(Number(t.slice(0, -1))) + '+';
+  // 1 to 100 guests (bad-input sweep, 17 Dec 2026: 999 was accepted).
+  if (/^\d{1,3}\+$/.test(t) && Number(t.slice(0, -1)) >= 1 && Number(t.slice(0, -1)) <= 100) return String(Number(t.slice(0, -1))) + '+';
   const n = Number(t);
-  if (t && Number.isFinite(n) && n >= 1) return String(Math.floor(n));
+  if (t && Number.isFinite(n) && n >= 1 && n <= 100) return String(Math.floor(n));
   return null;
 }
 
@@ -242,7 +243,7 @@ module.exports = async (req, res) => {
         await logAudit(sql, { action: 'calendar_export_link_replaced', success: true, ...actor, targetType: 'listing', targetId: listingId, metadata: { roomId } });
         return res.status(200).json(await loadState());
       }
-      return res.status(400).json({ error: 'Unknown calendar action.' });
+      return res.status(400).json({ error: 'Something went wrong. Please refresh the page and try again.' });
     } catch (err) {
       console.error('calendar sync mode failed:', err);
       return res.status(500).json({ error: 'Calendar sync is unavailable right now. Please try again.' });
@@ -467,7 +468,7 @@ module.exports = async (req, res) => {
       try {
         await sql`UPDATE listings SET walkthrough = ${JSON.stringify(stops)}::jsonb WHERE id = ${listingId}`;
       } catch (err) {
-        if (err && err.code === '42703') return res.status(503).json({ error: 'The walkthrough cannot be saved yet (run sql/migration_walkthrough.sql).' });
+        if (err && err.code === '42703') return res.status(503).json({ error: 'The walkthrough cannot be saved yet. Please try again later.' });
         throw err;
       }
       await logAudit(sql, { action: 'listing_walkthrough_saved', success: true, actorType: access.isCohost ? 'cohost' : 'host', actorIdentifier: l.host_email,
@@ -535,6 +536,22 @@ module.exports = async (req, res) => {
       const rate = nightlyRate ? Number(nightlyRate) : null;
       if (!rate || rate <= 0) {
         return res.status(400).json({ error: 'Please enter a valid nightly rate.' });
+      }
+      // Sensible limits (bad-input sweep, 17 Dec 2026): a ₹100-crore rate
+      // was accepted and then broke every later save of the listing.
+      const MAX_RUPEES = 1000000;
+      if (rate > MAX_RUPEES) return res.status(400).json({ error: 'The nightly rate can be at most ₹10,00,000.' });
+      if (sent('securityDeposit') && securityDeposit !== '' && securityDeposit != null) {
+        const dep = Number(securityDeposit);
+        if (!Number.isFinite(dep) || dep < 0) return res.status(400).json({ error: 'The security deposit cannot be negative. Enter 0 for no deposit.' });
+        if (dep > MAX_RUPEES) return res.status(400).json({ error: 'The security deposit can be at most ₹10,00,000.' });
+      }
+      if (typeof pincode === 'string' && pincode.trim() && !/^\d{6}$/.test(pincode.trim())) {
+        return res.status(400).json({ error: 'Please enter the 6-digit PIN code (the postal code).' });
+      }
+      const TIME_OK = /^((0?[1-9]|1[0-2]):[0-5]\d\s?(AM|PM)|([01]?\d|2[0-3]):[0-5]\d)$/i;
+      for (const [label, v] of [['check-in', checkInTime], ['check-out', checkOutTime]]) {
+        if (typeof v === 'string' && v.trim() && !TIME_OK.test(v.trim())) return res.status(400).json({ error: `Please choose the ${label} time from the list, like 1:00 PM.` });
       }
       // One clean name per place (_city-names.js): "Pune Division" → "Pune".
       const safeCity = typeof city === 'string' ? String(cleanCity(city.trim(), latitude, longitude) || '').slice(0, 100) : '';
@@ -720,7 +737,14 @@ module.exports = async (req, res) => {
         : before[0].max_pets_allowed;
       const finalPetTypes = petFriendlyProvided
         ? (petFriendly === true && Array.isArray(allowedPetTypes) ? allowedPetTypes.filter(t => ALLOWED_PET_TYPES.includes(t)) : [])
-        : (before[0].allowed_pet_types || []);
+        : (() => {
+            // Always a clean list of known types: a stored value that comes
+            // back as text must never be re-encoded on every save (it grew
+            // without limit in testing, 17 Dec 2026).
+            let v = before[0].allowed_pet_types;
+            for (let i = 0; i < 3 && typeof v === 'string'; i++) { try { v = JSON.parse(v); } catch (e) { v = []; } }
+            return Array.isArray(v) ? v.filter(t => ALLOWED_PET_TYPES.includes(t)) : [];
+          })();
       const finalPetFee = petFriendlyProvided
         ? (petFriendly === true && petFee ? Number(petFee) : null)
         : before[0].pet_fee;
@@ -743,7 +767,7 @@ module.exports = async (req, res) => {
       // (_pricing.js discountAmountFor), and a percentage could exceed 100.
       if (discountSent && discountType && discountValue !== undefined && discountValue !== null && String(discountValue).trim() !== '') {
         const dv = Number(discountValue);
-        if (discountType !== 'flat' && discountType !== 'percentage') return res.status(400).json({ error: 'Invalid discount type.' });
+        if (discountType !== 'flat' && discountType !== 'percentage') return res.status(400).json({ error: 'Please choose a discount type.' });
         if (!Number.isFinite(dv) || dv <= 0) return res.status(400).json({ error: 'Please enter a discount amount greater than 0.' });
         if (discountType === 'percentage' && dv > 100) return res.status(400).json({ error: "A percentage discount can't be more than 100." });
         if (discountMinNights !== undefined && discountMinNights !== null && String(discountMinNights).trim() !== '' && !(Number(discountMinNights) >= 1)) return res.status(400).json({ error: 'Minimum nights must be 1 or more.' });
@@ -790,6 +814,9 @@ module.exports = async (req, res) => {
         : undefined;
       const autoSendSent = autoSendCheckinInstructions === true || autoSendCheckinInstructions === false;
       const safeMaxGuests = (maxGuests !== undefined && maxGuests !== null && String(maxGuests).trim()) ? normalizeMaxGuests(maxGuests) : null;
+      if (maxGuests !== undefined && maxGuests !== null && String(maxGuests).trim() && !safeMaxGuests) {
+        return res.status(400).json({ error: 'Maximum guests must be a whole number from 1 to 100.' });
+      }
 
       // Declared room count — same "Bedrooms" field submitted at listing
       // creation, relabeled "Number of Rooms" for a Resort (see
@@ -861,7 +888,7 @@ module.exports = async (req, res) => {
           await logAudit(sql, { action: 'listing_extra_guest_terms_changed', success: true, actorType: actorKind, actorIdentifier: requester, targetType: 'listing', targetId: listingId, metadata: extraGuestSetting });
         } catch (err) {
           console.error('extra guest terms not saved (apply 2026-11-11-04-extra-guest-terms.sql):', err.message);
-          // Never "saved" when it was not: the host is told, and why.
+          // Never "saved" when it was not: the host is informed, and why.
           extraGuestNote = 'Your extra guest settings were NOT saved: Aerva has a database update to apply first (2026-11-11-04-extra-guest-terms). Everything else was saved. Please try again once it is applied.';
         }
       }
@@ -905,7 +932,7 @@ module.exports = async (req, res) => {
           const c = require('./_pricing').cleanLayouts(layouts, cur);
           if (c.error) return res.status(400).json({ error: c.error });
           try { await sql`UPDATE listings SET layouts = ${JSON.stringify(c.value)}::jsonb WHERE id = ${listingId}`; }
-          catch (err) { if (err.code === '42703') return res.status(400).json({ error: 'Layouts need a database update first (Admin → Database updates: 2026-12-07-02-layouts).' }); throw err; }
+          catch (err) { if (err.code === '42703') return res.status(400).json({ error: 'Layouts are not available yet. Please try again later.' }); throw err; }
         }
       }
       // Until what time tonight can be booked (6 PM … 12 AM; _booking-rules.js).
@@ -922,7 +949,7 @@ module.exports = async (req, res) => {
       // to NEW bookings only — a booking keeps the add-on it was bought with
       // (orders.free_cancel_*). Not sent = left as it is. Before
       // 2026-11-10-06-free-cancel-optin.sql it is not saved (every listing
-      // is then off) and the host is told.
+      // is then off) and the host is informed.
       // Instant book on/off (owner, 17 Dec 2026): the host's own choice for a
       // stay, any time, no review. Off: new bookings arrive as requests the
       // host accepts or declines within 24 hours (_booking-requests.js).

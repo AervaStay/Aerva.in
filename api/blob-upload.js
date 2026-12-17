@@ -165,7 +165,11 @@ module.exports = async (req, res) => {
     return res.status(200).json(jsonResponse);
   } catch (err) {
     console.error('blob-upload error:', err.message);
-    return res.status(400).json({ error: err.message || 'Upload authorization failed' });
+    // Only our own plain-English refusals (sign in again, link no longer
+    // valid, daily limit) reach the screen; anything from the storage
+    // service is replaced, so no technical text is ever shown.
+    const ours = /^(Please sign in again|This link is no longer valid|Upload limit reached)/.test(String(err && err.message || ''));
+    return res.status(400).json({ error: ours ? err.message : 'We could not upload this file. Please try again.' });
   }
 };
 

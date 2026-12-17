@@ -382,7 +382,7 @@ const MAX_NIGHTS = Math.max(1, Number(process.env.AERVA_MAX_NIGHTS) || 90);
 const MAX_DAYS_AHEAD = Math.max(30, Number(process.env.AERVA_MAX_DAYS_AHEAD) || 365);
 async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
   if (!s.listingId || !s.arrival || !s.departure || !s.guests) {
-    return { error: `Stay ${i + 1}: missing home selection, dates, or guest count` };
+    return { error: `Stay ${i + 1}: please choose a home, your dates and the number of guests.` };
   }
 
       // The listing is looked up fresh from the database — this is the
@@ -450,6 +450,12 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
         if (!layout) return { error: `Stay ${i + 1}: ${listing.property_name} is no longer offered as that layout. Please choose again.` };
       }
 
+      // A real calendar day first: 2027-02-31 must not roll over to March
+      // and then be refused for the wrong reason.
+      const realDay = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v)); if (!m) return false; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };
+      if (!realDay(s.arrival) || !realDay(s.departure)) {
+        return { error: `Stay ${i + 1}: please choose valid dates.` };
+      }
       const nights = calculateNights(s.arrival, s.departure);
       // Whole people only: 2.5 guests would slip under the extra-guest
       // charge and the capacity check alike.
@@ -651,7 +657,7 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
           return { error: `Stay ${i + 1}: please specify what kind of pet(s) you're bringing.` };
         }
         // Never more kinds than pets: the fee and the home's pet limit are
-        // counted on the number, the host is told the kinds.
+        // counted on the number, the host is informed the kinds.
         if (requestedPetTypes.length > requestedPets) {
           return { error: `Stay ${i + 1}: ${requestedPetTypes.length} kinds of pet were chosen for ${requestedPets} pet${requestedPets === 1 ? '' : 's'}. Please choose one kind for each pet.` };
         }
@@ -812,8 +818,8 @@ const MAX_EXPERIENCE_GUESTS = 50;
 // comparison never matched — so the season was never enforced).
 // Returns { detail } or { error }.
 async function priceExperience(sql, ex, i, { at = null } = {}) {
-  if (!ex.listingId || !ex.date) return { error: `Experience ${i + 1}: missing selection or date` };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ex.date))) return { error: `Experience ${i + 1}: invalid date` };
+  if (!ex.listingId || !ex.date) return { error: `Experience ${i + 1}: please choose an experience and a date.` };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ex.date))) return { error: `Experience ${i + 1}: please choose a valid date.` };
   const rows = await sql`
     SELECT id, property_name, nightly_rate, experience_price_unit, commission_rate, timezone,
            experience_available_from, experience_available_until, experience_duration_days,

@@ -17,7 +17,7 @@ require('./_email-shell');
 //   • the coupon, if one was used, has not been used by another payment
 //     (claimed atomically; the first payment to be confirmed keeps it).
 // If either fails, the booking is written as CANCELLED with the reason, every
-// rupee is refunded through _refunds.js, and the guest is told by email.
+// rupee is refunded through _refunds.js, and the guest is informed by email.
 //
 // One payment, one run: payment_confirmations is claimed atomically first.
 // An optional database constraint (migration_no_double_booking.sql) makes a
@@ -405,6 +405,7 @@ async function sendBookingConfirmationEmail(email, stays, experiences, pdfBuffer
       ${stays.filter(s => Number(s.freeCancelFee) > 0).map(s => `<p style="background:#f6efe3; border-radius:10px; padding:10px 14px; font-size:14px;"><strong>Free cancellation${stays.length > 1 ? ' — ' + String(s.suite).replace(/[&<>"']/g, '') : ''}:</strong> cancel before <strong>${String((s.freeCancelOffer || {}).untilLabel || '').replace(/[&<>"']/g, '')}</strong> (the property’s time) for a full refund of the booking price, its GST and any deposit. The free cancellation add-on (₹${Math.round(Number(s.freeCancelFee)).toLocaleString('en-IN')} + GST) and Aerva’s service fee are not refunded. After that, the listing’s refund policy applies.</p>`).join('')}
       ${pdfBuffer ? `<p>Your full booking details — dates, amounts, and everything else — are attached as a PDF to this email.</p>`
         : `<p>You can see your full booking details any time under <a href="https://aerva.in/index.html?view=my-bookings">My Bookings</a> on aerva.in.</p>`}
+      <p>Your GST tax invoice is ready under <a href="https://aerva.in/index.html?view=my-bookings">My Bookings</a> → Tax invoice, where you can print it or save it as a PDF, and add your business’s GSTIN if you need it for your accounts.</p>
       ${agreementVersion ? `<p style="font-size:13px; opacity:0.8;">You accepted Aerva’s booking agreement (version ${agreementVersion}) before paying${agreementPdfBuffer ? ', and a copy is attached to this email for your records' : ''}. Read it and Aerva’s Policies at <a href="https://aerva.in/index.html?view=policies">aerva.in/policies</a>.</p>` : ''}
       <p style="font-size:12px; opacity:0.6; margin-top:24px;">${helpLine({}, 'Questions?')}</p>
     </div>
@@ -658,6 +659,9 @@ async function insertRow(sql, ctx, row, cancelledReason) {
     RETURNING id
   `;
   const id = inserted[0].id;
+  // Who supplies it for GST (_host-gst.js): the host when they have a GSTIN
+  // for the home's state, else Aerva. Recorded once, at payment.
+  if (paid) await require('./_host-gst').stampOrder(sql, id);
   // A smaller layout of the home (2026-12-07-02-layouts.sql): recorded so a
   // change of dates is priced for the same layout. Before the update: skipped.
   if (row.type === 'stay' && it && it.layoutKey) {
@@ -815,12 +819,12 @@ async function refundWholePayment(sql, razorpay, ctx, orderIds) {
 }
 
 // Amount mismatch: every row is written as cancelled (so it is on record),
-// the dates are released, the guest is told, and the WHOLE amount paid is
+// the dates are released, the guest is informed, and the WHOLE amount paid is
 // refunded the next day by the scheduled_refunds job. One per payment.
 async function cancelAndScheduleRefund(sql, razorpay, ctx, rows, reason) {
   const ids = [];
   for (const row of rows) ids.push(await insertRow(sql, ctx, row, 'Payment amount mismatch: ' + reason));
-  // What the guest is told and what is scheduled: the amount Razorpay
+  // What the guest is informed and what is scheduled: the amount Razorpay
   // actually captured (less anything already refunded), in rupees — not the
   // booking rows, which by definition did not match the payment here.
   const paid = allocatePaid(await paymentRows(sql, { ids }));
@@ -900,7 +904,7 @@ async function processScheduledRefunds(sql, razorpay, { deadlineMs = 4000 } = {}
 //   { status: 'conflict', message }          written cancelled, refunded
 //   { status: 'pending', message }           payment not settled yet; retried later
 //   { status: 'error', message }             nothing written; retried later
-// What the guest is told when a payment came in after its window and was
+// What the guest is informed when a payment came in after its window and was
 // not taken (checkPayment).
 const NOT_TAKEN_TEXT = 'Your payment was approved after the 5-minute payment window had ended, so Aerva did not take it and nothing was booked. '
   + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. You can book again.';
@@ -1312,7 +1316,7 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
     } catch (e) { /* audit is best effort */ }
   }
   try {
-    // The host is told who arrives: the name given at checkout and the
+    // The host is informed who arrives: the name given at checkout and the
     // account's mobile number.
     let phone = null;
     if (ctx.guestId) {
@@ -1336,6 +1340,10 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
   // Paid without a valid ID on the account (removed or rejected while
   // paying): the guest gets a short deadline to add one (_guest-id.js).
   await markIdDeadlineIfMissing(sql, written.map(w => w.id), ctx.guestId);
+  // GST tax invoices (_tax-invoice.js), one per booking row. Best effort:
+  // a guest opening the invoice issues it then if this did not.
+  try { for (const w of written) await require('./_tax-invoice').issueForOrder(sql, w.id); }
+  catch (err) { console.error('tax invoice at confirmation failed:', err.message); }
   return { status: 'confirmed', confirmationCodes: ctx.confirmationCodes || [], orderIds: written.map(w => w.id) };
 }
 

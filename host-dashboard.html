@@ -868,7 +868,7 @@
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 <script src="aerva-privacy.js?v=2026-10-10a"></script>
 <script src="aerva-id-verify.js?v=2026-11-12a"></script>
-<script src="aerva-policies.js?v=2026-12-18b"></script>
+<script src="aerva-policies.js?v=2026-12-18e"></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w"></script>
 <script src="aerva-occasions.js?v=2026-11-23b"></script>
 <script src="aerva-arya-host.js?v=2026-11-25b"></script>
@@ -3779,7 +3779,7 @@
     if(st === 'rejected' && item.rejection_reason) note = `<p class="mg-note is-bad">Not approved: ${escH(item.rejection_reason)}</p>`;
     else if(st === 'pending') note = '<p class="mg-note">Aerva is reviewing this. Price, dates and offers open here once it is approved.</p>';
     else if(st === 'draft') note = '<p class="mg-note">A draft: finish it and send it for review to go live.</p>';
-    else if(st === 'deactivated') note = '<p class="mg-note">Hidden from guests and taking no new bookings. Bookings already made go ahead.</p>';
+    else if(st === 'deactivated') note = '<p class="mg-note">Not shown to guests and taking no new bookings. Bookings already made go ahead.</p>';
     else if(isResort) note = '<p class="mg-note">A resort’s dates are set room by room on the Status page.</p>';
 
     else if(!isExp && item.free_cancel_offered === true && !(item.free_cancel_fee != null && Number(item.free_cancel_fee) >= 0)) note = '<p class="mg-note">Set a price to keep offering free cancellation (Photos &amp; details). Until then guests can’t add it.</p>';

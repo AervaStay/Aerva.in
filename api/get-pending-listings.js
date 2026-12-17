@@ -486,7 +486,7 @@ module.exports = async (req, res) => {
     const secret = await checkAdminSecret(sql, req, 'get-pending-listings');
     if (secret.limited) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
     if (!secret.ok) {
-      return res.status(401).json({ error: 'The master password does not match. It is the ADMIN_SECRET value in this site’s Vercel environment variables (UAT and Production can each have their own). Or ask an admin to add you from Admin → Team.' });
+      return res.status(401).json({ error: 'The master password does not match. Please check it and try again.' });
     }
     try {
       const { email, password, name } = req.body.adminSignup;
@@ -574,7 +574,7 @@ module.exports = async (req, res) => {
     try {
       const { resetToken, newPassword } = req.body.adminResetPassword;
       if (!resetToken) {
-        return res.status(400).json({ error: 'This reset link is missing its token — please request a new one.' });
+        return res.status(400).json({ error: 'This reset link is incomplete. Please request a new one.' });
       }
       if (!newPassword || newPassword.length < 8) {
         return res.status(400).json({ error: 'Password must be at least 8 characters.' });
@@ -749,8 +749,12 @@ module.exports = async (req, res) => {
     try {
       if (req.method === 'GET') return res.status(200).json(Object.assign(await BS.get(sql, { fresh: true }), { superAdmin: await isSuperNow() }));
       if (!(await isSuperNow())) return res.status(403).json({ error: 'Only a super admin can turn bookings on or off.' });
-      const b = req.body.bookingsSwitch || {};
-      const out = await BS.set(sql, { open: b.open === true, message: b.message, by: ADMIN_ACTOR });
+      const b = req.body.bookingsSwitch;
+      // Only an explicit on or off counts: a malformed request must never
+      // stop every booking on the site (bad-input sweep, 17 Dec 2026).
+      if (!b || typeof b !== 'object' || typeof b.open !== 'boolean') return res.status(400).json({ error: 'Choose whether bookings are open or closed.' });
+      if (b.message != null && typeof b.message !== 'string') return res.status(400).json({ error: 'The message must be plain text.' });
+      const out = await BS.set(sql, { open: b.open, message: b.message, by: ADMIN_ACTOR });
       await logAudit(sql, { action: out.open ? 'bookings_opened' : 'bookings_closed', success: true, actorType: 'admin', ...ADMIN_AUDIT,
         targetType: 'site', targetId: null, metadata: { message: out.message } });
       return res.status(200).json(Object.assign(out, { superAdmin: true }));
@@ -1206,7 +1210,7 @@ module.exports = async (req, res) => {
   }
   if (req.method === 'POST' && req.body && req.body.decideCancellationRequest) {
     const b = req.body.decideCancellationRequest;
-    if (b.accept !== true && String(b.note || '').trim().length < 5) return res.status(400).json({ error: 'Write the reason — the guest is told it.' });
+    if (b.accept !== true && String(b.note || '').trim().length < 5) return res.status(400).json({ error: 'Write the reason — the guest is informed of it.' });
     try {
       const out = await require('./_cancellations').decideByAerva(sql, razorpay, { requestId: Number(b.requestId) || 0, accept: b.accept === true, note: String(b.note || ''), adminLabel: ADMIN_ACTOR });
       return res.status(200).json({ success: true, ...out });
@@ -1552,7 +1556,7 @@ module.exports = async (req, res) => {
       const out = await require('./_money-trail').reconcile(sql, { from: day(req.query.from), to: day(req.query.to), limit: Math.min(Number(req.query.limit) || 500, 2000) });
       await logAudit(sql, { action: 'admin_money_reconciled', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'orders', targetId: null });
       return res.status(200).json(out);
-    } catch (err) { console.error('reconcile failed:', err); return res.status(500).json({ error: 'Could not check the bookings: ' + err.message }); }
+    } catch (err) { console.error('reconcile failed:', err); return res.status(500).json({ error: 'Could not check the bookings right now. Please try again in a minute.' }); }
   }
   if (req.method === 'GET' && (req.query.lookup || req.query.lookupBooking || req.query.lookupGuest || req.query.lookupListing)) {
     try {
@@ -1600,7 +1604,7 @@ module.exports = async (req, res) => {
       const pct = forHost ? 100 : Number(b.refundPercent);
       if (!(pct >= 0 && pct <= 100)) return res.status(400).json({ error: 'Refund must be 0 to 100%.' });
       const reason = String(b.reason || '').trim().slice(0, 400);
-      if (!b.preview && reason.length < 5) return res.status(400).json({ error: 'Write the reason — the guest and host are told it.' });
+      if (!b.preview && reason.length < 5) return res.status(400).json({ error: 'Write the reason — the guest and host are informed of it.' });
       // For the host: nothing is cancelled yet. The host confirms it in a
       // support request raised for them (_host-cancel-confirm.js).
       if (forHost && !b.preview) {
@@ -1907,6 +1911,32 @@ module.exports = async (req, res) => {
   // ---- Accounts: one month as the CA books it (_accounts-report.js) ----
   // GET ?accountsReport=1&month=YYYY-MM — admins only (not in the
   // representatives' list). Viewing is logged.
+  // GET ?taxInvoicesCsv=YYYY-MM — every GST tax invoice of the month, one
+  // row per line, for the CA's GSTR-1 (_tax-invoice.js). Same people as the
+  // accounts report. Viewing is logged.
+  // GET ?tcsCsv=YYYY-MM — TCS on GST-registered hosts' stays, per host GSTIN (GSTR-8 working; _host-gst.js).
+  if (req.method === 'GET' && typeof req.query.tcsCsv === 'string') {
+    try {
+      const csv = await require('./_host-gst').tcsCsv(sql, req.query.tcsCsv);
+      if (csv == null) return res.status(400).json({ error: 'Choose a month.' });
+      await logAudit(sql, { action: 'tcs_report_exported', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'report', metadata: { month: req.query.tcsCsv } });
+      return res.status(200).json({ month: req.query.tcsCsv, csv });
+    } catch (err) {
+      console.error('tcsCsv failed:', err.message);
+      return res.status(500).json({ error: 'Could not build the TCS list right now.' });
+    }
+  }
+  if (req.method === 'GET' && typeof req.query.taxInvoicesCsv === 'string') {
+    try {
+      const csv = await require('./_tax-invoice').monthCsv(sql, req.query.taxInvoicesCsv);
+      if (csv == null) return res.status(400).json({ error: 'Choose a month.' });
+      await logAudit(sql, { action: 'tax_invoices_exported', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'report', metadata: { month: req.query.taxInvoicesCsv } });
+      return res.status(200).json({ month: req.query.taxInvoicesCsv, csv });
+    } catch (err) {
+      console.error('taxInvoicesCsv failed:', err.message);
+      return res.status(500).json({ error: 'Could not build the invoice list right now.' });
+    }
+  }
   if (req.method === 'GET' && req.query.accountsReport === '1') {
     try {
       const out = await require('./_accounts-report').accountsReport(sql, String(req.query.month || ''));
@@ -2721,7 +2751,7 @@ module.exports = async (req, res) => {
         return res.status(200).json({ success: true, affectedCount: r.affected, newlyFlagged: r.flagged, emailed: r.emailed });
       } catch (err) {
         console.error('get-pending-listings (runComplianceCheck) error:', err);
-        return res.status(500).json({ error: 'Could not run this compliance check: ' + (err.message || 'unknown error') });
+        return res.status(500).json({ error: 'Could not run this compliance check right now. Please try again in a minute.' });
       }
     }
 
@@ -2771,7 +2801,7 @@ module.exports = async (req, res) => {
         return res.status(200).json({ success: true, checked: r.checked, blocked: r.blocked });
       } catch (err) {
         console.error('get-pending-listings (enforceCompliance) error:', err);
-        return res.status(500).json({ error: 'Could not enforce compliance deadlines: ' + (err.message || 'unknown error') });
+        return res.status(500).json({ error: 'Could not apply the compliance deadlines right now. Please try again in a minute.' });
       }
     }
 
@@ -3084,7 +3114,7 @@ module.exports = async (req, res) => {
             deductions = Math.round(still.reduce((t, r) => t + Number(r.amount), 0) * 100) / 100;
           }
         }
-        const net = Math.round((Number(row.gross) - Number(row.commission) - Number(row.cohost_shares) - deductions - tds) * 100) / 100;
+        const net = Math.round((Number(row.gross) - Number(row.commission) - Number(row.cohost_shares) - deductions - tds + Number(row.gst_passed || 0) - Number(row.tcs || 0)) * 100) / 100;
         if (net < 0) return res.status(400).json({ error: `Deductions (₹${(deductions + tds).toLocaleString('en-IN')}) are more than this payout. Leave the coupon deduction for a larger payout.` });
         // If an admin typed the TDS, the rate shown is the one that amount represents.
         const tdsBase = Number(row.gross) - Number(row.commission) - Number(row.cohost_shares);   // amount due (CA's advice)
@@ -3300,7 +3330,7 @@ module.exports = async (req, res) => {
     // ---- A guest's ID sent to Aerva to check (_guest-verify.js) ----
     // POST { guestIdDecision: { reviewId, action: 'approve' | 'reject', docType?, last4?, reason? } }
     // Approve needs the type of ID and the last 4 characters of its number
-    // (all that is kept); reject needs the reason (the guest is told). The
+    // (all that is kept); reject needs the reason (the guest is informed). The
     // image is deleted either way, the guest emailed, and a payment waiting
     // on it becomes a booking — or, with no time left, is refunded.
     if (req.body && req.body.guestIdDecision) {
@@ -3395,6 +3425,10 @@ module.exports = async (req, res) => {
 
     try {
       const { backgroundImages } = req.body || {};
+      // This is the last stop for an admin POST. A request that is not a
+      // background-image save (a typo'd or unknown action) used to land here
+      // and erase every homepage photo (bad-input sweep, 17 Dec 2026).
+      if (!Array.isArray(backgroundImages)) return res.status(400).json({ error: 'This action is not recognised. Please refresh the page and try again.' });
       // Only real Blob URLs are kept — same defensive pattern used
       // everywhere else photo URLs are accepted from a request body (see
       // submit-listing.js) — never trust an arbitrary string into this.
@@ -3736,7 +3770,7 @@ module.exports = async (req, res) => {
       });
     } catch (err) {
       console.error('get-pending-listings (traffic) error:', err);
-      return res.status(500).json({ error: 'Could not load traffic: ' + (err.message || 'unknown error') });
+      return res.status(500).json({ error: 'Could not load traffic right now. Please try again in a minute.' });
     }
   }
 
@@ -3758,7 +3792,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ flags: out, summary: Object.values(byKey), superAdmin: await isSuperNow() });
     } catch (err) {
       console.error('get-pending-listings (complianceFlags) error:', err);
-      return res.status(500).json({ error: 'Could not fetch compliance flags: ' + (err.message || 'unknown error') });
+      return res.status(500).json({ error: 'Could not load the compliance flags right now. Please try again in a minute.' });
     }
   }
 
@@ -3848,7 +3882,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ liveListings });
     } catch (err) {
       console.error('get-pending-listings (liveListings) error:', err);
-      return res.status(500).json({ error: 'Could not fetch listings' });
+      return res.status(500).json({ error: 'Could not load homes right now. Please try again.' });
     }
   }
 
@@ -3916,6 +3950,6 @@ module.exports = async (req, res) => {
     // a missing-migration column error looked identical to every other
     // possible failure on the admin page, with no way to tell them apart
     // without checking server logs directly.
-    return res.status(500).json({ error: 'Could not fetch listings: ' + (err.message || 'unknown error') });
+    return res.status(500).json({ error: 'Could not load the listings right now. Please try again in a minute.' });
   }
 };
