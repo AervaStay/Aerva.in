@@ -5918,3 +5918,46 @@ html.aerva-locked, html.aerva-locked body{ overflow:hidden; overscroll-behavior:
   .payout-sheet{ box-shadow:none !important; max-width:none !important; padding:0 !important; }
   .payout-close, .payout-print-row{ display:none !important; }
 }
+
+/* ===== The one-column stay page (owner, 18 Dec 2026, layout C: "a very clean
+   page and first focus of user would be to book it") ===== */
+.listing-modal-content.lv2{ max-width:760px; margin:0 auto; }
+.lv2-gallery{ margin:4px 0 18px; }
+.photo-gallery5{ display:grid; grid-template-columns:2fr 1fr 1fr; grid-template-rows:1fr 1fr; gap:6px; height:min(440px, 56vw); border-radius:16px; overflow:hidden; }
+.photo-gallery5 .pg5-t0{ grid-row:span 2; }
+.photo-gallery5.pg5-n3{ grid-template-columns:2fr 1fr; }
+.photo-gallery5.pg5-n4 .pg5-t3{ grid-column:span 2; }
+.photo-gallery5 .pg5-all{ position:absolute; right:10px; bottom:10px; background:#fff; color:var(--ink); border-radius:999px; padding:6px 12px; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+.lv2 .special-here{ padding:14px 16px; margin:14px 0 4px; }
+.lv2 .special-here-title{ font-size:18px; margin-bottom:6px; }
+.lv2-book{ margin:22px 0 8px; padding:20px; border:1px solid var(--line-dark, #e6ddd0); border-radius:18px; background:#fff; scroll-margin-top:100px; }
+.lv2-book .price strong{ font-size:28px; }
+.lv2-trust{ margin:14px 0 0; font-size:12.5px; color:var(--ink-2, #5a5650); line-height:1.5; }
+.lv2-sec{ margin-top:26px; padding-top:22px; border-top:1px solid #efe8dd; }
+.lv2-h{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:22px; margin:0 0 10px; color:var(--ink); }
+.lv2-desc{ font-size:15.5px; line-height:1.7; }
+.lv2-fold{ margin-top:12px; border:1px solid #efe8dd; border-radius:12px; padding:10px 14px; }
+.lv2-fold > summary{ cursor:pointer; font-weight:500; list-style:none; }
+.lv2-fold > summary::after{ content:' +'; color:var(--gold-deep, #8a6c39); }
+.lv2-fold[open] > summary::after{ content:' −'; }
+.lv2 .listing-map-embed{ border-radius:14px; overflow:hidden; }
+/* The bottom bar on every screen size on this page. */
+body:has(.listing-modal-content.lv2) .reserve-bar{ position:fixed; left:0; right:0; bottom:0; z-index:250; display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:12px max(16px, calc((100vw - 760px) / 2)) calc(12px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line-dark, #e6ddd0); box-shadow:0 -6px 18px rgba(28,26,23,0.08); }
+body:has(.listing-modal-content.lv2) .reserve-bar[hidden]{ display:none; }
+body:has(.listing-modal-content.lv2) .reserve-bar-price{ font-size:16px; font-weight:500; color:var(--ink); line-height:1.3; min-width:0; }
+body:has(.listing-modal-content.lv2) .reserve-bar-btn{ flex:0 0 auto; min-height:48px; padding:0 26px; white-space:nowrap; }
+body.has-reserve-bar:has(.listing-modal-content.lv2) footer{ padding-bottom:84px; }
+@media (max-width:640px){
+  .photo-gallery5{ grid-template-columns:1fr; grid-template-rows:1fr; height:62vw; border-radius:12px; }
+  .photo-gallery5 .photo-collage-tile:not(.pg5-t0){ display:none; }
+  .photo-gallery5 .pg5-t0{ grid-row:auto; }
+  .photo-gallery5 .pg5-t0::after{ content:'Show all photos'; position:absolute; right:10px; bottom:10px; background:#fff; color:var(--ink); border-radius:999px; padding:5px 11px; font-size:12.5px; }
+  .lv2-book{ padding:16px; border-radius:14px; }
+}
+/* Ask Arya and the help owl sit above the bottom bar, never on it. */
+body.has-reserve-bar .arya-fab{ bottom:calc(92px + env(safe-area-inset-bottom, 0px)); }
+body.has-reserve-bar .arya-fab-panel{ bottom:calc(144px + env(safe-area-inset-bottom, 0px)); }
+.lv2-book #availabilityCalendar{ max-width:520px; }
+.lv2 .listing-map-embed{ height:320px !important; aspect-ratio:auto !important; }
+@media (max-width:640px){ .lv2 .listing-map-embed{ height:240px !important; } }
