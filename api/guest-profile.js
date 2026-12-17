@@ -678,6 +678,21 @@ module.exports = async (req, res) => {
         return res.status(200).json({ prompt: await threadReviewPrompt(sql, null, as, orderId) });
       }
 
+      // GET ?mode=bookingRequests → the guest's own booking requests
+      // (instant book off, _booking-requests.js).
+      if (mode === 'bookingRequests') {
+        if (actingCtx) return res.status(200).json({ requests: [] });
+        return res.status(200).json({ requests: await require('./_booking-requests').listForGuest(sql, guestId) });
+      }
+
+      // GET ?mode=people → the guest's own saved people (_people.js). Never
+      // for someone acting for them.
+      if (mode === 'people') {
+        if (actingCtx) return res.status(403).json({ error: 'Only the account holder can see their people.' });
+        try { return res.status(200).json({ people: await require('./_people').list(sql, guestId) }); }
+        catch (err) { console.error('people list failed:', err.message); return res.status(200).json({ people: [] }); }
+      }
+
       // GET ?mode=guestBadgeFacts&guestId= → for a host, how a guest's badge was
       // earned (_badge-facts.js). Only for a guest who has written to or booked
       // with this host; safe facts only, never money.
@@ -2230,6 +2245,33 @@ module.exports = async (req, res) => {
       // Nothing is published here. published_at stays NULL and the daily
       // sweep decides — immediately if the host has also reviewed, or
       // after the window closes. See _review-policy.js.
+      // POST { mode: 'withdrawBookingRequest', id } → the guest withdraws a
+      // request the host has not answered; nothing is taken.
+      if (mode === 'withdrawBookingRequest') {
+        if (actingCtx) return res.status(403).json({ error: 'Only the person who sent the request can withdraw it.' });
+        try {
+          const R = require('./_booking-requests');
+          await R.withdraw(sql, { id: (req.body || {}).id, guestId });
+          return res.status(200).json({ status: 'withdrawn', requests: await R.listForGuest(sql, guestId) });
+        } catch (err) {
+          if (!err.isUserFacing) console.error('withdraw request failed:', err);
+          return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'That could not be done right now. Please try again.' });
+        }
+      }
+      // ---- My people (_people.js) ----
+      // POST { mode: 'savePerson', firstName, lastName, email, phone }
+      // POST { mode: 'removePerson', id }
+      if (mode === 'savePerson' || mode === 'removePerson') {
+        if (actingCtx) return res.status(403).json({ error: 'Only the account holder can change their people.' });
+        try {
+          const P = require('./_people');
+          const people = mode === 'savePerson' ? await P.save(sql, logAudit, guestId, req.body || {}) : await P.remove(sql, logAudit, guestId, (req.body || {}).id);
+          return res.status(200).json({ people });
+        } catch (err) {
+          if (!err.isUserFacing) console.error(mode + ' failed:', err);
+          return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'That could not be saved. Please try again.' });
+        }
+      }
       // ---- Save their own profile ----
       // POST { mode: 'saveProfile', work, hobbies, about: { <questionId>: answer } }
       // Everything is optional: a profile is built up over time, and a

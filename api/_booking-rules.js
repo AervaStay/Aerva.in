@@ -357,7 +357,7 @@ async function attachHolds(sql, ids, razorpayOrderId) {
 // or cancelled it, or the payment failed), 'expired' (ran out of time),
 // 'price_changed', 'paid', 'conflict', 'error'. Recorded only once, and
 // only once migration_checkout_carts.sql has added the column.
-const RELEASE_REASONS = ['closed', 'expired', 'price_changed', 'paid', 'conflict', 'error'];
+const RELEASE_REASONS = ['closed', 'expired', 'price_changed', 'paid', 'conflict', 'error'];   // a booking request that ends uses 'closed'
 async function releaseHolds(sql, { ids = null, razorpayOrderId = null, reason = null }) {
   const why = RELEASE_REASONS.includes(reason) ? reason : null;
   try {
@@ -412,10 +412,16 @@ module.exports.CONFIRM_GRACE_SECONDS = CONFIRM_GRACE_SECONDS;
 // reconcile job to capture an on-time payment whose page was lost. If
 // Razorpay ever refuses these options, the order is made as before.
 const MANUAL_EXPIRY_MINUTES = 60;
+// params.manualExpiryMinutes (not sent to Razorpay as is): how long an
+// uncaptured payment is kept — longer for a booking request, which the host
+// has 24 hours to accept (_booking-requests.js).
 module.exports.createWindowedOrder = async function createWindowedOrder(razorpay, params) {
+  const { manualExpiryMinutes, ...rest } = params || {};
+  params = rest;
+  const keep = Math.max(MANUAL_EXPIRY_MINUTES, Math.round(Number(manualExpiryMinutes) || 0));
   try {
     return await razorpay.orders.create(Object.assign({}, params, {
-      payment: { capture: 'manual', capture_options: { manual_expiry_period: MANUAL_EXPIRY_MINUTES, refund_speed: 'optimum' } }
+      payment: { capture: 'manual', capture_options: { manual_expiry_period: keep, refund_speed: 'optimum' } }
     }));
   } catch (err) {
     const msg = String((err && err.error && err.error.description) || (err && err.message) || '');

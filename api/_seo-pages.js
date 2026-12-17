@@ -10,7 +10,7 @@
 //   /long-weekends             the long weekends of the next twelve months
 //                              (aerva-occasions.js, with Admin's changes),
 //                              which day to take off, and where to go
-//   /did-you-know              "Strange, haunted & wonderful India": our own
+//   /did-you-know              "Tales from the road" (renamed by the owner, 17 Dec 2026): our own
 //                              travel facts (_travel-facts.js)
 //
 // Every page has a title and description written for search, a canonical
@@ -187,20 +187,20 @@ function factsPage(facts, listings) {
   const CAT = { places: 'Places', weird: 'Weird', haunted: 'Haunted' };
   const cities = new Set(S.citySummary(listings).map(c => c.slug));
   const list = (facts || []).filter(f => !f.off);
-  const title = 'Strange, haunted & wonderful India: travel facts | Aerva';
+  const title = 'Tales from the road: travel facts and legends of India | Aerva';
   const description = `${list.length} surprising travel facts about India: haunted forts, whispering galleries, places that defy belief. Collected by Aerva.`;
   const groups = ['haunted', 'weird', 'places'].map(k => [k, list.filter(f => f.category === k)]).filter(([, l]) => l.length);
   const body = `
-<div class="crumbs"><a href="/">Aerva</a> › Strange &amp; wonderful India</div>
-<h1>Strange, haunted &amp; wonderful India</h1>
+<div class="crumbs"><a href="/">Aerva</a> › Tales from the road</div>
+<h1>Tales from the road</h1>
 <p class="intro">Travel facts we love: the places, the legends and the oddities that make a trip in India unforgettable. Where we have homes nearby, we say so.</p>
 ${groups.map(([k, l]) => `<h2>${esc(CAT[k] || k)}</h2>${l.map(f => {
     const cs = slugify(f.city);
     return `<div class="fact"><span class="k">${esc([CAT[f.category], f.region].filter(Boolean).join(' · '))}</span><h3>${esc(f.title)}</h3><p>${esc(f.body)}</p>${cs && cities.has(cs) ? `<p><a href="${esc(cityPath(f.city))}">Stays in ${esc(f.city)} ›</a></p>` : ''}</div>`;
   }).join('')}`).join('')}`;
-  const items = { '@context': 'https://schema.org', '@type': 'ItemList', name: 'Strange, haunted & wonderful India',
+  const items = { '@context': 'https://schema.org', '@type': 'ItemList', name: 'Tales from the road',
     itemListElement: list.map((f, i) => ({ '@type': 'ListItem', position: i + 1, name: f.title })) };
-  return page({ title, description, canonical, jsonLd: [items, crumbsLd([['Aerva', base + '/'], ['Strange & wonderful India', canonical]])], body });
+  return page({ title, description, canonical, jsonLd: [items, crumbsLd([['Aerva', base + '/'], ['Tales from the road', canonical]])], body });
 }
 
 

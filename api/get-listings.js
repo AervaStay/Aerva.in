@@ -762,6 +762,10 @@ const JOBS = [
   // while the dates are still free (_checkout-reminders.js; owner, 16 Dec 2026).
   { name: 'checkout_reminders', label: 'Remind guests once about a booking they started and did not pay for, while the dates are still free', everyMinutes: 15,
     run: (c) => require('./_checkout-reminders').sendDue(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
+  // Booking requests (instant book off): end those not answered in 24 hours
+  // (dates open, nothing taken) and remind the host once 6 hours before.
+  { name: 'booking_requests', label: 'End booking requests the host did not answer in 24 hours, and remind hosts 6 hours before', everyMinutes: 15,
+    run: (c) => require('./_booking-requests').sweep(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'chat_number_cleanup', label: 'Remove phone numbers from chats of finished or cancelled bookings', everyMinutes: 15,
     run: (c) => require('./_message-guard').scrubEndedConversations(c.sql, { deadlineMs: Math.min(4000, c.remainingMs) }) },
   { name: 'photo_scan', label: 'Check photos for contact details (and remove any that show them)', everyMinutes: 5, lockMinutes: 3,
@@ -2383,6 +2387,8 @@ module.exports = async (req, res) => {
         -- individual host. Public facts only.
         (SELECT jsonb_build_object('business', NULLIF(btrim(to_jsonb(h)->>'business_name'), ''), 'gstin', NULLIF(btrim(to_jsonb(h)->>'gstin'), ''))
            FROM hosts h WHERE h.id = listings.host_id) AS host_registration,
+        -- Instant book off → "Request to book" (_booking-requests.js).
+        COALESCE((to_jsonb(listings)->>'instant_book')::boolean, true) AS instant_book,
         discount_type, discount_value, discount_min_nights, discount_description,
         exterior_photo_urls, interior_photo_urls, cover_photo_url,
         latitude, longitude, formatted_address,

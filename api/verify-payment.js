@@ -177,6 +177,9 @@ module.exports = async (req, res) => {
     }
     switch (result.status) {
       case 'confirmed': return res.status(200).json({ verified: true, confirmationCodes: result.confirmationCodes || [], summary: await summaryFor() });
+      // Instant book off: the request is with the host; nothing is taken yet.
+      case 'requested': return res.status(200).json({ verified: false, requested: true, request: result.request,
+        message: 'Your request has been sent to the host. Your payment is held, not taken: it is taken only if the host accepts within 24 hours.' });
       // Paid, but the guest's details are not verified yet (_guest-verify.js):
       // no booking, code or host email exists. The page shows "Your booking
       // will be confirmed once your details are submitted and verified."

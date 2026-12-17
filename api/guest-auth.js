@@ -688,6 +688,7 @@ module.exports = async (req, res) => {
         (await require('./_fee-credits').bellNotice(sql, guest.id)).forEach(n => notifications.push(n));
         // A booking started and not paid, once reminded (_checkout-reminders.js).
         (await require('./_checkout-reminders').bellNotifications(sql, guest.id)).forEach(n => notifications.unshift(n));
+        (await require('./_booking-requests').bellNotifications(sql, { guestId: guest.id, hostId: guest.host_id })).reverse().forEach(n => notifications.unshift(n));
         // Resolution Center: requests with a reply not opened yet (_support.js).
         (await require('./_support').bellNotifications(sql, guest.id)).forEach(n => notifications.push(n));
         // Payout details: what the host or co-host must do, or is waiting for (_bank-check.js).

@@ -122,7 +122,7 @@
 <!-- Speed (17 Dec 2026): look up these hosts early; their scripts load later. -->
 <link rel="dns-prefetch" href="https://checkout.razorpay.com"><link rel="dns-prefetch" href="https://maps.googleapis.com"><link rel="dns-prefetch" href="https://unpkg.com">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="aerva.css?v=2026-12-17h">
+<link rel="stylesheet" href="aerva.css?v=2026-12-18c">
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 </head>
 <body class="showing-hero">
@@ -649,7 +649,7 @@
        places and weird things, haunted things"). api/_travel-facts.js and
        Admin → Travel facts; drawn by aerva.js renderDidYouKnow(). -->
   <section class="wrap dyk" id="didYouKnow" hidden aria-labelledby="dykTitle">
-    <div class="fy-head"><div><span class="fy-kicker">Did you know? · This week</span><h2 id="dykTitle">Strange, haunted &amp; wonderful</h2></div>
+    <div class="fy-head"><div><span class="fy-kicker">Did you know? · This week</span><h2 id="dykTitle">Tales from the road</h2></div>
       <div class="fy-chips" id="dykChips" role="group" aria-label="Show"></div>
       <div class="dyk-arrows"><button type="button" data-dyk-move="-1" aria-label="Back">‹</button><button type="button" data-dyk-move="1" aria-label="More facts">›</button></div></div>
     <div class="dyk-row" id="dykRow"></div>
@@ -819,6 +819,25 @@
       <div class="profile-fields" id="profileFields"></div>
       <button type="button" class="settings-save-btn profile-save" id="profileSave">Save</button>
       <p class="profile-msg" id="profileMsg"></p>
+    </div>
+
+    <!-- My people (owner, 17 Dec 2026): people this guest books for. Private
+         to the guest; never shown to hosts. Saved only when the guest ticks
+         the box at booking or adds someone here. -->
+    <div class="profile-section" id="profilePeopleSection">
+      <div class="profile-section-title">My people</div>
+      <p class="profile-hint">People you book stays for, so you can pick them from a list next time. Only you see this. Remove anyone at any time.</p>
+      <div id="profilePeopleList"></div>
+      <details class="people-add"><summary>Add someone</summary>
+        <div class="people-grid">
+          <div class="field"><label for="ppFirst">First name</label><input id="ppFirst" type="text" autocomplete="off" maxlength="60" placeholder="As on their government ID"></div>
+          <div class="field"><label for="ppLast">Last name</label><input id="ppLast" type="text" autocomplete="off" maxlength="60"></div>
+          <div class="field"><label for="ppEmail">Email</label><input id="ppEmail" type="email" autocomplete="off" maxlength="254" placeholder="their@email.com"></div>
+          <div class="field"><label for="ppPhone">Mobile <span class="label-hint">(optional)</span></label><input id="ppPhone" type="tel" autocomplete="off" maxlength="16"></div>
+        </div>
+        <button type="button" class="settings-save-btn" id="ppAdd">Add to my people</button>
+        <p class="profile-msg" id="ppMsg"></p>
+      </details>
     </div>
 
     <div class="profile-section" id="profileListingsSection" style="display:none;">
@@ -1940,7 +1959,7 @@
           <li><a href="/stays-in/">Places to stay</a></li>
           <li><a href="/getaways-from/">Weekend getaways</a></li>
           <li><a href="/long-weekends">Long weekends</a></li>
-          <li><a href="/did-you-know">Strange &amp; wonderful India</a></li>
+          <li><a href="/did-you-know">Tales from the road</a></li>
           <li><a href="/about">About Aerva &amp; safe payments</a></li>
         </ul>
       </div>
@@ -1977,14 +1996,14 @@
 <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
 <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAPqat5CU7udU2O3bJ_zmG-ZMH5wl7bEGU&libraries=places&language=en&callback=initGoogleMaps"></script>
 <script src="aerva-photo-location.js?v=2026-11-07a" defer></script>
-<script src="aerva-policies.js?v=2026-12-17c" defer></script>
+<script src="aerva-policies.js?v=2026-12-18b" defer></script>
 <script src="aerva-help.js?v=2026-12-16a" defer></script>
 <script src="aerva-privacy.js?v=2026-10-10i" defer></script>
 <script src="aerva-id-verify.js?v=2026-11-12a" defer></script>
 <script src="aerva-bank-fields.js?v=2026-10-13a" defer></script>
 <script src="aerva-special.js?v=2026-11-10a" defer></script>
 <script src="aerva-guest-verify.js?v=2026-11-24w" defer></script>
-<script src="aerva.min.js?v=2026-12-17j" defer></script>
+<script src="aerva.min.js?v=2026-12-18f" defer></script>
 
 </body>
 </html>

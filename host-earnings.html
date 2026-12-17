@@ -1201,6 +1201,13 @@
     { key:'current',  label:'Stays delivered', color:'#3a7d44' },
     { key:'upcoming', label:'Still to deliver', color:'#c2b49a' }
   ];
+  // The words follow what is shown (owner, 17 Dec 2026: "Stays delivered in
+  // currency?"): with money, a tile says whose money it is; with a count of
+  // bookings, it says what is counted.
+  function anLabel(b){
+    if(anMetric === 'bookings') return b.key === 'current' ? 'Stays completed' : 'Stays coming up';
+    return b.key === 'current' ? 'Payout from completed stays' : 'Payout from stays coming up';
+  }
   const AN_MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 
   let anData = null;                 // whole payload from the server
@@ -1350,7 +1357,7 @@
         const x = cx + (bi === 0 ? -bw - 1 : 1);
         if(v > 0){
           const h = (v/max)*plotH;
-          bars += `<rect class="an-bar" data-month="${s.month}" data-tip="${anEsc(anMonthLabel(s.month) + ' ' + s.month.slice(0,4) + ' · ' + b.label + ' · ' + anFmtFull(v))}" x="${x}" y="${(padT+plotH-h).toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="2" fill="${b.color}" style="cursor:pointer" opacity="${anSelectedMonth && !isSel ? 0.4 : 1}"></rect>`;
+          bars += `<rect class="an-bar" data-month="${s.month}" data-tip="${anEsc(anMonthLabel(s.month) + ' ' + s.month.slice(0,4) + ' · ' + anLabel(b) + ' · ' + anFmtFull(v))}" x="${x}" y="${(padT+plotH-h).toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="2" fill="${b.color}" style="cursor:pointer" opacity="${anSelectedMonth && !isSel ? 0.4 : 1}"></rect>`;
         } else {
           bars += `<rect x="${x}" y="${padT+plotH-2}" width="${bw}" height="2" fill="#e8dcc8"></rect>`;
         }
@@ -1421,7 +1428,7 @@
 
   function anTotalsStrip(t, caption){
     return `<p class="an-sub">${anEsc(caption)}</p><div class="an-totals">
-      ${AN_BUCKETS.map(b => `<div class="an-total"><span class="an-label"><i class="an-swatch" style="background:${b.color}"></i>${b.label}</span><span class="an-value">${anFmt(t[b.key])}</span></div>`).join('')}
+      ${AN_BUCKETS.map(b => `<div class="an-total"><span class="an-label"><i class="an-swatch" style="background:${b.color}"></i>${anLabel(b)}</span><span class="an-value">${anFmt(t[b.key])}</span></div>`).join('')}
       <div class="an-total"><span class="an-label">${anMetric === 'bookings' ? 'Total bookings' : (IS_COHOST ? 'Your share' : 'Total payout')}</span><span class="an-value payout-value">${anFmt(t.total)}</span></div>
       ${anMetric === 'bookings' ? '' : `
       <div class="an-total"><span class="an-label">Paid out</span><span class="an-value">${anMoney(t.paidOut)}</span></div>
@@ -1520,7 +1527,7 @@
         + `<div class="an-card"><h4>${anMetric === 'bookings' ? 'Bookings' : AN_MONEY_WORD} by booking month</h4>
            <p class="an-sub">Counted in the month the guest paid for the booking, split by whether the stay has happened yet. Tap a month for its own numbers.${sel?' <button type="button" class="an-clear" id="anClearMonth">Show whole year</button>':''}</p>
            ${anMonthChart(series)}
-           <div class="an-legend">${AN_BUCKETS.map(b=>`<span><i class="an-swatch" style="background:${b.color}"></i>${b.label}</span>`).join('')}</div>
+           <div class="an-legend">${AN_BUCKETS.map(b=>`<span><i class="an-swatch" style="background:${b.color}"></i>${anLabel(b)}</span>`).join('')}</div>
            </div>`
         + `<div class="an-card"><h4>By listing${sel?' — '+anMonthLabel(sel.month)+' '+anYear:''}</h4>
            <p class="an-sub">${AN_MONEY_WORD}, highest first.</p>

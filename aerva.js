@@ -174,7 +174,9 @@ window.addEventListener('error', function(e){
     // No photos above (a search, 16 Dec 2026): the slim search is the top
     // of the page, on a light background, so the header is solid there too.
     const slimTop = !solid && !!document.querySelector('#suites > #filterBgWrap.is-compact');
-    header.classList.toggle('scrolled', window.scrollY > 40 || solid || slimTop);
+    // While a panel pins the page, scrollY reads 0: use where the page really is.
+    const y = window.aervaPageScrollY ? window.aervaPageScrollY() : window.scrollY;
+    header.classList.toggle('scrolled', y > 40 || solid || slimTop);
     document.documentElement.style.setProperty('--site-hdr-h', Math.round(header.getBoundingClientRect().height) + 'px');
   };
   window.addEventListener('scroll', headerState, { passive: true });
@@ -1380,9 +1382,20 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
           pincodeHint.style.color = '';
         }
       } else if(pincodeInput && pincodeHint){
-        pincodeInput.value = '';
-        pincodeHint.textContent = 'Your address didn\'t include a PIN/postal code — please enter it yourself.';
-        pincodeHint.style.color = '#a3402f';
+        // No postal code in the picked address (rural ones, or a dragged map
+        // pin): take a 6-digit PIN from the address text, else keep what the
+        // field already had. It used to be emptied, so moving the map pin
+        // wiped a PIN the host had typed and the home was hidden for a
+        // missing PIN code (owner, 17 Dec 2026).
+        const fromText = /\b([1-9]\d{5})\b/.exec(String(place.formatted_address || ''));
+        if(fromText) pincodeInput.value = fromText[1];
+        if(/^\d{6}$/.test(pincodeInput.value.trim())){
+          pincodeHint.textContent = 'Your PIN code (postal code). Check that it is right for this address.';
+          pincodeHint.style.color = '';
+        } else {
+          pincodeHint.textContent = 'This address has no PIN code (postal code). Please type the 6-digit PIN code yourself.';
+          pincodeHint.style.color = '#a3402f';
+        }
       }
     }
 
@@ -1493,9 +1506,12 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       pincodeHint.textContent = 'Filled in automatically once you pick an address above. If your address didn\'t include one, please enter it yourself.';
       pincodeHint.style.color = '';
     } else {
-      pincodeInput.value = '';
-      pincodeHint.textContent = 'Your address didn\'t include a PIN/postal code — please enter it yourself.';
-      pincodeHint.style.color = '#a3402f';
+      // Same rule as the stay form: never wipe a PIN the host typed.
+      const fromText = /\b([1-9]\d{5})\b/.exec(String(place.formatted_address || ''));
+      if(fromText) pincodeInput.value = fromText[1];
+      const ok = /^\d{6}$/.test(pincodeInput.value.trim());
+      pincodeHint.textContent = ok ? 'Your PIN code (postal code). Check that it is right for this address.' : 'This address has no PIN code (postal code). Please type the 6-digit PIN code yourself.';
+      pincodeHint.style.color = ok ? '' : '#a3402f';
     }
   }
 
@@ -10547,7 +10563,24 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       if(el) el.addEventListener('click', () => document.getElementById('navPhotoInput').click());
     });
     const profileSaveBtn = document.getElementById('profileSave');
-    if(profileSaveBtn) profileSaveBtn.addEventListener('click', saveProfile);
+    if(profileSaveBtn) profileSaveBtn.addEventListener('click', () => saveProfile());
+    // Saves by itself as the guest fills it in (owner, 17 Dec 2026: "same
+    // for profile"): after a pause in typing, on leaving a box, or on a tap
+    // (taste chips). The Save button stays for anyone who wants it.
+    (function profileAutoSave(){
+      const box = document.getElementById('profileFields');
+      if(!box || box.dataset.autoWired) return;
+      box.dataset.autoWired = '1';
+      let t = null, running = false, again = false;
+      const run = async () => { if(running){ again = true; return; } running = true; await saveProfile(true); running = false; if(again){ again = false; run(); } };
+      const later = (ms) => { clearTimeout(t); t = setTimeout(run, ms); };
+      box.addEventListener('input', () => later(1500));
+      box.addEventListener('change', () => later(300));
+      box.addEventListener('click', (e) => { if(e.target.closest('button, [role="button"], .chip, input[type="checkbox"], input[type="radio"]')) later(800); });
+      const flush = () => { if(t){ clearTimeout(t); t = null; run(); } };
+      window.addEventListener('pagehide', flush);
+      document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flush(); });
+    })();
     document.getElementById('photoEditorUse').addEventListener('click', function(){
       const btn = this;
       const msg = document.getElementById('photoEditorMsg');
@@ -11638,6 +11671,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   async function loadMyBookings(){
     const container = document.getElementById('myBookingsContainer');
     const token = guestAuthToken();
+    try{ aervaLoadMyRequests(container, token); }catch(e){}
     loadFeeCredits();
     if(token) aervaGuestSetupBanner(container, token);
     if(!token){
@@ -14053,7 +14087,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         <ul>
           ${d.late ? '<li><strong>Check-in is less than 48 hours away.</strong></li>' : ''}
           <li>Aerva looks after your guest.</li>
-          ${Number(d.guestGetsBack) > 0 ? `<li>Your guest gets back everything they paid — <strong>${inr(d.guestGetsBack)}</strong>${d.asCredit ? ' (held as Aerva credit, which they can take back to their card at any time' + (Number(d.depositRefunded) > 0 ? '; the ' + inr(d.depositRefunded) + ' deposit goes straight back' : '') + ')' : ' (refunded to the payment they used)'}.</li>` : ''}
+          ${d.guestFullRefund ? '<li>Your guest gets a full refund of everything they paid.</li>' : ''}
           ${Number(d.payoutLost) > 0 ? `<li>The payout for this booking — <strong>${inr(d.payoutLost)}</strong> — does not happen. There is nothing to deduct from your other payouts.</li>` : ''}
           ${d.couponNeeded !== false ? `<li>You compensate your guest with an Aerva coupon of <strong>${inr(amount)}</strong> (10% of the ${d.isExperience ? 'booking' : 'stay'}). You pay it now, as the last step. What you pay for it is not refunded to you.</li>` : (d.pairExperience ? '<li>No coupon is needed: this cancels the experience together with its stay.</li>' : d.sameDayGrace ? '<li>No coupon is needed for this cancellation.</li>' : '<li>No coupon is needed: check-in is more than 48 hours away.</li>')}
           <li>The guest is informed the reason. This cannot be undone.</li>
@@ -16030,14 +16064,15 @@ function aervaAmenityGridHtml(list, opts = {}){
                 <label for="listingBookPhone">Mobile number <span style="color:#a3402f;">*</span></label>
                 <input id="listingBookPhone" type="tel" placeholder="10-digit mobile number" autocomplete="tel" required>
               </div>
-              ${aervaBookOptionsHtml()}
+              ${aervaBookOptionsHtml(listing)}
               <div class="field" id="listingCouponField" style="margin-top:12px;">
                 <label for="listingCouponCode">Coupon code <span class="label-hint">${guestAuthToken() ? '(optional)' : '(optional — log in to use one)'}</span></label>
                 <input id="listingCouponCode" type="text" placeholder="e.g. AERVA-XXXXXXXXXX" style="text-transform:uppercase;">
                 <p class="coupon-rule">Coupons cover the booking price only. Service fee, GST and any deposit are charged in full. Any unused coupon balance is not refunded.</p>
               </div>
-              <button type="button" class="btn solid" id="listingBookNowBtn" style="width:100%; margin-top:6px;">Continue to payment</button>
-              ${PAY_NOTE_HTML}
+              <button type="button" class="btn solid" id="listingBookNowBtn" data-request="${listing.instant_book === false ? '1' : ''}" style="width:100%; margin-top:6px;">${listing.instant_book === false ? 'Request to book' : 'Continue to payment'}</button>
+              <p class="ib-note" id="listingRequestNote"${listing.instant_book === false ? '' : ' hidden'}>The host has 24 hours to accept. Your payment is held, not taken: it is taken only if the host accepts. If they decline or do not answer, nothing is charged and the hold is released.</p>
+              ${listing.instant_book === false ? PAY_NOTE_HTML.replace('<span class="pay-note-instant">', '<span class="pay-note-instant" hidden>') : PAY_NOTE_HTML}
               <p id="listingBookError" class="offer" style="display:none; color:#a3402f; margin-top:10px;"></p>
               <p id="listingBookConfirm" style="display:none; color:#3a7d44; font-size:13.5px; margin-top:10px; line-height:1.6;"></p>
             </div>
@@ -19329,7 +19364,8 @@ function aervaAmenityGridHtml(list, opts = {}){
     const ownFear = v('tasteFearOwn'); if(ownFear) profileTaste.fear = ownFear;
     const sf = document.getElementById('tasteShareFear'); if(sf) profileTaste.shareFear = sf.checked;
   }
-  async function saveProfile(){
+  async function saveProfile(auto){
+    auto = auto === true;
     const btn = document.getElementById('profileSave');
     const msg = document.getElementById('profileMsg');
     const about = {};
@@ -19352,9 +19388,10 @@ function aervaAmenityGridHtml(list, opts = {}){
       });
       const data = await res.json();
       if(!res.ok) throw new Error(data.error || 'Could not save that.');
-      renderProfile(data.profile);
+      // An automatic save never redraws the fields under the guest's fingers.
+      if(!auto) renderProfile(data.profile);
       try{ aervaTasteStore(data.profile.about && data.profile.about.taste); }catch(e){}
-      msg.textContent = 'Saved.';
+      msg.textContent = auto ? 'Saved automatically.' : 'Saved.';
       msg.style.color = '#2f5c2a';
     }catch(err){
       msg.textContent = err.message || 'Could not save that. Please try again.';
@@ -19795,12 +19832,11 @@ function aervaAmenityGridHtml(list, opts = {}){
     const soon = bookings.filter(b => ['paid', 'confirmed'].includes(String(b.status)) && day(b.arrival) && day(b.arrival) > now && day(b.arrival) <= in30);
     const soonPay = soon.reduce((a, b) => a + (Number(b.payout_amount) || 0), 0);
     const stays = list.filter(l => (l.listing_type || 'stay') === 'stay');
+    // Today is about guests only (owner, 17 Dec 2026: "Why this is shown to
+    // the user under today? It should be somewhere else", option A): what a
+    // home still needs (cover photo, photos, a draft, a listing sent back)
+    // is in the host dashboard, at the top and on each home.
     const fixes = [];
-    stays.filter(l => l.status === 'approved' && !String(l.cover_photo_url || '').trim()).slice(0, 2).forEach(l => fixes.push({ text: `Choose a cover photo for ${l.property_name || 'your home'}: it is the first thing guests see.`, id: l.id, type: 'stay', go: 'Open', lift: 'Up to +20% bookings', why: 'photos' }));
-    const photoCount = (l) => (Array.isArray(l.exterior_photo_urls) ? l.exterior_photo_urls.length : 0) + (Array.isArray(l.interior_photo_urls) ? l.interior_photo_urls.length : 0);
-    stays.filter(l => l.status === 'approved' && l.property_type !== 'Resort' && photoCount(l) < 6).slice(0, 2).forEach(l => fixes.push({ text: `${l.property_name || 'A home'} has ${photoCount(l)} photo${photoCount(l) === 1 ? '' : 's'}. Homes with 6 or more get more bookings.`, href: (typeof l.manageLink === 'string' ? l.manageLink + '#photos' : ''), go: 'Add photos', lift: 'Up to +20% bookings', why: 'photos' }));
-    list.filter(l => l.status === 'rejected').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A listing'} was sent back: fix it and send it again.`, id: l.id, type: (l.listing_type || 'stay') === 'experience' ? 'experience' : 'stay', go: 'See why', lift: 'Not bookable until fixed', why: 'live' }));
-    list.filter(l => l.status === 'draft').slice(0, 1).forEach(l => fixes.push({ text: `${l.property_name || 'A draft'} is not sent for review yet.`, id: l.id, type: 'stay', go: 'Continue', lift: 'From 0 bookings to bookable', why: 'live' }));
     const waiting = ((data.waitingForDetails && data.waitingForDetails.waiting) || []).length;
     if(waiting) fixes.push({ text: `${waiting} guest${waiting === 1 ? '' : 's'} still need${waiting === 1 ? 's' : ''} to finish their details before arriving.`, go: '' });
     const cell = (num, label, sub) => `<div class="ht-cell"><b>${num}</b><span>${label}</span>${sub ? `<em>${escapeMessageHtml(sub)}</em>` : ''}</div>`;
@@ -19816,7 +19852,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       <div class="ht-month"><span class="ht-fix-t">${new Date().toLocaleDateString('en-IN', { month: 'long' })}</span>
         <div class="ht-month-row"><span><b>${month.length}</b> booking${month.length === 1 ? '' : 's'}</span><span><b>${monthNights}</b> night${monthNights === 1 ? '' : 's'}</span><span><b>${monthPay ? todayInr(monthPay) : '₹0'}</b> your earnings</span>
         <a href="host-earnings.html">All earnings →</a></div></div>
-      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Take action</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escapeMessageHtml(f.text)}${f.lift ? ` <em class="ht-lift ht-lift-${f.why}" title="${f.why === 'photos' ? 'Industry figures: Airbnb found listings with professional photos got about 19% more bookings; a Carnegie Mellon study found about 9% more demand from better photos. Not a promise: your own result will show here once Aerva has enough of your bookings.' : 'A home that is not live gets no bookings at all.'}">${escapeMessageHtml(f.lift)}</em>` : ''}</span>${f.id ? `<a class="mg-btn" href="host-dashboard.html">${f.go}</a>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escapeMessageHtml(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
+      ${fixes.length ? `<div class="ht-fix"><span class="ht-fix-t">Guests to follow up</span><ul>${fixes.slice(0, 3).map(f => `<li><span>${escapeMessageHtml(f.text)}${f.lift ? ` <em class="ht-lift ht-lift-${f.why}" title="${f.why === 'photos' ? 'Industry figures: Airbnb found listings with professional photos got about 19% more bookings; a Carnegie Mellon study found about 9% more demand from better photos. Not a promise: your own result will show here once Aerva has enough of your bookings.' : 'A home that is not live gets no bookings at all.'}">${escapeMessageHtml(f.lift)}</em>` : ''}</span>${f.id ? `<a class="mg-btn" href="host-dashboard.html">${f.go}</a>` : f.href && /^(https:\/\/aerva\.in\/)?manage-listing\.html\?token=/.test(f.href) ? `<a class="mg-btn" href="${escapeMessageHtml(f.href)}">${f.go}</a>` : ''}</li>`).join('')}</ul></div>`
         : '<p class="ht-ok">Nothing needs you right now.</p>'}
       ${fixes.some(f => f.why === 'photos') ? '<p class="ht-note">Photo estimates come from industry studies (Airbnb: about 19% more bookings with professional photos; Carnegie Mellon: about 9% more demand from better photos). They are a guide, not a promise.</p>' : ''}
       `;
@@ -22081,6 +22117,10 @@ window.aervaDownloadBookingPdf = aervaDownloadBookingPdf;
 // at check-in, each booking's dates and guests, what was paid, and where the
 // confirmation email went. Built only from what verify-payment.js returns.
 function aervaShowBookingSuccess(summary, codes, opts){
+  // The booking is made: what was typed for it is no longer kept, and a
+  // person the guest ticked to save goes to My people.
+  try{ window.aervaBookDraftClear && window.aervaBookDraftClear(); }catch(e){}
+  try{ window.aervaPeopleSaveAfterBooking && window.aervaPeopleSaveAfterBooking(); }catch(e){}
   try{ const its = (summary && summary.items) || []; window.aervaTrack && window.aervaTrack('paid', { data: { orders: its.map(i => i.orderId).filter(Boolean), nights: its.reduce((t, i) => t + (Number(i.nights) || 0), 0), guests: its[0] && its[0].guests, total: summary && summary.paid } }); }catch(e){}
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const day = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -22223,6 +22263,24 @@ function aervaShowPaymentResult(verifyData, { confirmEl, errorEl, btn, suggestFo
     });
     return;
   }
+  // Instant book off (api/_booking-requests.js): the request went to the
+  // host. Nothing is taken yet; the payment is only held.
+  if(verifyData && verifyData.requested){
+    let due = '';
+    try{ const d = new Date(verifyData.request && verifyData.request.expiresAt); if(!isNaN(d)) due = d.toLocaleString('en-IN', { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' }); }catch(e){}
+    confirmEl.innerHTML = `<div class="ib-sent" role="status"><h3>Request sent</h3>`
+      + `<p>The host has been informed and has 24 hours${due ? ' (until ' + esc(due) + ')' : ''} to accept.</p>`
+      + `<p>Your payment is held, not taken. It is taken only if the host accepts, and then your booking is confirmed and we email you the details.</p>`
+      + `<p>If the host declines or does not answer, nothing is charged and your bank releases the hold, usually within 5–7 working days.</p>`
+      + `<p>You can follow or withdraw the request in My Bookings.</p></div>`;
+    confirmEl.style.color = '#1c1b19';
+    confirmEl.style.display = 'block';
+    if(btn){ btn.disabled = true; btn.textContent = 'Request sent'; }
+    try{ const n = document.getElementById('listingRequestNote'); if(n) n.hidden = true; }catch(e){}
+    try{ aervaForgetBookingDraft(); }catch(e){}
+    if(typeof loadMyBookings === 'function' && document.getElementById('myBookingsContainer')) setTimeout(loadMyBookings, 800);
+    return;
+  }
   if(verifyData && verifyData.verified){
     const codes = Array.isArray(verifyData.confirmationCodes) ? verifyData.confirmationCodes : [];
     const codeHtml = codes.length === 1
@@ -22327,7 +22385,7 @@ function aervaBookStepsRefresh(){
   // Prices and calendars arrive from the server a moment later.
   setInterval(() => { if(document.querySelector('.book-step')) later(); }, 700);
 })();
-const PAY_NOTE_HTML = '<p class="pay-note">You pay securely on the next screen by UPI, card or net banking. Your booking is confirmed by email straight after.</p>';
+const PAY_NOTE_HTML = '<p class="pay-note">You pay securely on the next screen by UPI, card or net banking. <span class="pay-note-instant">Your booking is confirmed by email straight after.</span></p>';
 
 // ---- The payment window, 5 minutes (server: api/_booking-rules.js HOLD_SECONDS) ----
 // Starts when the guest taps Continue to payment. A countdown sits above
@@ -22436,7 +22494,7 @@ function aervaFollowUpPayment(orderId, msgEl, { seconds = 180, announce = false 
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() }, body: JSON.stringify({ checkOrder: orderId }) });
       const d = await r.json().catch(() => ({}));
       if(aervaFollowUp !== state) return;
-      if(r.ok && (d.verified || d.refunded || d.notTaken || d.pending || d.held)){
+      if(r.ok && (d.verified || d.requested || d.refunded || d.notTaken || d.pending || d.held)){
         aervaStopFollowUp(); aervaForgetCheckout();
         aervaShowPaymentResult(d, { confirmEl: msgEl, errorEl: msgEl, btn: null });
         if(d.verified && typeof loadMyBookings === 'function') setTimeout(loadMyBookings, 1000);
@@ -22504,7 +22562,7 @@ async function aervaCheckOnReturn(){
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() }, body: JSON.stringify({ checkOrder: open.orderId }) });
     const d = await r.json().catch(() => ({}));
     if(r.status === 404){ aervaForgetCheckout(); return; }          // not this account's payment
-    if(r.ok && (d.verified || d.refunded || d.notTaken || d.pending || d.held)){
+    if(r.ok && (d.verified || d.requested || d.refunded || d.notTaken || d.pending || d.held)){
       const live = aervaCheckout && aervaCheckout.orderId === open.orderId ? aervaCheckout : null;
       const msgEl = (live && live.msgEl) || aervaReturnNote();
       if(live){ try{ live.rzp && live.rzp.close && live.rzp.close(); }catch(e){} }
@@ -24130,7 +24188,8 @@ function agSplit(total, n){
 }
 
 // ---- Checkout: the two options under "Your details" ----
-function aervaBookOptionsHtml(){
+function aervaBookOptionsHtml(listing){
+  const isRequest = !!(listing && listing.instant_book === false);
   return `<div class="ag-options" id="listingBookOptions">
     <label class="ag-opt" id="listingFreeCancelOpt" hidden><input type="checkbox" id="listingFreeCancelToggle">
       <span><strong id="listingFreeCancelTitle">Free cancellation</strong><em id="listingFreeCancelText">Cancel for a full refund until 48 hours before check-in.</em></span></label>
@@ -24149,7 +24208,7 @@ function aervaBookOptionsHtml(){
         <span class="ag-count" id="giftMessageCount">0 / 300</span></div>
       <p class="ag-help">Contact details in the message are removed, as in Messages.</p>
     </div>
-    <label class="ag-opt"><input type="checkbox" id="listingSplitToggle">
+    <label class="ag-opt" id="listingSplitOpt"${isRequest ? ' hidden' : ''}><input type="checkbox" id="listingSplitToggle">
       <span><strong>Split the payment with friends</strong><em>Everyone pays for their own share. You pay for yours now; your friends have 2 hours. The place is not held until the last payment, and a confirmed group booking is non-refundable.</em></span></label>
     <p class="ag-help" id="splitNeedsTwo" hidden>Splitting needs at least 2 guests — add a guest under “Who is coming” to use it.</p>
     <div class="ag-sub" id="listingSplitFields" hidden>
@@ -24206,7 +24265,17 @@ function aervaSyncBookOptions(e){
   const coupon = document.getElementById('listingCouponField');
   if(coupon) coupon.style.display = split.checked ? 'none' : '';
   const btn = document.getElementById('listingBookNowBtn');
-  if(btn && !btn.disabled) btn.textContent = split.checked ? 'Pay for my shares' : gift.checked ? 'Continue to payment (gift)' : 'Continue to payment';
+  // A home that takes booking requests (instant book off): no split
+  // payment, and the button says what happens — a request, not a booking.
+  const isRequest = !!(btn && btn.dataset.request === '1');
+  const splitOpt = document.getElementById('listingSplitOpt');
+  if(splitOpt){ splitOpt.hidden = isRequest; if(isRequest && split.checked){ split.checked = false; document.getElementById('listingSplitFields').hidden = true; } }
+  const note = document.getElementById('listingRequestNote');
+  if(note) note.hidden = !isRequest || (btn && btn.textContent === 'Request sent');
+  const card = btn && btn.closest('div');
+  const instantLine = card && card.querySelector('.pay-note-instant');
+  if(instantLine) instantLine.hidden = isRequest;
+  if(btn && !btn.disabled) btn.textContent = split.checked ? 'Pay for my shares' : isRequest ? (gift.checked ? 'Request to book (gift)' : 'Request to book') : gift.checked ? 'Continue to payment (gift)' : 'Continue to payment';
   aervaRefreshSplit();
 }
 // The listing page priced again (the free cancellation add-on changes the total).
@@ -24220,6 +24289,10 @@ function aervaRepriceListing(){
 // (check-in more than 48 hours away), with its price and end, and unticked
 // when it is not.
 function aervaShowFreeCancelOffer(q){
+  try{
+    const b = document.getElementById('listingBookNowBtn');
+    if(b && q && typeof q.request === 'boolean' && (b.dataset.request === '1') !== q.request){ b.dataset.request = q.request ? '1' : ''; aervaSyncBookOptions(); }
+  }catch(err){}
   const opt = document.getElementById('listingFreeCancelOpt');
   const t = document.getElementById('listingFreeCancelToggle');
   if(!opt || !t) return;
@@ -24923,3 +24996,302 @@ function supFilesHtml(files){
       .then(function(d){ if(d && d.open === false) start(false, d.message); }).catch(function(){});
   }catch(e){}
 })();
+
+// ---- One rule for every panel: the page behind stays still (owner, 17 Dec
+// 2026: "Fix all panels when they are opened and background page should
+// not be scrolled unless someone close the front panel") ----
+// Watches the page for an open front panel: any fixed overlay that covers
+// most of the screen (sheets, pop-ups, Messages, the booking log-in, What's
+// New, offers, the compare view, the tour…), or one of the floating panels
+// (Ask Arya, Arya and Ollie's pocket, the guide, the phone menu, the
+// calendar). While one is open the page is pinned where it was — the way
+// that also holds on iPhone Safari, where overflow:hidden alone does not —
+// and it is put back at the same spot when the last panel closes. Panels
+// keep their own scrolling.
+(function aervaPanelScrollLock(){
+  const FLOATING = '.arya-fab-panel, .guide-pop, .guide-sheet, .mobile-nav-panel, .calendar-dropdown, [aria-modal="true"], [role="dialog"]';
+  const NEVER = '.site-header, header, .reserve-bar, .cmp-tray, .guide-btn, .arya-fab, .side-guide, .pin-search, .review-link-note, .msg-fab, .guide-hint, .tour-tip, .tour-hole';
+  // #searchBar becomes a full-screen sheet on phones when opened (sb-open).
+  const COVERS = '[class*="overlay"], [class*="Overlay"], [id*="Overlay"], [id*="overlay"], [class*="modal"], [class*="sheet"], [class*="Sheet"], .cmp-view, .tour-layer, .gift-pop, #inboxTemplatesPanel, #searchScrim, .gp-scrim, .calendar-dropdown-backdrop, #searchBar.sb-open';
+  let locked = false, savedY = 0, queued = false;
+  function shown(el){
+    if(!el || !el.isConnected || el.hidden) return false;
+    if(el.closest && el.closest(NEVER) === el) return false;
+    const cs = getComputedStyle(el);
+    // Effects drawn over the page (confetti, snow) take no taps: never a panel.
+    if(cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0 || cs.pointerEvents === 'none') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : false;
+  }
+  function anyOpen(){
+    const W = window.innerWidth, H = window.innerHeight;
+    for(const el of document.querySelectorAll(FLOATING)){ if(shown(el)) return true; }
+    const seen = new Set(document.querySelectorAll(COVERS));
+    for(const el of document.body.children) seen.add(el);   // pop-ups built in code
+    for(const el of seen){
+      const r = shown(el);
+      if(r && r.width >= W * 0.9 && r.height >= H * 0.6) return true;
+    }
+    return false;
+  }
+  function lock(){
+    if(locked) return;
+    savedY = window.scrollY || window.pageYOffset || 0;
+    const b = document.body.style;
+    b.position = 'fixed'; b.top = (-savedY) + 'px'; b.left = '0'; b.right = '0'; b.width = '100%';
+    document.documentElement.classList.add('aerva-locked');
+    locked = true;
+  }
+  function unlock(){
+    if(!locked) return;
+    const b = document.body.style;
+    b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = '';
+    document.documentElement.classList.remove('aerva-locked');
+    locked = false;
+    // Again once the header has settled back to its scrolled size, or the
+    // page comes back a little higher than where it was.
+    const y = savedY;
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => { if(!locked) window.scrollTo(0, y); });
+    setTimeout(() => { if(!locked && Math.abs((window.scrollY || 0) - y) > 2) window.scrollTo(0, y); }, 150);
+  }
+  function check(){
+    queued = false;
+    try{ anyOpen() ? lock() : unlock(); }catch(e){}
+  }
+  function soon(){ if(!queued){ queued = true; requestAnimationFrame(check); } }
+  function start(){
+    new MutationObserver(soon).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden'] });
+    window.addEventListener('resize', soon);
+    soon();
+  }
+  // While pinned, a script asking for the page position gets the real one.
+  window.aervaPageScrollY = () => locked ? savedY : (window.scrollY || 0);
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
+
+// ---- Booking details are kept as the guest types (owner, 17 Dec 2026:
+// "same for guest doing a booking while entering details") ----
+// Nothing goes to the account before payment, so "saved" here means kept:
+// the name, email and mobile, and the "stay is for someone else" details,
+// survive leaving the page, a refresh or logging in halfway (also through
+// Google and back). Kept in this tab only (sessionStorage), never on the
+// server, for 6 hours at most; cleared once the booking is made and when
+// the tab closes. A field is only filled back in when it is empty, so the
+// details from the account and anything newly typed always win.
+(function aervaBookDraft(){
+  const KEY = 'aerva_book_draft', MAX_AGE = 6 * 3600e3;
+  const FIELD = /^((listing|resort|exp)Book(FirstName|LastName|Email|Phone)|gift(FirstName|LastName|Email|Phone|Message)|agGiftPhone)$/;
+  const TOGGLES = ['listingGiftToggle'];
+  const read = () => {
+    try{ const d = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if(d && Date.now() - d.at < MAX_AGE) return d; }catch(e){}
+    return { at: Date.now(), v: {}, on: {} };
+  };
+  let draft = read(), t = null;
+  const write = () => { try{ draft.at = Date.now(); sessionStorage.setItem(KEY, JSON.stringify(draft)); }catch(e){} };
+  window.aervaBookDraftClear = () => { draft = { at: Date.now(), v: {}, on: {} }; try{ sessionStorage.removeItem(KEY); }catch(e){} };
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if(!el || !FIELD.test(el.id || '')) return;
+    draft.v[el.id] = String(el.value || '').slice(0, 500);
+    clearTimeout(t); t = setTimeout(write, 300);
+  }, true);
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if(el && TOGGLES.includes(el.id)){ draft.on[el.id] = !!el.checked; write(); }
+  }, true);
+  // Put back what was typed, into empty fields, as the booking steps appear.
+  function restore(){
+    if(!draft || !draft.v) return;
+    TOGGLES.forEach(id => {
+      const el = document.getElementById(id);
+      if(el && draft.on[id] && !el.checked && !el.dataset.draftRestored){ el.dataset.draftRestored = '1'; el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    Object.keys(draft.v).forEach(id => {
+      const el = document.getElementById(id);
+      if(el && !el.value && draft.v[id] && !el.dataset.draftRestored){ el.dataset.draftRestored = '1'; el.value = draft.v[id]; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+  }
+  let q = false;
+  const soon = () => { if(!q){ q = true; setTimeout(() => { q = false; restore(); }, 120); } };
+  const start = () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true }); soon(); };
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
+
+// ---- My people (owner, 17 Dec 2026, option B) ----
+// The people a guest books for: picked from a list at booking ("This stay is
+// for someone else"), saved only when the guest ticks "Save … to my people
+// for next time" (unticked by default), and listed in Profile → My people,
+// where they can be added by hand or removed at any time. Private to the
+// guest (guest-profile.js ?mode=people, _people.js).
+(function aervaMyPeople(){
+  const api = async (method, body, query) => {
+    const res = await fetch(SUITES_API_BASE + '/api/guest-profile' + (query || ''), {
+      method, headers: Object.assign({ 'Authorization': 'Bearer ' + guestAuthToken() }, body ? { 'Content-Type': 'application/json' } : {}),
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const d = await res.json().catch(() => ({}));
+    if(!res.ok) throw new Error(d.error || 'That could not be done. Please try again.');
+    return d;
+  };
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let people = null;
+  async function load(force){
+    if(!guestAuthToken()) return [];
+    if(people && !force) return people;
+    try{ people = (await api('GET', null, '?mode=people')).people || []; }catch(e){ people = []; }
+    return people;
+  }
+  window.aervaPeopleSaveAfterBooking = async function(){
+    let p = null;
+    try{ p = JSON.parse(sessionStorage.getItem('aerva_people_pending') || 'null'); sessionStorage.removeItem('aerva_people_pending'); }catch(e){}
+    if(!p || !guestAuthToken()) return;
+    try{ people = (await api('POST', Object.assign({ mode: 'savePerson' }, p))).people; }catch(e){}
+  };
+
+  // ---- Profile → My people ----
+  function drawProfile(){
+    const box = document.getElementById('profilePeopleList'); if(!box) return;
+    const list = people || [];
+    box.innerHTML = list.length ? `<ul class="people-list">${list.map(p => `<li><span><b>${esc(p.firstName + ' ' + p.lastName)}</b><em>${esc(p.email)}${p.phone ? ' · ' + esc(p.phone) : ''}</em></span><button type="button" class="people-remove" data-person="${Number(p.id)}" aria-label="Remove ${esc(p.firstName)}">Remove</button></li>`).join('')}</ul>`
+      : '<p class="profile-hint" style="margin:6px 0 10px;">No one yet. When you book a stay for someone, tick “Save to my people”, or add them here.</p>';
+    box.querySelectorAll('[data-person]').forEach(b => b.addEventListener('click', async () => {
+      const who = list.find(x => String(x.id) === b.dataset.person);
+      if(!confirm(`Remove ${who ? who.firstName : 'this person'} from your people? Their details are deleted from your account.`)) return;
+      b.disabled = true;
+      try{ people = (await api('POST', { mode: 'removePerson', id: Number(b.dataset.person) })).people; drawProfile(); }catch(e){ b.disabled = false; alert(e.message); }
+    }));
+  }
+  async function wireProfile(){
+    const sec = document.getElementById('profilePeopleSection'); if(!sec) return;
+    if(!guestAuthToken()){ sec.style.display = 'none'; return; }
+    sec.style.display = '';
+    await load(true); drawProfile();
+    const add = document.getElementById('ppAdd');
+    if(add && !add.dataset.wired){
+      add.dataset.wired = '1';
+      add.addEventListener('click', async () => {
+        const msg = document.getElementById('ppMsg'); msg.textContent = ''; add.disabled = true;
+        const v = (id) => document.getElementById(id).value.trim();
+        try{
+          people = (await api('POST', { mode: 'savePerson', firstName: v('ppFirst'), lastName: v('ppLast'), email: v('ppEmail'), phone: v('ppPhone') })).people;
+          ['ppFirst', 'ppLast', 'ppEmail', 'ppPhone'].forEach(id => { document.getElementById(id).value = ''; });
+          msg.textContent = 'Added.'; msg.style.color = '#2f5c2a'; drawProfile();
+        }catch(e){ msg.textContent = e.message; msg.style.color = '#8a2b2b'; }
+        add.disabled = false;
+      });
+    }
+  }
+  window.aervaPeopleProfile = wireProfile;
+
+  // ---- Booking: pick someone, and the tick to save them ----
+  async function wireBooking(){
+    const fields = document.getElementById('listingGiftFields');
+    if(!fields || fields.dataset.peopleWired) return;
+    fields.dataset.peopleWired = '1';
+    const signedIn = !!guestAuthToken();
+    const list = signedIn ? await load() : [];
+    const first = fields.querySelector('.ag-help');
+    if(list.length){
+      const pick = document.createElement('div'); pick.className = 'field people-pick';
+      pick.innerHTML = `<label for="giftPerson">Choose from my people</label><select id="giftPerson"><option value="">Someone new</option>${list.map(p => `<option value="${Number(p.id)}">${esc(p.firstName + ' ' + p.lastName)} · ${esc(p.email)}</option>`).join('')}</select>`;
+      (first ? first.insertAdjacentElement('afterend', pick) : fields.prepend(pick));
+      pick.querySelector('select').addEventListener('change', (e) => {
+        const p = list.find(x => String(x.id) === e.target.value);
+        const set = (id, val) => { const el = document.getElementById(id); if(el){ el.value = val || ''; el.dispatchEvent(new Event('input', { bubbles: true })); } };
+        set('giftFirstName', p ? p.firstName : ''); set('giftLastName', p ? p.lastName : ''); set('giftEmail', p ? p.email : ''); set('giftPhone', p ? p.phone : '');
+        const tick = document.getElementById('giftSavePerson'); if(tick) tick.closest('label').hidden = !!p;
+      });
+    }
+    if(signedIn){
+      const lab = document.createElement('label'); lab.className = 'ag-opt ag-tick people-save';
+      lab.innerHTML = '<input type="checkbox" id="giftSavePerson"><span><strong id="giftSavePersonText">Save them to my people for next time</strong><em>Only you see your people, in Profile. Remove them any time.</em></span>';
+      fields.appendChild(lab);
+      const name = document.getElementById('giftFirstName');
+      const sync = () => { const t = document.getElementById('giftSavePersonText'); if(t) t.textContent = `Save ${(name && name.value.trim()) || 'them'} to my people for next time`; };
+      if(name) name.addEventListener('input', sync); sync();
+    }
+  }
+  // When the guest goes on to pay with the tick on, the person is saved
+  // once the booking is made (aervaShowBookingSuccess).
+  document.addEventListener('click', (e) => {
+    if(!e.target.closest || !e.target.closest('#listingBookNowBtn')) return;
+    const gift = document.getElementById('listingGiftToggle'), tick = document.getElementById('giftSavePerson');
+    try{
+      if(gift && gift.checked && tick && tick.checked && !tick.closest('label').hidden){
+        const v = (id) => (document.getElementById(id) || {}).value || '';
+        sessionStorage.setItem('aerva_people_pending', JSON.stringify({ firstName: v('giftFirstName').trim(), lastName: v('giftLastName').trim(), email: v('giftEmail').trim(), phone: v('giftPhone').trim() }));
+      } else sessionStorage.removeItem('aerva_people_pending');
+    }catch(err){}
+  }, true);
+  let q = false;
+  const soon = () => { if(!q){ q = true; setTimeout(() => { q = false; wireBooking(); const sec = document.getElementById('profilePeopleSection'); if(sec && sec.offsetParent && !sec.dataset.loaded){ sec.dataset.loaded = '1'; wireProfile(); } }, 150); } };
+  const start = () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] }); soon(); };
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
+
+// ---- Booking requests, the guest's side (owner, 17 Dec 2026) ----
+// Homes with instant book off take requests: shown above My Bookings while
+// the host decides, with Withdraw. A request that ended without a booking
+// says only that nothing was charged — never why (api/_booking-requests.js).
+async function aervaLoadMyRequests(container, token){
+  if(!container) return;
+  let box = document.getElementById('myRequestsBox');
+  if(!token){ if(box) box.remove(); return; }
+  let list = [];
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=bookingRequests', { headers: { 'Authorization': 'Bearer ' + token } });
+    const d = await r.json().catch(() => ({}));
+    list = (r.ok && Array.isArray(d.requests)) ? d.requests.filter(x => x.status !== 'accepted') : [];
+  }catch(e){ return; }
+  if(!list.length){ if(box) box.remove(); return; }
+  if(!box){
+    box = document.createElement('section');
+    box.id = 'myRequestsBox';
+    box.style.cssText = 'max-width:720px; margin:0 auto 18px;';
+    container.parentNode.insertBefore(box, container);
+  }
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dd = (v) => new Date(String(v).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const when = (v) => { const t = new Date(v); return isNaN(t) ? '' : t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+  const money = (n) => (typeof moneyBoth === 'function' ? moneyBoth(n) : '₹' + Number(n || 0).toLocaleString('en-IN'));
+  const STATUS = {
+    pending: ['wait', 'Waiting for the host'],
+    accepting: ['wait', 'Being confirmed'],
+    declined: ['', 'Not booked'], expired: ['', 'Not booked'], failed: ['', 'Not booked'],
+    withdrawn: ['', 'Withdrawn']
+  };
+  box.innerHTML = `<h3 class="listing-modal-section-title" style="margin:0 0 10px;">Booking requests</h3><div class="br-list">` + list.map(q => {
+    const [cls, label] = STATUS[q.status] || ['', 'Not booked'];
+    const line = q.status === 'pending'
+      ? `<p class="br-meta">Your payment of ${money(q.amount)} is held, not taken. The host has until ${esc(when(q.expiresAt))} to accept.</p>`
+      : q.status === 'accepting' ? `<p class="br-meta">The host has accepted. Your booking is being confirmed.</p>`
+      : `<p class="br-meta">Nothing has been charged. Your bank releases the held amount, usually within 5–7 working days.</p>`;
+    return `<div class="br-card" data-breq="${q.id}"><div class="br-top"><span class="br-title">${esc(q.suite)}</span><span class="br-pill ${cls}">${label}</span></div>`
+      + `<p class="br-meta">${dd(q.arrival)} – ${dd(q.departure)} · ${q.nights} night${q.nights === 1 ? '' : 's'} · ${q.guests} guest${q.guests === 1 ? '' : 's'}</p>${line}`
+      + (q.status === 'pending' ? `<div class="br-actions"><button type="button" class="filter-clear" data-breq-withdraw="${q.id}">Withdraw request</button></div><p class="br-meta" data-breq-msg hidden></p>` : '')
+      + `</div>`;
+  }).join('') + `</div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-breq-withdraw]') : null;
+  if(!b) return;
+  e.preventDefault();
+  const card = b.closest('.br-card'), msg = card && card.querySelector('[data-breq-msg]');
+  if(b.dataset.sure !== '1'){ b.dataset.sure = '1'; b.textContent = 'Tap again to withdraw'; return; }
+  b.disabled = true; b.textContent = 'Withdrawing…';
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
+      body: JSON.stringify({ mode: 'withdrawBookingRequest', id: Number(b.dataset.breqWithdraw) }) });
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || 'We could not withdraw the request. Please try again.');
+    aervaLoadMyRequests(document.getElementById('myBookingsContainer'), guestAuthToken());
+  }catch(err){
+    b.disabled = false; b.textContent = 'Withdraw request'; b.dataset.sure = '';
+    if(msg){ msg.hidden = false; msg.textContent = err.message; msg.style.color = '#a3402f'; }
+  }
+});

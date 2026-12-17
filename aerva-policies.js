@@ -328,10 +328,12 @@ window.AERVA_POLICIES = {
       ]},
       { id: 'bookings', title: 'Bookings and payments', points: [
         'Every booking is covered by the Booking Agreement you accept before payment and by the documents listed above.',
-        'Pay only through Aerva. Fees and taxes are shown before you pay.'
+        'Pay only through Aerva. Fees and taxes are shown before you pay.',
+        'Booking requests: some homes do not take instant bookings. For these you send a booking request and pay, and your payment is held, not taken. The host has 24 hours to accept. If the host accepts, the payment is taken and your booking is confirmed under the Booking Agreement. If the host declines or does not answer, or you withdraw the request first, nothing is charged, no booking is made, and your bank releases the held amount, usually within 5–7 working days. While a request is waiting, those dates are held for you. A request is for one home paid by one guest: splitting the payment with friends is not available for these homes.'
       ]},
       { id: 'hosts', title: 'Hosts', points: [
-        'Hosts accept the Host Agreement and are responsible for their listings, their guests’ stays and their legal compliance.'
+        'Hosts accept the Host Agreement and are responsible for their listings, their guests’ stays and their legal compliance.',
+        'Instant book is on for every home unless the host turns it off in Manage listing. With it off, guests send booking requests: the host accepts or declines each within 24 hours. An accepted request is a confirmed booking, paid out under the usual rules. A request that is declined or not answered ends with no booking and no charge, and the dates open again. Aerva never shows the guest why a request was declined. A host’s special offer to a guest is booked straight away.'
       ]},
       { id: 'content', title: 'Your content', points: [
         'You keep ownership of what you post. You allow Aerva to use, display and adapt it to operate and promote Aerva.',
@@ -678,6 +680,7 @@ window.AERVA_POLICIES = {
       { title: 'Gift bookings', points: [
         'At checkout choose “This stay is for someone else” and give the recipient’s first and last name (as on their government ID), email, and optionally a phone number and a message of up to 300 characters. Contact details in the message are removed.',
         'A problem on arrival at a gifted stay: the guest staying (the person who accepted the gift) can report it from their own My Bookings, under Aerva’s check-in promise. The report belongs to the booking: the person who paid is informed, chooses any new place Aerva offers, and receives any refund. The guest staying is kept informed as it goes — on their own booking and by email, without prices — but makes no decisions and receives no money.',
+        'My people: when you book for someone, you can tick “Save … to my people for next time” (it is never ticked for you), or add someone in Profile → My people. Aerva keeps their name, email and any mobile number only to fill in your future bookings for them. Only you see your people; hosts never do. Ask the person before you save their details, and remove them at any time in Profile, which deletes them from your account. Up to 20 people.',
         'An upcoming booking can also be sent as a gift from My Bookings before check-in. Until check-in, the person who booked can change the recipient (the old link stops working) or stop the gift.',
         'The person who booked and paid is the booking holder: the booking, its invoice, changes, cancellations, transfers and refunds stay with their account and payment.',
         'The recipient gets an email with the stay, dates, address, check-in details and confirmation code — never the price. To accept, they log in or create an Aerva account and give their first name, last name and a mobile number the host can reach them on.',
@@ -1499,7 +1502,8 @@ window.AERVA_POLICIES = {
         sections: [
           { title: 'Your rights', points: [
             'Ask to see, correct or erase your personal information. Most of it can be changed in Account Settings; deleting your account erases it.',
-            'For anything else, raise a request. You may also complain to the Data Protection Board of India.'
+            'For anything else, raise a request. You may also complain to the Data Protection Board of India.',
+            'People you save in Profile → My people (only when you tick the box, or add them yourself) are kept to fill in your bookings for them, are seen only by you, and are deleted when you remove them or delete your account.'
           ]}
         ], docs: ['privacy', 'accounts'] },
 
