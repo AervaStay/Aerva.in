@@ -15282,7 +15282,10 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       const overlay = last ? `<div class="pg5-all">${remaining > 0 ? `Show all ${photos.length} photos` : 'Show photos'}</div>` : '';
       return `<div class="photo-collage-tile pg5-t${i}" data-lightbox-index="${i}"><img ${aervaImgAttrs(url, i === 0 ? 1080 : 640)} alt="${escapeMessageHtml(altText)}" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>${overlay}</div>`;
     }).join('');
-    return `<div class="photo-gallery5 pg5-n${shown.length}" data-lightbox-photos data-listing-id="${listingId}">${tiles}</div>`;
+    // On a phone the gallery is a slider: every photo, swiped one by one, with a counter.
+    const slides = photos.map((url, i) => `<div class="photo-collage-tile pgs-s" data-lightbox-index="${i}"><img ${aervaImgAttrs(url, 900)} alt="${escapeMessageHtml(altText)}" ${i === 0 ? '' : 'loading="lazy"'}></div>`).join('');
+    return `<div class="photo-gallery5 pg5-n${shown.length}" data-lightbox-photos data-listing-id="${listingId}">${tiles}</div>
+      <div class="photo-slider" data-lightbox-photos data-listing-id="${listingId}"><div class="pgs-track">${slides}</div><span class="pgs-count" aria-live="polite">1 / ${photos.length}</span></div>`;
   }
   function buildPhotoCollageHtml(photos, altText, listingId){
     if(!photos.length) return '';
@@ -15382,14 +15385,34 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
       <img class="photo-lightbox-img" src="${lightboxPhotos[lightboxIndex]}" alt="">
       ${lightboxPhotos.length > 1 ? '<button type="button" class="photo-lightbox-nav photo-lightbox-next" id="photoLightboxNextBtn" aria-label="Next photo">&rarr;</button>' : ''}
       ${lightboxPhotos.length > 1 ? `<div class="photo-lightbox-counter">${lightboxIndex + 1} / ${lightboxPhotos.length}</div>` : ''}
+      ${lightboxPhotos.length > 1 ? `<div class="plb-thumbs" role="tablist" aria-label="All photos">${lightboxPhotos.map((u, i) => `<button type="button" class="plb-thumb${i === lightboxIndex ? ' on' : ''}" data-plb-go="${i}" aria-label="Photo ${i + 1}"${i === lightboxIndex ? ' aria-current="true"' : ''}><img src="${escapeMessageHtml(u)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
     `;
+    // The photos as a slider (owner, 18 Dec 2026: "add slider when viewing
+    // photos"): swipe left or right, or tap a thumbnail; the photo slides in.
+    const img = overlay.querySelector('.photo-lightbox-img');
+    if(img && overlay.dataset.dir){ img.classList.add(overlay.dataset.dir === 'next' ? 'plb-in-next' : 'plb-in-prev'); overlay.dataset.dir = ''; }
+    const strip = overlay.querySelector('.plb-thumbs');
+    const on = strip && strip.querySelector('.plb-thumb.on');
+    if(on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if(strip) strip.addEventListener('click', (e) => { const t = e.target.closest('[data-plb-go]'); if(!t) return; const n = Number(t.dataset.plbGo); overlay.dataset.dir = n < lightboxIndex ? 'prev' : 'next'; lightboxIndex = n; renderPhotoLightbox(); });
+    if(!overlay.dataset.swipe){
+      overlay.dataset.swipe = '1';
+      let sx = null, sy = null;
+      overlay.addEventListener('touchstart', (e) => { if(e.touches.length !== 1 || e.target.closest('.plb-thumbs')) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+      overlay.addEventListener('touchend', (e) => {
+        if(sx === null || lightboxPhotos.length < 2) return;
+        const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+        if(Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy)) return;
+        const b = document.getElementById(dx < 0 ? 'photoLightboxNextBtn' : 'photoLightboxPrevBtn'); if(b) b.click();
+      }, { passive: true });
+    }
     overlay.style.display = 'flex';
     document.body.style.overflow = 'hidden';
     document.getElementById('photoLightboxCloseBtn').addEventListener('click', closePhotoLightbox);
     const prevBtn = document.getElementById('photoLightboxPrevBtn');
     const nextBtn = document.getElementById('photoLightboxNextBtn');
-    if(prevBtn) prevBtn.addEventListener('click', () => { lightboxIndex = (lightboxIndex - 1 + lightboxPhotos.length) % lightboxPhotos.length; renderPhotoLightbox(); });
-    if(nextBtn) nextBtn.addEventListener('click', () => { lightboxIndex = (lightboxIndex + 1) % lightboxPhotos.length; renderPhotoLightbox(); });
+    if(prevBtn) prevBtn.addEventListener('click', () => { overlay.dataset.dir = 'prev'; lightboxIndex = (lightboxIndex - 1 + lightboxPhotos.length) % lightboxPhotos.length; renderPhotoLightbox(); });
+    if(nextBtn) nextBtn.addEventListener('click', () => { overlay.dataset.dir = 'next'; lightboxIndex = (lightboxIndex + 1) % lightboxPhotos.length; renderPhotoLightbox(); });
   }
   function closePhotoLightbox(){
     const overlay = document.getElementById('photoLightboxOverlay');
@@ -16128,6 +16151,19 @@ function aervaAmenityGridHtml(list, opts = {}){
             </div>
             <p class="lv2-trust">${firmPolicy ? 'Full refund 30+ days before check-in (Firm)' : 'Full refund 30+ days before check-in (Flexible)'}${listing.free_cancel_offered === true ? ' · <span data-free-cancel-line>Free cancellation available at checkout</span>' : ''} · Secure payment by UPI, card or net banking</p>
 `;
+    // Layout D splits the same steps: the calendar alone, the guests alone
+    // (each a small pop-up under the booking row), and the rest after Reserve.
+    const lvSplit = (() => {
+      const f = lvBookFlow;
+      const iCal = f.indexOf('<div id="availabilityCalendar"');
+      const iG = f.indexOf('<div class="guest-row"');
+      const iRest = f.indexOf('<div id="listingAmenitiesPicker">');
+      if(iCal < 0 || iG < 0 || iRest < 0) return null;
+      const head = f.slice(0, iCal);
+      const iStep1 = head.lastIndexOf('<div class="book-step');
+      const g = f.slice(iG, iRest);
+      return { price: iStep1 > 0 ? head.slice(0, iStep1) : head, cal: f.slice(iCal, f.lastIndexOf('<div class="book-step', iG) > iCal ? f.lastIndexOf('<div class="book-step', iG) : iG), guests: g, rest: f.slice(iRest) };
+    })();
     const lvGallery = `<div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>`;
     const lvStanding = listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) });
     const lvFacts = listingFactsHtml(listing, { important: true });
@@ -16223,7 +16259,18 @@ function aervaAmenityGridHtml(list, opts = {}){
             <button type="button" class="lvd-field" data-lvd-open="guests"><span class="lvd-k">Guests</span><span class="lvd-v" data-lvd-guests>1 guest</span></button>
             <button type="button" class="btn solid lvd-go" data-lvd-open="go"><span data-lvd-go>${listing.instant_book === false ? 'Request to book' : 'Reserve'}</span><small>${listing.nightly_rate ? `${guestPrice(gRate(listing, aervaLowestRate(listing)))} a night` : ''}</small></button>
           </div>
-          <div class="lvd-flow" data-lvd-flow hidden>${lvBookFlow}</div>
+          ${lvSplit ? `
+          <div class="lvd-pop lvd-pop-dates" data-lvd-pop="dates" hidden role="dialog" aria-label="Choose your dates">
+            <div class="lvd-pop-head"><strong>Choose your dates</strong><button type="button" class="lvd-pop-x" data-lvd-close aria-label="Close">×</button></div>
+            ${lvSplit.cal}
+            <button type="button" class="btn solid lvd-pop-done" data-lvd-close>Done</button>
+          </div>
+          <div class="lvd-pop lvd-pop-guests" data-lvd-pop="guests" hidden role="dialog" aria-label="Who is coming">
+            <div class="lvd-pop-head"><strong>Who is coming</strong><button type="button" class="lvd-pop-x" data-lvd-close aria-label="Close">×</button></div>
+            ${lvSplit.guests}
+            <button type="button" class="btn solid lvd-pop-done" data-lvd-close>Done</button>
+          </div>
+          <div class="lvd-flow" data-lvd-flow hidden>${lvSplit.price}${lvSplit.rest}</div>` : `<div class="lvd-flow" data-lvd-flow hidden>${lvBookFlow}</div>`}
         </section>
         ${lvFacts}
         <div class="lvd-folds">
@@ -25113,19 +25160,60 @@ function supFilesHtml(files){
 }
 
 
+// The phone photo slider's counter (owner, 18 Dec 2026).
+document.addEventListener('scroll', function(e){
+  var t = e.target; if(!t || !t.classList || !t.classList.contains('pgs-track')) return;
+  var n = t.children.length; if(!n) return;
+  var i = Math.round(t.scrollLeft / Math.max(1, t.clientWidth)) + 1;
+  var c = t.parentNode.querySelector('.pgs-count'); if(c) c.textContent = Math.min(n, i) + ' / ' + n;
+}, true);
 // Layout D's booking row (owner, 18 Dec 2026): tapping a date, the guests or
 // Reserve opens the booking steps under it (the calendar first); the row
 // shows the dates and guests chosen, and Reserve goes on to the details.
 (function(){
   function root(){ return document.querySelector('.listing-modal-content.lvd'); }
+  function datesChosen(r){
+    var t = window.aervaBarTotal, cal = r.querySelector('#availabilityCalendar');
+    return !!(t && cal && cal.getAttribute('data-listing-id') === t.listingId && t.arrival && t.departure);
+  }
+  function pops(r, which){
+    r.querySelectorAll('[data-lvd-pop]').forEach(function(p){ p.hidden = p.getAttribute('data-lvd-pop') !== which; });
+    r.querySelectorAll('.lvd-field').forEach(function(f){ f.classList.toggle('on', !!which && f.getAttribute('data-lvd-open') === which); });
+  }
+  // Dates: the calendar alone, small, under the row. Guests: the guest
+  // pickers alone, the same size (owner, 18 Dec 2026: "when I click on
+  // calender, open only calender with small size and same size for number
+  // of guests"). Reserve: the rest of the steps, once the dates are chosen.
   function open(what){
     var r = root(); if(!r) return;
-    var flow = r.querySelector('[data-lvd-flow]'); if(!flow) return;
+    var flow = r.querySelector('[data-lvd-flow]');
+    var split = !!r.querySelector('[data-lvd-pop]');
+    if(split && (what === 'dates' || what === 'guests' || (what === 'go' && !datesChosen(r)))){
+      var w = what === 'guests' ? 'guests' : 'dates';
+      var already = !r.querySelector('[data-lvd-pop="' + w + '"]').hidden;
+      pops(r, already && what !== 'go' ? null : w);
+      return;
+    }
+    pops(r, null);
+    if(!flow) return;
     flow.hidden = false; r.classList.add('lvd-open');
     var act = r.querySelector('#listingBookingAction');
-    var target = what === 'guests' ? r.querySelector('.guest-row') : (what === 'go' && act && act.offsetParent) ? act : r.querySelector('#availabilityCalendar');
+    var target = what === 'guests' ? r.querySelector('.guest-row') : (what === 'go' && act && act.offsetParent) ? act : (split ? flow : r.querySelector('#availabilityCalendar'));
     (target || flow).scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+  document.addEventListener('click', function(e){
+    var c = e.target.closest && e.target.closest('[data-lvd-close]'); if(!c) return;
+    var r = root(); if(r) pops(r, null);
+  });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape'){ var r = root(); if(r && r.querySelector('[data-lvd-pop]:not([hidden])')) pops(r, null); } });
+  // Both dates picked: the calendar closes on its own.
+  var lastPick = '';
+  setInterval(function(){
+    var r = root(); if(!r) return;
+    var t = window.aervaBarTotal, key = datesChosen(r) ? t.arrival + '|' + t.departure : '';
+    if(key && key !== lastPick){ var dp = r.querySelector('[data-lvd-pop="dates"]'); if(dp && !dp.hidden) setTimeout(function(){ pops(r, null); }, 450); }
+    lastPick = key;
+  }, 300);
   document.addEventListener('click', function(e){
     var b = e.target.closest && e.target.closest('[data-lvd-open]'); if(!b) return;
     open(b.getAttribute('data-lvd-open'));

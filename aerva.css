@@ -6062,3 +6062,69 @@ body.has-reserve-bar .arya-fab-panel{ bottom:calc(144px + env(safe-area-inset-bo
 .lve #availabilityCalendar, .lve .guest-row, .lve #listingBookingAction, .lve .book-step{ scroll-margin-top:190px; }
 .lve .special-here{ margin-bottom:16px; }
 @media (max-width:900px){ .lve #availabilityCalendar, .lve .guest-row, .lve #listingBookingAction, .lve .book-step{ scroll-margin-top:220px; } }
+
+/* ===== Photos as a slider (owner, 18 Dec 2026: "add slider when viewing photos") ===== */
+.photo-slider{ display:none; }
+.plb-thumbs{ position:absolute; left:0; right:0; bottom:14px; display:flex; gap:6px; justify-content:safe center; overflow-x:auto; padding:0 16px; scrollbar-width:none; }
+.plb-thumbs::-webkit-scrollbar{ display:none; }
+.plb-thumb{ flex:0 0 auto; width:64px; height:46px; padding:0; border:2px solid transparent; border-radius:8px; overflow:hidden; background:none; opacity:.55; cursor:pointer; }
+.plb-thumb img{ width:100%; height:100%; object-fit:cover; display:block; }
+.plb-thumb.on{ opacity:1; border-color:#fff; }
+.photo-lightbox-overlay .photo-lightbox-img{ max-height:calc(100vh - 150px); }
+.photo-lightbox-overlay .photo-lightbox-counter{ bottom:72px; }
+.plb-in-next{ animation:plbNext .28s ease-out; }
+.plb-in-prev{ animation:plbPrev .28s ease-out; }
+@keyframes plbNext{ from{ opacity:.2; transform:translateX(40px); } to{ opacity:1; transform:none; } }
+@keyframes plbPrev{ from{ opacity:.2; transform:translateX(-40px); } to{ opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce){ .plb-in-next, .plb-in-prev{ animation:none; } }
+@media (max-width:640px){
+  .lv2-gallery .photo-gallery5{ display:none; }
+  .photo-slider{ display:block; position:relative; border-radius:14px; overflow:hidden; }
+  .pgs-track{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  .pgs-track::-webkit-scrollbar{ display:none; }
+  .pgs-s{ flex:0 0 100%; scroll-snap-align:center; height:68vw; }
+  .pgs-s img{ width:100%; height:100%; object-fit:cover; }
+  .pgs-count{ position:absolute; right:10px; bottom:10px; background:rgba(20,17,14,.62); color:#fff; font-size:12.5px; padding:4px 10px; border-radius:999px; pointer-events:none; }
+  .plb-thumb{ width:52px; height:38px; }
+}
+
+/* ===== Layout D: every block starts on the same left edge (owner, 18 Dec 2026: "align the text in D") ===== */
+.lv2 .trust-strip{ padding-left:0; padding-right:0; }
+.lvd-fold > summary{ padding-left:0; padding-right:0; }
+.lvd-fold-body{ padding-left:0; padding-right:0; }
+.lvd .lvd-chips{ margin-left:0; }
+.lvd .key-facts, .lvd .lvd-book{ margin-left:0; margin-right:0; }
+@media (max-width:640px){ .lv2 .trust-strip{ padding:12px 0; } }
+/* While the photos are open, nothing else floats over them. */
+.photo-lightbox-overlay{ background:rgba(14,12,10,.96) !important; z-index:2000 !important; }
+body:has(#photoLightboxOverlay[style*="flex"]) .reserve-bar,
+body:has(#photoLightboxOverlay[style*="flex"]) .arya-fab,
+body:has(#photoLightboxOverlay[style*="flex"]) .msg-fab,
+body:has(#photoLightboxOverlay[style*="flex"]) .guide-btn{ display:none !important; }
+
+/* ===== Layout D: small date and guest pop-ups under the booking row (owner, 18 Dec 2026) ===== */
+.lvd-book{ position:relative; }
+.lvd-field.on{ background:#f6efe2; box-shadow:inset 0 0 0 1.5px var(--ink); }
+.lvd-pop{ position:absolute; z-index:60; top:calc(100% - 4px); left:10px; width:360px; max-width:calc(100% - 20px); background:#fff; border:1px solid #e6ddd0; border-radius:16px;
+  box-shadow:0 16px 40px rgba(28,26,23,.16); padding:14px 16px 16px; }
+.lvd-pop[hidden]{ display:none; }
+.lvd-pop-guests{ left:calc(10px + 2 * (100% - 190px) / 3); }
+.lvd-pop-head{ display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+.lvd-pop-head strong{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:17px; color:var(--ink); }
+.lvd-pop-x{ border:0; background:none; font-size:22px; line-height:1; cursor:pointer; color:var(--ink-2, #5a5650); padding:4px 6px; }
+.lvd-pop-done{ width:100%; margin-top:12px; min-height:42px; }
+.lvd-pop #availabilityCalendar{ max-width:none; }
+.lvd-pop .calendar-month-title, .lvd-pop .cal-month-title{ font-size:16px; }
+.lvd-pop .lg-cal .calendar-day{ height:38px; min-height:38px; font-size:14px; border-radius:8px; }
+.lvd-pop .lg-cal .calendar-grid{ gap:2px; }
+.lvd-pop .calendar-weekdays{ font-size:11.5px; }
+.lvd-pop .cal-nav{ width:32px; height:32px; }
+.lvd-pop #availabilityCalendar > p, .lvd-pop .cal-legend{ font-size:12px; margin:6px 0 0; }
+.lvd-pop .guest-row{ padding:10px 0; }
+.lvd-pop .guest-row-title{ font-size:15px; }
+.lvd-pop .guest-row-sub{ font-size:12.5px; }
+.lvd-pop .guest-step-btn{ width:34px; height:34px; }
+@media (max-width:640px){
+  .lvd-pop, .lvd-pop-guests{ position:static; width:auto; max-width:none; margin:10px 0 0; box-shadow:none; }
+}
+.photo-lightbox-overlay{ background:rgba(14,12,10,.985) !important; }
