@@ -42,6 +42,8 @@ async function loadPayoutSummary(sql, payoutId) {
     SELECT p.*, o.suite_name, o.arrival, o.departure, o.id AS booking_id, o.razorpay_order_id, g.name AS guest_name,
            COALESCE(to_jsonb(o)->>'confirmation_code', '#' || o.id) AS booking_code,
            COALESCE((to_jsonb(o)->>'free_cancel_fee')::numeric, 0) AS free_cancel_fee,
+           COALESCE(to_jsonb(o)->>'gst_supplier', 'aerva') AS gst_supplier, to_jsonb(o)->>'supplier_gstin' AS supplier_gstin,
+           o.subtotal AS booking_subtotal, o.nights AS booking_nights, o.guests AS booking_guests,
            CASE WHEN p.payee_type = 'host' THEN h.name ELSE pg.name END AS payee_name
     FROM payouts p JOIN orders o ON o.id = p.order_id LEFT JOIN guests g ON g.id = o.guest_id
     JOIN hosts h ON h.id = p.host_id LEFT JOIN guests pg ON pg.id = p.payee_guest_id
@@ -95,17 +97,73 @@ async function loadPayoutSummary(sql, payoutId) {
     }
   }
   if (Number(r.tds) > 0) lines.push([tdsLabel(r), -Number(r.tds)]);
+  // A GST-registered host's stay (_host-gst.js): the GST passed to them and the TCS kept back.
+  const gstPassed = Number(r.gst_passed || 0), tcs = Number(r.tcs || 0);
+  if (gstPassed > 0) lines.push(['GST on the stay, collected for you', gstPassed]);
+  if (tcs > 0) lines.push([`TCS at ${require('./_host-gst').TCS_RATE}% (credited to your GSTIN)`, -tcs]);
+  // The "Final calculation" (owner, 18 Dec 2026: as MMT's host voucher):
+  // what the stay earned, what Aerva kept, the taxes kept back, what is paid.
+  const isHostBooking = r.payee_type === 'host' && (r.kind || 'booking') === 'booking';
+  const L = Object.fromEntries(lines.map(([k, v]) => [k, v]));
+  const earnings = isHostBooking ? round2(Number(r.gross) - Number(r.cohost_shares || 0) - (Number(L['Free cancellation add-on']) || 0)) : null;
+  const calc = isHostBooking ? {
+    earnings, freeCancel: Number(L['Free cancellation add-on']) || 0, gstForYou: gstPassed,
+    gross: round2(earnings + (Number(L['Free cancellation add-on']) || 0) + gstPassed),
+    commission: Number(r.commission) || 0, commissionGst: 0,
+    tds: Number(r.tds) || 0, tdsLabel: Number(r.tds) > 0 ? tdsLabel(r) : null, tcs, tcsRate: require('./_host-gst').TCS_RATE,
+    deductions: lines.filter(([k, v]) => v < 0 && !['Aerva commission'].includes(k) && k !== tdsLabel(r) && !/^TCS at/.test(k)).map(([label, value]) => ({ label, value: -value })),
+    net: Number(r.net),
+    supplier: r.gst_supplier === 'host' ? 'host' : 'aerva', supplierGstin: r.supplier_gstin || null,
+    nights: Number(r.booking_nights) || null, guests: Number(r.booking_guests) || null
+  } : null;
   return {
+    calc, calcRows: calcRows(calc), calcNotes: calcNotes(calc),
     id: r.id, orderId: r.order_id, status: r.status, payeeType: r.payee_type, payeeName: r.payee_name || '', hostId: r.host_id, payeeGuestId: r.payee_guest_id,
     amount: Number(r.net), sentAt: r.sent_at, arrivingBy: r.arriving_by, bank: r.bank_label || '', reference: r.reference,
     guestName: r.guest_name || 'Guest', listing: r.suite_name || '', arrival: r.arrival, departure: r.departure,
     // Same reference the guest's booking confirmation shows.
-    booking: r.razorpay_order_id || ('#' + r.booking_id),
+    booking: r.booking_code || r.razorpay_order_id || ('#' + r.booking_id),
     lines: lines.filter(([, v]) => v !== 0 && !Object.is(v, -0)).map(([label, value]) => ({ label, value })),
     note: r.kind === CC.PAYOUT_KIND ? [CC.REIMBURSEMENT_NOTE, tdsNote(r)].filter(Boolean).join(' ') : (tdsNote(r) || (reimbursed.length ? CC.DEDUCTION_NOTE : null)),
     kind: r.kind || 'booking',
     link: `${SITE}/index.html?payout=${r.id}`
   };
+}
+
+// The final calculation as numbered rows (MMT-style host voucher). Used by
+// the email; the page (aerva.js) draws the same rows from s.calcRows.
+function calcRows(c) {
+  if (!c) return null;
+  const rows = [];
+  let n = 0;
+  const add = (label, value, opt = {}) => rows.push(Object.assign({ n: opt.sum ? null : ++n, label, value }, opt));
+  add(`Stay earnings${c.nights ? ` (${c.nights} night${c.nights === 1 ? '' : 's'})` : ''}`, c.earnings);
+  if (c.freeCancel > 0) add('Free cancellation add-on', c.freeCancel);
+  if (c.gstForYou > 0) add('GST on the stay, collected for you', c.gstForYou);
+  const a = n;
+  add(`(A) Gross amount (${Array.from({ length: a }, (_, i) => i + 1).join('+')})`, c.gross, { sum: true });
+  add('Aerva commission', -c.commission);
+  add('GST on commission', 0, { note: 'Not charged' });
+  add(`(B) Aerva commission in all (${a + 1}+${a + 2})`, -(c.commission + c.commissionGst), { sum: true });
+  const t0 = n;
+  add(c.tdsLabel || 'TDS (section 194-O)', -c.tds);
+  if (c.tcs > 0) add(`TCS at ${c.tcsRate}% (section 52, CGST Act)`, -c.tcs);
+  add(`(C) Tax deducted (${Array.from({ length: n - t0 }, (_, i) => t0 + i + 1).join('+')})`, -(c.tds + c.tcs), { sum: true });
+  const dTotal = (c.deductions || []).reduce((t, d) => t + d.value, 0);
+  (c.deductions || []).forEach(d => add(d.label, -d.value));
+  if (dTotal > 0) add('(D) Other deductions', -dTotal, { sum: true });
+  rows.push({ n: null, label: dTotal > 0 ? 'Payable to you (A − B − C − D)' : 'Payable to you (A − B − C)', value: c.net, total: true });
+  return rows;
+}
+
+function calcNotes(c) {
+  if (!c) return [];
+  const L = require('./_legal').LEGAL, gstin = require('./_legal').gstin();
+  const out = ['TDS is deducted under section 194-O of the Income-tax Act and credited against your PAN; it shows in your Form 26AS.'];
+  if (c.supplier === 'host') out.push(`You supplied this stay as a GST-registered host${c.supplierGstin ? ` (GSTIN ${c.supplierGstin})` : ''}. The GST the guest paid is passed to you to pay on your GST return, and Aerva issued the guest’s tax invoice in your name. TCS is deposited by Aerva against your GSTIN; claim it on your return.`);
+  else out.push('Aerva paid the GST on this stay as the electronic commerce operator (section 9(5), CGST Act). There is no GST for you to pay on it.');
+  out.push(`Aerva’s details: ${L.name} · GSTIN ${gstin || 'applied for'} · PAN ${L.pan} · TAN ${L.tan}.`);
+  return out;
 }
 
 function payoutEmailHtml(s) {
@@ -123,11 +181,17 @@ function payoutEmailHtml(s) {
       <p style="margin:0; font-size:20px; font-weight:bold; text-align:center;">${esc(s.guestName)}</p>
       <p style="margin:4px 0 0; text-align:center; color:#555;">${esc(day(s.arrival))} – ${esc(day(s.departure))}<br>${esc(s.listing)}</p>
       <p style="margin:18px 0 4px; font-weight:bold;">Booking</p><p style="margin:0 0 14px; color:#555;">${esc(s.booking)}</p>
-      <p style="margin:0 0 6px; font-weight:bold;">Earnings</p>
+      ${s.calcRows ? `<p style="margin:0 0 6px; font-weight:bold;">Final calculation</p>
+      <table style="width:100%; border-collapse:collapse; font-size:14.5px;">${s.calcRows.map(r => `<tr>
+        <td style="padding:7px 0; border-bottom:1px solid #efe7da;${r.sum || r.total ? ' font-weight:bold;' : ''}${r.total ? ' font-size:16px; border-top:2px solid #1c1a17;' : ''}">${r.n ? r.n + '. ' : ''}${esc(r.label)}</td>
+        <td style="padding:7px 0; border-bottom:1px solid #efe7da; text-align:right; white-space:nowrap;${r.sum || r.total ? ' font-weight:bold;' : ''}${r.total ? ' font-size:16px; border-top:2px solid #1c1a17;' : ''}">${r.note ? esc(r.note) : (r.value < 0 ? '−' : '') + inr(Math.abs(r.value))}</td></tr>`).join('')}
+      </table>
+      <ul style="margin:12px 0 0; padding-left:18px; font-size:12.5px; color:#6e675d; line-height:1.55;">${(s.calcNotes || []).map(n => `<li>${esc(n)}</li>`).join('')}</ul>`
+      : `<p style="margin:0 0 6px; font-weight:bold;">Earnings</p>
       <table style="width:100%; border-collapse:collapse; font-size:15px;">${rows}
         <tr><td style="padding:10px 0 0; border-top:1px solid #e6dccd; font-weight:bold;">Total (INR)</td><td style="padding:10px 0 0; border-top:1px solid #e6dccd; text-align:right; font-weight:bold;">${inr(s.amount)}</td></tr>
       </table>
-      ${s.note ? `<p style="margin:12px 0 0; font-size:13px; color:#6e675d;">${esc(s.note)}</p>` : ''}
+      ${s.note ? `<p style="margin:12px 0 0; font-size:13px; color:#6e675d;">${esc(s.note)}</p>` : ''}`}
     </div>
     <p style="text-align:center; margin:22px 0 0;"><a href="${s.link}" style="color:#8a6c39;">View this payout on Aerva</a></p>
     <p style="font-size:12px; color:#888; text-align:center; margin-top:18px;">${helpLine({ category: 'payout_tds' }, 'Questions about this payout?')}</p>
@@ -191,6 +255,9 @@ async function planPayouts(sql, orderId, opts = {}) {
   const o = (await sql`
     SELECT o.id, o.status, (to_jsonb(o)->>'payout_on_cancel')::boolean AS payout_on_cancel, o.commission_amount, o.payout_amount, h.id AS host_id, h.name AS host_name,
            o.nights, to_jsonb(o)->>'payout_rest_held_at' AS rest_held_at,
+           to_jsonb(o)->>'gst_supplier' AS gst_supplier, o.subtotal, o.gst,
+           COALESCE((to_jsonb(o)->>'free_cancel_fee')::numeric, 0) AS free_cancel_fee, COALESCE((to_jsonb(o)->>'free_cancel_gst')::numeric, 0) AS free_cancel_gst,
+           COALESCE((to_jsonb(o)->>'free_cancel_refunded')::boolean, false) AS free_cancel_refunded,
            h.bank_account_holder_name, h.bank_account_number, h.bank_ifsc, h.bank_status, h.razorpayx_fund_account_id,
            h.pan_number AS host_pan, h.pan_status AS host_pan_status, (to_jsonb(h)->>'pan_inoperative')::boolean AS host_pan_inoperative,
            to_jsonb(h)->>'bank_changed_at' AS host_bank_changed_at
@@ -261,10 +328,15 @@ async function planPayouts(sql, orderId, opts = {}) {
     }
   }
   const hostEmail = ((await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0] || {}).email || null;
+  // A GST-registered host supplies the stay (_host-gst.js): the GST on the
+  // part kept goes to them with the payout, less TCS for Aerva's TCS return.
+  // Not earnings: no commission, co-host share or TDS is worked out on it.
+  const gt = require('./_host-gst').gstAndTcs(o, { keptBase: (Number(o.payout_amount) || 0) + (Number(o.commission_amount) || 0), share: part });
   const plans = [{
     payeeType: 'host', hostId: o.host_id, payeeGuestId: null, gross, commission, cohostShares: coTotal, deductions, deductedIds: deducted, tds, tdsRate: hostRate, panFurnished: hostPan,
     tdsBase: hostT.base, tdsReason: hostT.reason, tdsCatchupBase: hostT.catchupBase, tdsFy: hostT.fy,
-    net: round2(available - deductions), email: hostEmail, name: o.host_name,
+    gstPassed: gt.gstPassed, tcs: gt.tcs,
+    net: Math.max(0, round2(available - deductions + gt.gstPassed - gt.tcs)), email: hostEmail, name: o.host_name,
     bankLabel: [o.bank_account_holder_name, maskAccount(o.bank_account_number)].filter(Boolean).join(' · '),
     // On hold while the PAN is being reviewed again, or within 48 hours of a change.
     bank: { ready: o.bank_status === 'verified' && !!o.bank_account_number && !!o.bank_ifsc && !inChangeHold(o.host_bank_changed_at) && o.host_pan_status !== 'pending_review',
@@ -345,6 +417,10 @@ async function createPayoutRows(sql, orderId) {
         VALUES (${orderId}, ${plan.payeeType}, ${plan.hostId}, ${plan.payeeGuestId}, 'due', ${plan.gross}, ${plan.commission}, ${plan.cohostShares}, ${plan.deductions}, ${plan.deductedIds}, ${plan.tds}, ${plan.tdsRate}, ${plan.panFurnished}, ${plan.net}, ${plan.bankLabel || null}, ${razorpayxReady()})
         ON CONFLICT DO NOTHING RETURNING *
       `;
+    }
+    if (r[0] && (plan.gstPassed || plan.tcs)) {
+      try { r = await sql`UPDATE payouts SET gst_passed = ${plan.gstPassed || 0}, tcs = ${plan.tcs || 0} WHERE id = ${r[0].id} RETURNING *`; }
+      catch (e) { console.error('GST/TCS not recorded on payout (apply the database update):', e.message); }
     }
     if (r[0]) created.push({ row: r[0], plan });
   }
@@ -502,6 +578,9 @@ async function settleAfterPayout(sql, orderId, { reason = 'The booking changed a
                       tds = ${p.tds}, tds_rate = ${p.tdsRate}, net = ${p.net} WHERE id = ${r.id} AND status IN ('due', 'failed') RETURNING *`
         : await sql`UPDATE payouts SET gross = 0, commission = 0, cohost_shares = 0, deductions = 0, deducted_penalty_ids = ${[]}, tds = 0, net = 0, status = 'cancelled'
                     WHERE id = ${r.id} AND status IN ('due', 'failed') RETURNING *`;
+      if (upd[0] && p) {
+        try { const g2 = await sql`UPDATE payouts SET gst_passed = ${p.gstPassed || 0}, tcs = ${p.tcs || 0} WHERE id = ${r.id} RETURNING *`; if (g2[0]) upd[0] = g2[0]; } catch (e) { /* before the database update */ }
+      }
       if (upd[0]) Object.assign(r, upd[0]);
     }
     if (!rows.some(r => r.status === 'sent' || r.status === 'processing')) return out;
@@ -613,7 +692,7 @@ async function refreshTds(sql, row) {
     const same = Number(plan.tds) === Number(row.tds) && Number(plan.tdsRate) === Number(row.tds_rate) && plan.tdsReason === row.tds_reason;
     if (same) return row;
     const net = row.payee_type === 'host'
-      ? round2(Number(row.gross) - Number(row.commission) - Number(row.cohost_shares) - Number(row.deductions) - plan.tds)
+      ? round2(Number(row.gross) - Number(row.commission) - Number(row.cohost_shares) - Number(row.deductions) - plan.tds + Number(row.gst_passed || 0) - Number(row.tcs || 0))
       : round2(Number(row.gross) - Number(row.deductions || 0) - plan.tds);
     if (net < 0) return row;
     let upd;

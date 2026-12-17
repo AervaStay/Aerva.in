@@ -17,7 +17,7 @@ require('./_email-shell');
 // it has started, so the dates are freed — but there is no refund and no
 // Aerva credit for the nights not stayed, and the host is paid in full for
 // the original dates (commission as normal). Such a change keeps every
-// money column of the booking as paid (quote.keepPaid); the guest is told
+// money column of the booking as paid (quote.keepPaid); the guest is informed
 // "Leaving early: you won't get anything back for the nights you don't
 // stay." before confirming. A change during the stay that costs MORE is
 // paid as usual. Before check-in a cheaper change still refunds the

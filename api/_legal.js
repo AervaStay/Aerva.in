@@ -5,15 +5,18 @@
 // email and the TDS report (owner, 14 Dec 2026). index.html's footer is
 // static: change it together with this file.
 //
-// GSTIN: not issued yet. When it is, set AERVA_GSTIN in Vercel (Production
-// and Preview) and redeploy; the About page, emails and TDS report pick it
-// up with no code change. index.html's footer needs the GSTIN added by hand.
+// GSTIN 27ACRFA2035N1Z1 (Maharashtra), approved 17 Dec 2026 on application
+// AA2712260935880 of 16 Dec 2026. Built in below; AERVA_GSTIN in Vercel, if
+// set, takes its place (e.g. a later registration). index.html's footer
+// and its Organization data carry it too: change them together.
 const LEGAL = {
   name: 'AERVA STUDIO LLP',
   brand: 'Aerva Stays',
   llpin: 'ADF-0129',
   pan: 'ACRFA2035N',
   tan: 'PNEA64564D',
+  gstin: '27ACRFA2035N1Z1',
+  gstState: 'Maharashtra',
   incorporated: '2026-12-14',
   // Only the area is shown (owner, 14 Dec 2026); the full registered
   // office is on the incorporation certificate, not in the code.
@@ -25,7 +28,7 @@ const LEGAL = {
   social: { Instagram: '', Facebook: '', YouTube: '', X: '' }
 };
 function gstin() {
-  const g = String(process.env.AERVA_GSTIN || '').trim().toUpperCase();
+  const g = String(process.env.AERVA_GSTIN || LEGAL.gstin || '').trim().toUpperCase();
   return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g) ? g : null;
 }
 // One line, for footers: "Aerva Stays is operated by AERVA STUDIO LLP, Pune."

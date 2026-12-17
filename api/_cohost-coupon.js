@@ -187,7 +187,7 @@ async function eligibility(sql, { orderId, cohostGuestId }) {
 // The co-host asks. from: 'cancel' (the tick box) | 'later'. Returns the request's view.
 async function ask(sql, { orderId, cohostGuestId, note, from = 'later' }) {
   if (!switchedOn()) throw userError('A host and a co-host settle the coupon between themselves, outside Aerva.', 409);
-  if (!(await ready(sql))) throw userError(`This is not available yet (database update ${MIGRATION}).`, 503);
+  if (!(await ready(sql))) throw userError("This is not available yet. Please try again later.", 503);
   const e = await eligibility(sql, { orderId, cohostGuestId });
   if (!e.ok) throw userError(e.message, e.why === 'already_asked' ? 409 : e.why === 'not_found' ? 404 : e.why === 'not_cohost' ? 403 : 400, { why: e.why });
   const text = cleanNote(note);
@@ -200,7 +200,7 @@ async function ask(sql, { orderId, cohostGuestId, note, from = 'later' }) {
   const r = view(rowsOf(await load(sql, { id: made[0].id }))[0]);
   await logAudit(sql, { action: 'cohost_coupon_request_sent', success: true, actorType: 'cohost', actorIdentifier: String(cohostGuestId), targetType: 'order', targetId: r.orderId,
     metadata: { requestId: r.id, amount: r.amount, hostId: e.order.host_id, from, note: !!text } });
-  // The host is told: email here; the dashboard card and the bell read the table.
+  // The host is informed: email here; the dashboard card and the bell read the table.
   try {
     const to = ((await sql`SELECT email FROM guests WHERE host_id = ${e.order.host_id} AND deleted_at IS NULL ORDER BY id LIMIT 1`)[0] || {}).email;
     await email(to, `${r.cohostFirstName} asks you to cover a ${inr(r.amount)} cancellation coupon`, wrap(`
@@ -285,7 +285,7 @@ async function expireDue(sql) {
 // claims the request, so two clicks (or two tabs) can never record two.
 async function answer(sql, { requestId, guestId, accept }) {
   if (!switchedOn()) throw userError('A host and a co-host settle the coupon between themselves, outside Aerva.', 409);
-  if (!(await ready(sql))) throw userError(`This is not available yet (database update ${MIGRATION}).`, 503);
+  if (!(await ready(sql))) throw userError("This is not available yet. Please try again later.", 503);
   await expireDue(sql);
   const row = rowsOf(await load(sql, { id: requestId }))[0];
   const me = (await sql`SELECT id, host_id FROM guests WHERE id = ${Number(guestId) || 0}`)[0];

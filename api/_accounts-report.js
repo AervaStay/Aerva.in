@@ -126,6 +126,7 @@ async function recognisedBookings(sql, from, end) {
            o.arrival, o.departure, o.created_at, o.cancelled_at,
            COALESCE(o.order_type, 'stay') AS order_type,
            o.subtotal, o.gst, o.guest_service_fee, o.deposit_amount, o.total,
+           COALESCE(to_jsonb(o)->>'gst_supplier', 'aerva') AS gst_supplier,
            COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0) AS coupon_discount,
            COALESCE((to_jsonb(o)->>'fee_credit_used')::numeric, 0) AS credit_used,
            -- The free cancellation add-on (_pricing.js): its price is inside
@@ -240,8 +241,13 @@ async function recognisedBookings(sql, from, end) {
     // (a host cancelling refunds everything), in proportion to what is kept.
     const pct = o.refund_percent != null && o.refund_percent !== '' ? Math.max(0, Math.min(100, Number(o.refund_percent))) : null;
     const addOnGst = r2(o.free_cancel_gst);
-    const gstPayable = r2(addOnGst + (o.status === 'paid' ? r2(gst - (Number(o.gst_refunded) || 0))
+    const gstKept = r2(addOnGst + (o.status === 'paid' ? r2(gst - (Number(o.gst_refunded) || 0))
       : (pct != null ? r2(gst * (1 - pct / 100)) : (subtotal > 0 ? r2(gst * Math.min(1, Math.max(0, kept - Number(o.free_cancel_fee || 0)) / subtotal)) : 0))));
+    // A GST-registered host supplied this stay (_host-gst.js): the GST is
+    // theirs to pay, held by Aerva until their payout — not Aerva's output GST.
+    const hostSupplied = o.gst_supplier === 'host';
+    const gstPayable = hostSupplied ? 0 : gstKept;
+    const gstForHost = hostSupplied ? gstKept : 0;
     const refunded = r2(Number(o.refunded_paise) / 100);
     // Charged in money: the coupon and any Aerva credit are not money.
     const charged = r2(Number(o.total) - Number(o.coupon_discount || 0) - Number(o.credit_used || 0));
@@ -257,7 +263,7 @@ async function recognisedBookings(sql, from, end) {
     const keptAll = r2(charged - deposit - (refunded - r2(o.deposit_in_refund)) + paidByCredit);
     // Moved to the guest's Aerva credit: not income of this booking.
     const feeCreditHeld = r2(o.fee_credit_held);
-    const feeIncome = o.status === 'paid' ? fee : r2(Math.max(0, Math.min(fee, keptAll - commission - hostPayable - gstPayable - feeCreditHeld)));
+    const feeIncome = o.status === 'paid' ? fee : r2(Math.max(0, Math.min(fee, keptAll - commission - hostPayable - gstPayable - gstForHost - feeCreditHeld)));
     const recognisedOn = o.status === 'cancelled' && o.cancelled_at
       ? new Date(new Date(o.cancelled_at).getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)
       : isoDay(o.arrival);
@@ -269,13 +275,13 @@ async function recognisedBookings(sql, from, end) {
       charged,
       refundedToGuest: refunded,
       commissionIncome: commission, serviceFeeIncome: feeIncome,
-      hostPayable, cohostShares: r2(o.cohost_shares), gstPayable,
+      hostPayable, cohostShares: r2(o.cohost_shares), gstPayable, gstForHost, gstSupplier: hostSupplied ? 'host' : 'aerva',
       // Should be 0: what the guest paid (deposit aside), less refunds, less
       // every ledger it went to. Anything else is for the CA to look at
       // (e.g. Aerva refunding its own fee as an exception, or a coupon).
       feeCreditHeld,
       transfer: o.transfer_note || '',
-      difference: r2(keptAll - feeIncome - commission - hostPayable - gstPayable - feeCreditHeld)
+      difference: r2(keptAll - feeIncome - commission - hostPayable - gstPayable - gstForHost - feeCreditHeld)
     };
   });
 }
@@ -399,10 +405,11 @@ async function accountsReport(sql, month) {
       AND (r.created_at AT TIME ZONE 'Asia/Kolkata') >= ${start}::timestamp AND (r.created_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp
     ORDER BY r.created_at`;
   const payouts = await sql`
-    SELECT p.id, p.order_id, p.payee_type, COALESCE(p.kind, 'booking') AS kind, p.gross, p.commission, p.cohost_shares, p.deductions, p.tds, p.net, p.sent_at, p.reference, to_jsonb(p)->>'razorpayx_payout_id' AS pout_id,
+    SELECT p.id, p.order_id, p.payee_type, COALESCE(p.kind, 'booking') AS kind, p.gross, p.commission, p.cohost_shares, p.deductions, p.tds, p.net,
+           COALESCE((to_jsonb(p)->>'gst_passed')::numeric, 0) AS gst_passed, COALESCE((to_jsonb(p)->>'tcs')::numeric, 0) AS tcs, p.sent_at, p.reference, to_jsonb(p)->>'razorpayx_payout_id' AS pout_id,
            CASE WHEN p.payee_type = 'host' THEN h.name ELSE g.name END AS payee
     FROM payouts p LEFT JOIN hosts h ON h.id = p.host_id LEFT JOIN guests g ON g.id = p.payee_guest_id
-    WHERE p.status = 'sent' AND p.sent_at IS NOT NULL AND (p.net > 0 OR p.tds > 0 OR p.deductions > 0)   -- a payout used up by TDS and deductions still has TDS to deposit
+    WHERE p.status = 'sent' AND p.sent_at IS NOT NULL AND (p.net > 0 OR p.tds > 0 OR p.deductions > 0 OR COALESCE((to_jsonb(p)->>'tcs')::numeric, 0) > 0)   -- a payout used up by TDS and deductions still has TDS to deposit
       AND EXISTS (SELECT 1 FROM orders o WHERE o.id = p.order_id AND (o.razorpay_payment_id ~ '^pay_[A-Za-z0-9]{14}$' AND o.razorpay_order_id ~ '^order_[A-Za-z0-9]{14}$'))
       AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') >= ${start}::timestamp AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp
     ORDER BY p.sent_at`;
@@ -518,10 +525,15 @@ async function accountsReport(sql, month) {
           OR ((o.created_at AT TIME ZONE 'Asia/Kolkata') >= ${start}::timestamp AND (o.created_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp))`)[0].n) || 0;
   } catch (e) { leftOut = 0; }
   const tdsDeducted = r2(payouts.reduce((t, p) => t + Number(p.tds || 0), 0));
+  const tcsCollected = r2(payouts.reduce((t, p) => t + Number(p.tcs || 0), 0));
+  const gstPassedToHosts = r2(payouts.reduce((t, p) => t + Number(p.gst_passed || 0), 0));
   const summary = {
     month: label,
     income: { commission: sum(bookings, 'commissionIncome'), serviceFee: sum(bookings, 'serviceFeeIncome') },
     gstOnStaysPayable: sum(bookings, 'gstPayable'),
+    gstCollectedForHosts: sum(bookings, 'gstForHost'),
+    gstPassedToHosts,
+    tcsCollected,
     tdsDeducted,
     leftOut,
     razorpay: {
@@ -545,7 +557,8 @@ async function accountsReport(sql, month) {
       payableCohosts: payableCo,
       depositsHeldToday: r2(depositsHeld),
       gstPayable: sum(bookings, 'gstPayable'),
-      tdsPayable: tdsDeducted
+      tdsPayable: tdsDeducted,
+      tcsPayable: tcsCollected
     },
     notes: [
       'When a host cancels, Aerva’s service fee is held as the guest’s credit: it is not income while open; used on a new booking it becomes income, refunded it does not.',
@@ -554,6 +567,7 @@ async function accountsReport(sql, month) {
       'Recognised at check-in, or on the cancellation date for cancelled bookings. Dates are India time.',
       'GST payable is the GST on stays recognised this month (s.9(5)). GST on Aerva’s own fees is not included here — confirm with your CA.',
       'TDS payable is the TDS deducted from payouts sent this month: deposit by the 7th of next month.',
+      'GST-registered hosts supply their own stays: the GST on those stays is the host’s (held by Aerva until their payout, then passed to them), not Aerva’s output GST. TCS is kept back from those payouts for Aerva’s monthly TCS return (GSTR-8) — confirm the rate and dates with your CA.',
       'Razorpay’s charges are taken from Razorpay for each payment and payout (Aerva pays them). The charge before GST is an expense; the GST on it can be claimed as input tax credit. Razorpay deducts them from its settlements, so the bank receives the payments less these charges.',
       'Security deposits held is today’s figure.'
     ].concat(monthOpen ? ['This month is not over: it is shown up to today, so only stays that have checked in by today are counted.'] : [])
@@ -629,7 +643,8 @@ async function balancesAt(sql, day) {
              OR EXISTS (SELECT 1 FROM booking_changes c WHERE c.razorpay_payment_id = f.ref_id AND (c.applied_at AT TIME ZONE 'Asia/Kolkata') < ${day}::timestamp)))
        OR (f.kind = 'payout' AND EXISTS (SELECT 1 FROM payouts p WHERE to_jsonb(p)->>'razorpayx_payout_id' = f.ref_id AND p.status = 'sent' AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') < ${day}::timestamp))`);
   const poutCum = await one(sql`
-    SELECT COALESCE(sum(p.net), 0) AS net, COALESCE(sum(p.tds), 0) AS tds FROM payouts p
+    SELECT COALESCE(sum(p.net), 0) AS net, COALESCE(sum(p.tds), 0) AS tds,
+           COALESCE(sum((to_jsonb(p)->>'gst_passed')::numeric), 0) AS gst_passed, COALESCE(sum((to_jsonb(p)->>'tcs')::numeric), 0) AS tcs FROM payouts p
     WHERE p.status = 'sent' AND EXISTS (SELECT 1 FROM orders o WHERE o.id = p.order_id AND o.razorpay_payment_id ~ '^pay_[A-Za-z0-9]{14}$' AND o.razorpay_order_id ~ '^order_[A-Za-z0-9]{14}$')
       AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') < ${day}::timestamp`);
   const poutFees = await one(sql`
@@ -696,6 +711,7 @@ async function balancesAt(sql, day) {
     credits: r2(credits),
     cum: {
       settled: r2(setl.settled), payoutsNet: r2(poutCum.net), tds: r2(poutCum.tds), payoutFees: r2(poutFees.fee),
+      gstPassed: r2(poutCum.gst_passed), tcs: r2(poutCum.tcs),
       fees: r2((Number(feesCum.fee) || 0) + gFee + hb.fee), feesGst: r2((Number(feesCum.tax) || 0) + gTax + hb.tax)
     },
     receivable: r2((paidIn != null ? paidIn : (Number(ord.received) || 0)) + (Number(chg.received) || 0) + gIn - gRef + hb.in - hb.refunded - (Number(ref.deposit) || 0) - (Number(ref.other) || 0) - (Number(fees.fee) || 0) - gFee - hb.fee - (Number(setl.settled) || 0)),
@@ -796,7 +812,7 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
   const income = summary.income;
   const gstOut = summary.gstOnStaysPayable;
   const tdsHost = sum(payouts.filter(p => p.payee_type === 'host'), p => p.tds), tdsCo = sum(payouts.filter(p => p.payee_type !== 'host'), p => p.tds);
-  const transferred = sum(bookings, b => b.serviceFeeIncome + b.commissionIncome + b.hostPayable + b.gstPayable + (b.feeCreditHeld || 0));
+  const transferred = sum(bookings, b => b.serviceFeeIncome + b.commissionIncome + b.hostPayable + b.gstPayable + (b.gstForHost || 0) + (b.feeCreditHeld || 0));
   const bookingDiff = sum(bookings, b => b.difference);
   const advIn = r2(receivedAll - depReceived);
   // Bookings made this month and paid partly with Aerva credit: that part is an advance too.
@@ -864,11 +880,11 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
     { title: 'Payable to hosts (liability)', lines: [
       L('Opening payable', open.host, 'Sundry creditors: Hosts', 'Owed to hosts at the start of the month'),
       L('Hosts’ share of stays this month', earnedHost, 'Sundry creditors: Hosts', 'From stays checked in or cancelled this month (after Aerva’s commission and co-hosts’ share)', { sign: '+' }),
-      L('Money sent to hosts', -sum(hostP, p => p.net), 'Bank', 'Payouts sent this month', { sign: '−' }),
+      L('Money sent to hosts', -sum(hostP, p => p.net - p.gst_passed + p.tcs), 'Bank', 'Payouts sent this month (their share; GST passed to registered hosts is shown under GST collected for hosts)', { sign: '−' }),
       L('TDS on hosts', -sum(hostP, p => p.tds), 'Duties & taxes: TDS payable', 'Part of the host’s money, paid to the government instead', { sign: '−' }),
       L('Deducted from hosts’ payouts', -r2(sum(hostP, p => p.deductions) - reimbFromHosts - backM.host), 'Sundry creditors: Hosts', 'Host-funded cancellation coupons. Amounts taken back for money paid earlier and no longer owed (a booking refunded, moved or reduced after its payout) are not counted here: the payable already fell when that booking stopped being owed', { sign: '−' }),
       ...(reimbFromHosts ? [L('Coupons reimbursed to co-hosts', -reimbFromHosts, 'Sundry creditors: Hosts → Sundry creditors: Co-hosts', 'A guest’s cancellation coupon a co-host paid and the host agreed to cover: deducted from the host’s payout and owed to the co-host instead. A transfer between two payables — not Aerva’s income, no commission. Taken in full after the host’s TDS, which it does not change', { sign: '−' })] : []),
-      ...check('host', open.host, [earnedHost, -sum(hostP, p => p.net), -sum(hostP, p => p.tds), -sum(hostP, p => p.deductions), backM.host], close.host),
+      ...check('host', open.host, [earnedHost, -sum(hostP, p => p.net - p.gst_passed + p.tcs), -sum(hostP, p => p.tds), -sum(hostP, p => p.deductions), backM.host], close.host),
       L('Closing payable', close.host, 'Sundry creditors: Hosts', 'Owed to hosts at month end', { strong: true })
     ] },
     { title: 'Payable to co-hosts (liability)', note: 'Co-hosts are paid from the host’s share, not from Aerva’s income.', lines: [
@@ -903,13 +919,16 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
   const all = await recognisedBookings(sql, '1970-01-01', end);
   const cumIncome = sum(all, b => b.commissionIncome + b.serviceFeeIncome);
   const cumGst = sum(all, b => b.gstPayable);
+  // GST held for GST-registered hosts until their payout, and TCS kept back from it.
+  const cumGstHosts = r2(sum(all, b => b.gstForHost || 0) - (close.cum.gstPassed || 0));
+  const cumTcs = r2(close.cum.tcs || 0);
   const c = close.cum;
   const bank = r2(c.settled - c.payoutsNet - c.payoutFees);
   const feesExGst = r2(c.fees - c.feesGst);
   const assets = r2(close.receivable + bank + c.feesGst);
   const earnings = r2(cumIncome - feesExGst);
   const creditsHeld = close.credits;
-  const liab = r2(close.advance + close.host + close.cohost + close.deposits + cumGst + c.tds + creditsHeld);
+  const liab = r2(close.advance + close.host + close.cohost + close.deposits + cumGst + cumGstHosts + cumTcs + c.tds + creditsHeld);
   const bsDiff = r2(assets - liab - earnings);
   // Decided but not yet made: refunds against a booking, and group payments
   // refunded before there was a booking.
@@ -936,6 +955,9 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
     L('Aerva credits held', creditsHeld, 'Current liabilities: Aerva credits (guests)', 'Guests’ Aerva credit not yet used or refunded: Aerva’s service fee on bookings a host cancelled, the nights not stayed on stays shortened during the stay, and everything paid on bookings cancelled for a natural disaster (ordinary, refundable credit — a liability until used or refunded). Money first received through Razorpay; see the Aerva credits CSV.'),
     L('GST payable on bookings (s.9(5))', cumGst, 'Current liabilities: Duties & taxes — Output GST', 'Since the first booking — less what has been deposited'),
     L('TDS payable (194-O)', c.tds, 'Current liabilities: Duties & taxes — TDS payable', 'Since the first payout — less what has been deposited'),
+    ...(cumGstHosts || cumTcs ? [
+      L('GST held for GST-registered hosts', cumGstHosts, 'Current liabilities: Sundry creditors — Hosts (GST)', 'GST on stays registered hosts supplied, not yet passed to them'),
+      L('TCS payable (s.52)', cumTcs, 'Current liabilities: Duties & taxes — TCS payable', 'Kept back from registered hosts’ payouts — less what has been deposited')] : []),
     L('Total equity and liabilities', r2(liab + earnings), '', '', { strong: true }),
     L('ASSETS', null, '', '', { head: true }),
     L('Current assets', null, '', '', { head: true, sub: true }),

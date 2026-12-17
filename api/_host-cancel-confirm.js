@@ -52,7 +52,7 @@ async function requestConfirmation(sql, { orderId, reason, adminLabel, adminName
   if (o.status !== 'paid') throw userError('This booking has already been cancelled.', 409);
   let open;
   try { open = (await sql`SELECT c.id, t.ref FROM host_cancel_confirmations c LEFT JOIN support_tickets t ON t.id = c.ticket_id WHERE c.order_id = ${id} AND c.status = 'pending'`)[0]; }
-  catch (e) { throw userError('Apply the database update 2026-10-28-03-host-cancel-confirm.sql first.', 503); }
+  catch (e) { throw userError('This is not available right now. Please try again later.', 503); }
   if (open) throw userError(`The host has already been asked to confirm this cancellation (request ${open.ref || '#' + open.id}).`, 409);
   const account = (await sql`SELECT id FROM guests WHERE host_id = ${o.host_id} AND deleted_at IS NULL ORDER BY id LIMIT 1`)[0];
   if (!account) throw userError('The host has no Aerva account to confirm from.', 400);

@@ -360,7 +360,25 @@ async function checkinDetailsBeforeBooking(sql, conv, text) {
   }
 }
 
+// Ids from the page are database integers. A number that cannot be one
+// (1e308, 2.5, -3, or a numeric string past the integer range) is dropped
+// here, so it is refused as "not found" instead of failing in the database
+// (bad-input sweep, 17 Dec 2026).
+const MAX_DB_INT = 2147483647;
+function dropImpossibleIds(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+  for (const k of Object.keys(obj)) {
+    if (!/(^id|Id|_id)$/.test(k)) continue;
+    const v = obj[k];
+    const numeric = typeof v === 'number' || (typeof v === 'string' && /^-?[\d.]+(e[+-]?\d+)?$/i.test(v.trim()));
+    if (!numeric) continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n <= 0 || n > MAX_DB_INT) obj[k] = null;
+  }
+}
+
 module.exports = async (req, res) => {
+  try { dropImpossibleIds(req.body); dropImpossibleIds(req.query); } catch (e) { /* never blocks a request */ }
   const allowedOrigin = 'https://aerva.in';
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, PATCH, POST, OPTIONS');
@@ -676,6 +694,17 @@ module.exports = async (req, res) => {
           : (actingCtx ? [] : await sql`SELECT 1 FROM orders WHERE id = ${orderId} AND guest_id = ${guestId}`);
         if (!own.length) return res.status(404).json({ error: 'Booking not found.' });
         return res.status(200).json({ prompt: await threadReviewPrompt(sql, null, as, orderId) });
+      }
+
+      // GET ?mode=taxInvoice&orderId= → the GST tax invoice for one of the
+      // guest's own paid bookings (_tax-invoice.js). Issued on first view if
+      // confirmation did not issue it. Never for someone acting for them.
+      if (mode === 'taxInvoice') {
+        if (actingCtx) return res.status(403).json({ error: 'Only the account holder can see the tax invoice.' });
+        try {
+          const out = await require('./_tax-invoice').forGuest(sql, { guestId, orderId: req.query.orderId });
+          return out.error ? res.status(out.status || 400).json({ error: out.error }) : res.status(200).json(out);
+        } catch (err) { console.error('taxInvoice failed:', err.message); return res.status(500).json({ error: 'Could not prepare the invoice right now. Please try again in a minute.' }); }
       }
 
       // GET ?mode=bookingRequests → the guest's own booking requests
@@ -1268,7 +1297,7 @@ module.exports = async (req, res) => {
         //
         // An inquiry thread has no order behind it, and a thread whose
         // order exists but is not yet paid is not confirmed either. Both
-        // get an empty list AND a reason, so the host is told why rather
+        // get an empty list AND a reason, so the host is informed why rather
         // than left looking at a blank panel.
         let confirmed = false;
         let stayOver = false;
@@ -2247,6 +2276,17 @@ module.exports = async (req, res) => {
       // after the window closes. See _review-policy.js.
       // POST { mode: 'withdrawBookingRequest', id } → the guest withdraws a
       // request the host has not answered; nothing is taken.
+      // POST mode=invoiceBilling { orderId, name, gstin, address } → bill the
+      // tax invoice to a business (once, in the month it was issued).
+      if (mode === 'invoiceBilling') {
+        if (actingCtx) return res.status(403).json({ error: 'Only the account holder can change the tax invoice.' });
+        try {
+          const b = req.body || {};
+          const out = await require('./_tax-invoice').setBilling(sql, { guestId, orderId: b.orderId, name: b.name, gstin: b.gstin, address: b.address });
+          return out.error ? res.status(out.status || 400).json({ error: out.error }) : res.status(200).json(out);
+        } catch (err) { console.error('invoiceBilling failed:', err.message); return res.status(500).json({ error: 'Could not save the business details right now. Please try again in a minute.' }); }
+      }
+
       if (mode === 'withdrawBookingRequest') {
         if (actingCtx) return res.status(403).json({ error: 'Only the person who sent the request can withdraw it.' });
         try {
@@ -2607,7 +2647,7 @@ module.exports = async (req, res) => {
         const isHost = myHostId != null && conv.host_id === myHostId;
         if (!isGuest && !isHost) return res.status(403).json({ error: 'Not your conversation.' });
         const side = role === 'guest' || role === 'host' ? role : (isHost ? 'host' : 'guest');
-        if ((side === 'guest' && !isGuest) || (side === 'host' && !isHost)) return res.status(403).json({ error: 'Not your message.' });
+        if ((side === 'guest' && !isGuest) || (side === 'host' && !isHost)) return res.status(403).json({ error: 'You can only change your own messages.' });
         let rows;
         try {
           rows = await sql`SELECT id, sender_type, created_at, unsent_at FROM messages WHERE id = ${Number(messageId) || 0} AND conversation_id = ${conv.id}`;
@@ -2713,12 +2753,13 @@ module.exports = async (req, res) => {
       // own listing-ownership check below, rather than trusting whatever
       // listingId the browser sends.
       if (mode === 'saveListingGuidance') {
-        const { listingId, guidance } = req.body || {};
+        const { guidance } = req.body || {};
+        const listingId = Number((req.body || {}).listingId);
         const safeGuidance = typeof guidance === 'string' ? guidance.trim().slice(0, 5000) : '';
-        if (!listingId) return res.status(400).json({ error: 'Missing property.' });
-        if (myHostId == null) return res.status(403).json({ error: 'Not your listing.' });
+        if (!Number.isInteger(listingId) || listingId <= 0 || listingId > MAX_DB_INT) return res.status(400).json({ error: 'Please choose a property.' });
+        if (myHostId == null) return res.status(403).json({ error: 'This listing is not one of yours.' });
         const ownedRows = await sql`SELECT id FROM listings WHERE id = ${listingId} AND host_id = ${myHostId}`;
-        if (!ownedRows.length) return res.status(403).json({ error: 'Not your listing.' });
+        if (!ownedRows.length) return res.status(403).json({ error: 'This listing is not one of yours.' });
         await sql`UPDATE listings SET guest_guidance = ${safeGuidance || null} WHERE id = ${listingId}`;
         return res.status(200).json({ success: true });
       }
@@ -2758,7 +2799,7 @@ module.exports = async (req, res) => {
           // listing almost every time, since guests.id and hosts.id are
           // different sequences that rarely coincide numerically.
           const ownedRows = myHostId != null ? await sql`SELECT id FROM listings WHERE id = ${listingId} AND host_id = ${myHostId}` : [];
-          if (!ownedRows.length) return res.status(403).json({ error: 'Not your listing.' });
+          if (!ownedRows.length) return res.status(403).json({ error: 'This listing is not one of yours.' });
         }
 
         // Same ownership check, applied to every property this auto-send
@@ -2820,12 +2861,12 @@ module.exports = async (req, res) => {
 
       if (mode === 'deleteTemplate') {
         const { templateId } = req.body || {};
-        if (!templateId) return res.status(400).json({ error: 'Missing template.' });
+        if (!templateId) return res.status(400).json({ error: 'Please choose a template.' });
         await sql`DELETE FROM message_templates WHERE id = ${templateId} AND host_id = ${guestId}`;
         return res.status(200).json({ ok: true });
       }
 
-      return res.status(400).json({ error: 'Unknown mode.' });
+      return res.status(400).json({ error: 'Something went wrong. Please refresh the page and try again.' });
     } catch (err) {
       console.error('guest-profile (POST/chat) error:', err);
       return res.status(500).json({ error: 'Something went wrong. Please try again.' });

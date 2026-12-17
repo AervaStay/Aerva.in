@@ -28,7 +28,7 @@ function allowedGoogleClients() {
 }
 
 async function verifyGoogleIdToken(idToken) {
-  if (!idToken || typeof idToken !== 'string') return { error: 'Missing Google credential.' };
+  if (!idToken || typeof idToken !== 'string') return { error: 'Google sign-in did not complete. Please try again.' };
   let res;
   try {
     res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
@@ -69,7 +69,7 @@ async function verifyGoogleIdToken(idToken) {
 //      granted to any other website could be replayed here.
 //   2. userinfo  — the person's Google id, email (verified?) and name.
 async function verifyGoogleAccessToken(accessToken) {
-  if (!accessToken || typeof accessToken !== 'string' || accessToken.length > 4096) return { error: 'Missing Google credential.' };
+  if (!accessToken || typeof accessToken !== 'string' || accessToken.length > 4096) return { error: 'Google sign-in did not complete. Please try again.' };
   const fail = { error: 'That Google sign-in could not be verified — please try again.' };
   try {
     const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);

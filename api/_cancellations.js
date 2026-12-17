@@ -720,12 +720,12 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
       : by === 'group_no_refund' ? 'The organiser cancelled this group booking'
       : 'Cancellation confirmed';
     const sender = (by === 'admin' || by === 'aerva_emergency' || by === 'free_cancel' || by === 'group_no_refund' || disaster) ? 'system' : 'host';
-    // What the host is told: the dates and their own money, nothing else.
+    // What the host is informed: the dates and their own money, nothing else.
     await postThreadMessage(sql, main.id, sender, by === 'group_no_refund'
       ? `${headline}. It is non-refundable, so you are paid as for a normal stay. ${opened}`
       : disaster ? `Natural disaster: Aerva approved the cancellation. There is no payout for this booking. Aerva’s decision is final. ${opened}`
       : `${headline}. ${payoutLine} ${opened}`, { audience: 'host' });
-    // What the guest is told: their own money, and nothing about the payout.
+    // What the guest is informed: their own money, and nothing about the payout.
     await postThreadMessage(sql, main.id, 'system', by === 'group_no_refund'
       ? `${headline}. It is non-refundable: nothing is refunded for the stay${refundCash > 0 ? `. The deposit (${inr(refundCash)}) goes back to the payments it came from` : ''}.`
       : disaster
@@ -831,7 +831,7 @@ async function hostCancellationsLastYear(sql, hostId) {
 //     'environmental') and a GOVERNMENT ORDER OR TRAVEL RESTRICTION (code
 //     'travel_restriction', counted as a natural disaster — owner, 00:52),
 //     any time before check-in, with proof. Aerva checks
-//     the proof and decides; the host cannot decline it (they are told and
+//     the proof and decides; the host cannot decline it (they are informed and
 //     can add information in the thread). No reminders to the host.
 //       approved → what the guest paid — booking price, GST, Aerva's
 //         service fee and any free cancellation add-on — becomes
@@ -984,7 +984,7 @@ async function createCancellationRequest(sql, { orderId, guestId, reasonCode, de
     catch (err) { if (err && err.code === '42703') { await sql`DELETE FROM cancellation_requests WHERE id = ${request.id}`; return { error: 'Natural-disaster cancellations are being updated. Please try again shortly, or raise a request in the Resolution Center (Help → Raise a request).', status: 503 }; } throw err; }
   }
   if (disaster) {
-    // Straight to Aerva: no host answer, no reminders. The host is told and
+    // Straight to Aerva: no host answer, no reminders. The host is informed and
     // can add information in the booking's thread.
     await logAudit(sql, { action: 'guest_cancellation_requested', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'order', targetId: orderId,
       metadata: { reasonCode, natural_disaster: true, daysBefore: q.daysBefore, proof: proof.length } });
@@ -1395,7 +1395,7 @@ async function bellNotifications(sql, { guestId, hostId = null } = {}) {
 // waiting (owner, 16 Dec 2026). The booking stays as it is. Any request with
 // Aerva about it (a natural disaster or government order goes to a customer
 // representative first) closes by itself with a note, an email and a bell
-// notification, and the host is told there is nothing to answer.
+// notification, and the host is informed there is nothing to answer.
 async function withdrawCancellationRequest(sql, { orderId, guestId, ctx = {} }) {
   const r = (await sql`UPDATE cancellation_requests SET status = 'withdrawn', decided_at = now()
                         WHERE order_id = ${orderId} AND guest_id = ${guestId} AND status = 'pending' AND decided_at IS NULL

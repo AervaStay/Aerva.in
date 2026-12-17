@@ -131,10 +131,10 @@ async function list(sql, { status = 'pending' } = {}) {
 
 const userError = (message, status = 400) => Object.assign(new Error(message), { isUserFacing: true, status });
 
-// Approve (goes live at once) or reject (note required; the host is told).
+// Approve (goes live at once) or reject (note required; the host is informed).
 async function decide(sql, { id, approve, note, admin, audit }) {
   const why = String(note || '').trim().slice(0, 500);
-  if (!approve && why.length < 5) throw userError('Say why it is rejected — the host is told.');
+  if (!approve && why.length < 5) throw userError('Say why it is rejected — the host is informed.');
   const claim = await sql`UPDATE price_reviews SET status = ${approve ? 'approved' : 'rejected'}, reviewed_by = ${admin.email}, reviewed_at = now(), review_note = ${why || null}
                           WHERE id = ${Number(id) || 0} AND status = 'pending' RETURNING *`;
   if (!claim.length) throw userError('This change has already been decided, or the host replaced it.', 409);

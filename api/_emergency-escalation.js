@@ -10,7 +10,7 @@ require('./_email-shell');
 //     with proof. There is nothing for the host to answer, so there are no
 //     reminders, no 24-hour wait and no "Aerva decides after 3 reminders":
 //     Aerva checks the proof and decides (_cancellations.js decideByAerva).
-//     The host is told, and sees it on the dashboard as information only
+//     The host is informed, and sees it on the dashboard as information only
 //     (hostActions); the guest sees where it stands (guestStatus).
 //   • What is left here is for OLD requests only — an emergency with a
 //     reason removed on 10 Nov 2026 (medical or family emergency,

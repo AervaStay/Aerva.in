@@ -131,7 +131,7 @@ async function giveBack(sql, orderId, amount = Infinity) {
       // it right.
       //
       // The claim is released when the credit cannot take it. The money
-      // stays where it is, the guest is told the true figure, and the case
+      // stays where it is, the guest is informed the true figure, and the case
       // is logged loudly for somebody to settle by hand.
       const put = await sql`UPDATE fee_credits SET remaining = remaining + ${take}, status = 'active',
                   expires_at = GREATEST(expires_at, now() + make_interval(days => ${FEE_CREDIT_DAYS}))

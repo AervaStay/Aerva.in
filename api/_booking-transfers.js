@@ -407,6 +407,8 @@ async function applyTransfer(sql, razorpay, change, { paymentId = null } = {}) {
       if (newIds.length) await sql`DELETE FROM orders WHERE id = ANY(${newIds}) AND status = 'paid'`;
       throw userError('This booking changed while the transfer was being made. Please try again.', 409);
     }
+    // GST supplier for the home(s) the booking is at now (_host-gst.js).
+    await require('./_host-gst').restampOrders(sql, [o.id, ...newIds]);
   } catch (err) {
     await releaseClaim(sql, ids, claim);
     throw err;

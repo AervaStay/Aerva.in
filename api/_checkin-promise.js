@@ -287,8 +287,8 @@ async function decideReport(sql, { reportId, upheld, outcome, note = '', adminLa
   await assertReady(sql);
   const text = String(note || '').trim().slice(0, 1000);
   const how = ['confirmed', 'cleared', 'corrected'].includes(String(outcome || '')) ? String(outcome) : (upheld ? 'confirmed' : 'cleared');
-  if (how === 'cleared' && text.length < 5) throw userError('Write why the report is not upheld — the guest is told.');
-  if (how === 'corrected' && text.length < 5) throw userError('Write what the listing has wrong — the guest and the host are both told.');
+  if (how === 'cleared' && text.length < 5) throw userError('Write why the report is not upheld — the guest is informed.');
+  if (how === 'corrected' && text.length < 5) throw userError('Write what the listing has wrong — the guest and the host are both informed.');
   const got = await sql`UPDATE checkin_reports SET status = ${how}, decided_at = now(), decided_by = ${adminLabel}, decision_note = ${text || null},
                           closed_at = ${how === 'confirmed' ? null : new Date().toISOString()}
                         WHERE id = ${Number(reportId) || 0} AND status = 'open' RETURNING *`;
@@ -743,6 +743,8 @@ async function applyRebook(sql, razorpay, change, { paymentId = null } = {}) {
       if (res[1].length) await sql`UPDATE orders SET status = 'paid' WHERE id = ${o.id}`;   // cannot happen while claimed
       throw userError('This booking changed while it was being moved. Please try again.', 409);
     }
+    // GST supplier for the new home (_host-gst.js).
+    await require('./_host-gst').restampOrders(sql, [newId]);
   } catch (err) {
     if (claim && o) await C.releaseClaim(sql, [o.id], claim);
     await sql`UPDATE checkin_reports SET status = 'confirmed', rebook_change_id = NULL WHERE id = ${reportId} AND status = 'rebooking'`;

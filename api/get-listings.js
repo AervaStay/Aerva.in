@@ -1653,7 +1653,7 @@ module.exports = async (req, res) => {
         console.error('publicStats failed:', err);
         // An error, not zeros: the page shows 0 when 0 is the true count,
         // so a failed count must never pass itself off as one.
-        return res.status(500).json({ error: 'Stats unavailable' });
+        return res.status(500).json({ error: 'Stats are not available right now.' });
       }
     }
 
@@ -1910,7 +1910,7 @@ module.exports = async (req, res) => {
     if (availabilityForRaw) {
       const listingId = Number(availabilityForRaw);
       if (!Number.isInteger(listingId) || listingId <= 0) {
-        return res.status(400).json({ error: 'Missing or invalid availabilityFor' });
+        return res.status(400).json({ error: 'Please choose a home.' });
       }
       // Live listings only, like everything else public in this file.
       const live = await sql`SELECT id FROM listings WHERE id = ${listingId} AND status = 'approved'`;
@@ -1922,7 +1922,7 @@ module.exports = async (req, res) => {
       const roomIdRaw = typeof req.query.roomId === 'string' ? req.query.roomId.trim() : '';
       const roomId = roomIdRaw ? Number(roomIdRaw) : null;
       if (roomIdRaw) {
-        if (!Number.isInteger(roomId) || roomId <= 0) return res.status(400).json({ error: 'Invalid roomId' });
+        if (!Number.isInteger(roomId) || roomId <= 0) return res.status(400).json({ error: 'This room is not available.' });
         const own = await sql`SELECT id FROM listing_rooms WHERE id = ${roomId} AND listing_id = ${listingId}`;
         if (!own.length) return res.status(404).json({ error: 'This room is not part of that listing.' });
       }
@@ -2293,7 +2293,7 @@ module.exports = async (req, res) => {
     if (req.query.experiencesFor) {
       const hostingId = Number(req.query.experiencesFor);
       if (!hostingId || isNaN(hostingId)) {
-        return res.status(400).json({ error: 'Invalid listing id' });
+        return res.status(400).json({ error: 'This listing is not available.' });
       }
       const experiencesFor = await sql`
         SELECT id, property_name, description, experience_category, experience_type,
@@ -2883,7 +2883,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({ listings: filtered });
   } catch (err) {
     console.error('get-listings error:', err);
-    return res.status(500).json({ error: 'Could not fetch listings' });
+    return res.status(500).json({ error: 'Could not load homes right now. Please try again.' });
   }
 };
 

@@ -129,9 +129,9 @@ async function releaseDueDeposits(sql, razorpay, { deadlineMs = 6000 } = {}) {
 }
 
 // ---- Telling people about a deposit dispute ----
-// 'raised': the guest is told the host reported damage and how to send their
+// 'raised': the guest is informed the host reported damage and how to send their
 // side (a Resolution Center request about the booking); the support inbox is
-// alerted. 'resolved': the guest and the host are told the outcome.
+// alerted. 'resolved': the guest and the host are informed the outcome.
 // Never throws: an email that fails never undoes the dispute.
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');

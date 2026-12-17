@@ -175,11 +175,33 @@ async function guestFeePct(sql) {
 
 // Live homes that fit; free on the dates when dates are given.
 async function search(sql, want, { relax = false } = {}) {
-  const rows = await sql`
-    SELECT id, property_name, city, area, property_type, bedrooms, max_guests, nightly_rate, cover_photo_url, rating, review_count,
-           amenities, pet_friendly, to_jsonb(listings)->>'included_guests' AS included_guests
-    FROM listings
-    WHERE status = 'approved' AND COALESCE(listing_type, 'stay') = 'stay' AND nightly_rate > 0`;
+  // listings has no rating columns on the live database: the score is the
+  // published reviews' average (listing_reviews), as the stay page shows it.
+  // (Bug, 18 Dec 2026: rating/review_count were read from listings, which
+  // failed on the live site, so Arya answered "I cannot search right now".)
+  let rows;
+  try {
+    rows = await sql`
+      SELECT l.id, l.property_name, l.city, l.area, l.property_type, l.bedrooms, l.max_guests, l.nightly_rate, l.cover_photo_url,
+             rv.rating, COALESCE(rv.n, 0) AS review_count,
+             l.amenities, l.pet_friendly, to_jsonb(l)->>'included_guests' AS included_guests
+      FROM listings l
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS n,
+               AVG((SELECT AVG(v) FROM unnest(ARRAY[r.hygiene, r.communication, r.services, r.value_rating, r.location]::numeric[]) AS v)) AS rating
+        FROM listing_reviews r
+        WHERE r.listing_id = l.id AND r.published_at IS NOT NULL AND r.admin_reverted_at IS NULL
+      ) rv ON true
+      WHERE l.status = 'approved' AND COALESCE(l.listing_type, 'stay') = 'stay' AND l.nightly_rate > 0`;
+  } catch (e) {
+    // Without reviews (or a column that differs): homes still found, unrated.
+    console.error('arya find: ratings left out:', e.message);
+    rows = await sql`
+      SELECT id, property_name, city, area, property_type, bedrooms, max_guests, nightly_rate, cover_photo_url, NULL::numeric AS rating, 0 AS review_count,
+             amenities, to_jsonb(listings)->>'pet_friendly' AS pet_friendly, to_jsonb(listings)->>'included_guests' AS included_guests
+      FROM listings
+      WHERE status = 'approved' AND COALESCE(listing_type, 'stay') = 'stay' AND nightly_rate > 0`;
+  }
   const fee = await guestFeePct(sql);
   let list = rows.map(r => {
     let am = r.amenities; if (typeof am === 'string') { try { am = JSON.parse(am); } catch (e) { am = []; } }

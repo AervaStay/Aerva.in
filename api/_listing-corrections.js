@@ -92,7 +92,7 @@ async function create(sql, { orderId, guestId, what, photos, source = 'guest', r
   } catch (err) {
     // The unique index on one open correction per booking.
     if (String(err.message || '').includes('idx_listing_corrections_open'))
-      throw userError('You have already told Aerva about something on this stay. Aerva is looking at it.', 409);
+      throw userError('You have already reported something about this stay to Aerva. Aerva is looking at it.', 409);
     throw err;
   }
 

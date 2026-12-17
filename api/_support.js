@@ -583,7 +583,7 @@ async function applyFeedback(sql, t, { resolved, rating, comment, actor, via = n
       await sql`UPDATE support_tickets SET updated_at = now(), user_last_seen_at = now() WHERE id = ${t.id}`;
     }
     await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${t.id}, 'system',
-                ${`You told us this was not resolved. This request stays closed — please start a new one and mention ${t.ref}, and we will have the history.`})`;
+                ${`You let us know this was not resolved. This request stays closed — please start a new one and mention ${t.ref}, and we will have the history.`})`;
     await logAudit(sql, { action: 'support_feedback', success: true, actorType: 'guest', actorIdentifier: String(actor || ''),
       targetType: 'support_ticket', targetId: t.id, metadata: { ref: t.ref, resolved: false, via: via || 'web' } });
     await sendEmail(SUPPORT_INBOX(), `NOT RESOLVED — ${t.ref}`, `<p>The person says <strong>${esc(t.ref)}</strong> (${esc(t.subject)}) was <strong>not</strong> resolved:</p>
@@ -1326,8 +1326,8 @@ async function createSignedOutRequest(sql, { problem, accountEmail, phone, conta
     await sql`INSERT INTO support_messages (ticket_id, sender, internal, body, created_at) VALUES (${ticket.id}, 'system', true,
                 ${`Account email given: ${acct}. Phone: ${e164}.${reach ? ' Reach them at: ' + reach + '.' : ''} Notices (no reply text, a private link to the request) go to ${sendTo}.`}, now() - interval '2 milliseconds')`;
     await sql`INSERT INTO support_messages (ticket_id, sender, internal, body, created_at) VALUES (${ticket.id}, 'system', true,
-                ${match ? `Matches account #${match.id}${match.name ? ' (' + match.name + ')' : ''} by ${match.how}. The person was not told. Confirm who they are (phone call) before acting on the account.`
-                        : 'No Aerva account has this email (now or before an email change). The person was not told.'}, now() - interval '1 millisecond')`;
+                ${match ? `Matches account #${match.id}${match.name ? ' (' + match.name + ')' : ''} by ${match.how}. The person was not informed. Confirm who they are (phone call) before acting on the account.`
+                        : 'No Aerva account has this email (now or before an email change). The person was not informed.'}, now() - interval '1 millisecond')`;
     await sql`INSERT INTO support_messages (ticket_id, sender, body) VALUES (${ticket.id}, 'user', ${text})`;
   } catch (err) {
     if (notReady(err)) throw NOT_READY();

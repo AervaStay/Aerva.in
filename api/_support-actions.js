@@ -622,7 +622,7 @@ async function checkAndPreview(sql, kind, p) {
     if (held) throw userError('This host\u2019s payouts are already on hold. Lift it first if the scope should change.');
     const scope = p.scope === 'all' ? 'all' : 'next';
     const why = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (why.length < 15) throw userError('Write what was found. The host is told this, and it is the record of why their money is being kept back.');
+    if (why.length < 15) throw userError('Write what was found. The host is informed of this, and it is the record of why their money is being kept back.');
     return { order, params: { hostId, scope, message: why, orderId: order ? order.id : null },
              preview: { host: host.name || ('Host #' + hostId), scope, message: why } };
   }
@@ -660,7 +660,7 @@ async function checkAndPreview(sql, kind, p) {
     if (!rq) throw userError('There is no natural disaster or government order cancellation waiting on this booking.');
     const approve = p.approve === true || p.approve === 'true';
     const note = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (!approve && note.length < 15) throw userError('Write why it is not approved — the guest is told this.');
+    if (!approve && note.length < 15) throw userError('Write why it is not approved — the guest is informed of this.');
     const C = require('./_cancellations');
     const out = approve ? await C.disasterOutcome(sql, order.id) : null;
     return { order, params: { orderId: order.id, requestId: rq.id, approve, message: note },
@@ -690,12 +690,12 @@ async function checkAndPreview(sql, kind, p) {
     return { order, params: { orderId: order ? order.id : null, guestId, listingId }, preview: { person: g ? `${g.name || ''} (${g.email || 'no email'})` : null, listing: l ? l.property_name : null } };
   }
   // Turning a request down. Nothing is paid and nothing on the booking
-  // changes; the person is told why, and the request is marked resolved.
+  // changes; the person is informed why, and the request is marked resolved.
   // It still goes to a reviewer, so a refusal is on the record like any
   // other decision (owner, 12 Nov 2026).
   if (kind === 'decline') {
     const tell = String(p.message || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
-    if (tell.length < 20) throw userError('Write what the person will be told, in a sentence or two — they see this word for word.');
+    if (tell.length < 20) throw userError('Write what the person will be shown, in a sentence or two — they see this word for word.');
     // A refusal is recorded as fully as a refund: the case record needs how
     // the person behaved, so it is chosen here rather than guessed later.
     const CONDUCT = ['cooperative', 'neutral', 'difficult', 'abusive', 'not_involved'];
@@ -804,12 +804,12 @@ function describe(kind, p, pv = {}) {
   if (kind === 'release_payout') return `The part of the payout held back on ${pv.listing || 'this booking'} is sent to the host now.`;
   if (kind === 'ask_host') return `The host is asked, on the booking conversation: \u201c${(pv.message || '').slice(0, 300)}\u201d`;
   if (kind === 'hold_host_payouts') return pv.scope === 'all'
-    ? `Every payout to ${pv.host || 'this host'}, on every listing, is held until somebody lifts it \u2014 including the one due now. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`
-    : `The payout due now to ${pv.host || 'this host'} and the one after it are held, then payouts resume on their own. They are told: \u201c${(pv.message || '').slice(0, 200)}\u201d`;
+    ? `Every payout to ${pv.host || 'this host'}, on every listing, is held until somebody lifts it \u2014 including the one due now. They are informed: \u201c${(pv.message || '').slice(0, 200)}\u201d`
+    : `The payout due now to ${pv.host || 'this host'} and the one after it are held, then payouts resume on their own. They are informed: \u201c${(pv.message || '').slice(0, 200)}\u201d`;
   if (kind === 'free_host_payouts') return `${pv.host || 'This host'} starts being paid again from the next run.`;
   if (kind === 'decide_disaster') return (pv.approve || p.approve)
     ? `Approve the ${(pv.reason || 'natural disaster').toLowerCase()} cancellation (${pv.proof || 0} proof file${pv.proof === 1 ? '' : 's'}): the booking is cancelled and the guest gets ${inr(pv.credit)} as Aerva credit${pv.coupon ? ` + ${inr(pv.coupon)} as a coupon` : ''}${pv.cash ? `; the deposit (${inr(pv.cash)}) is refunded` : ''}. No payout to the host.`
-    : `Do not approve the ${(pv.reason || 'natural disaster').toLowerCase()} cancellation: the booking stands. The guest is told: \u201c${(pv.message || p.message || '').slice(0, 300)}\u201d`;
+    : `Do not approve the ${(pv.reason || 'natural disaster').toLowerCase()} cancellation: the booking stands. The guest is informed: \u201c${(pv.message || p.message || '').slice(0, 300)}\u201d`;
   if (kind === 'escalate_admin') return `The request goes to a super admin to decide, because: \u201c${(pv.message || '').slice(0, 300)}\u201d`;
   // Written as what WOULD happen. It used to read "Turned down — …" on a
   // proposal nobody had approved yet, so a card marked WAITING described

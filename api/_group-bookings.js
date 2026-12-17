@@ -39,7 +39,7 @@ require('./_email-shell');
 // and phone, picks how many places (never more than are left) and pays.
 // A payment that does not count — late, at an old price, mismatched, over
 // the places left, after the group closed or ended — is refunded in full at
-// once and the person is told why (rejectPayment).
+// once and the person is informed why (rejectPayment).
 //
 // AT 2 HOURS with places unpaid: the organiser gets "Pay the remaining ₹X to
 // confirm" (page, email and notice) with 30 minutes to pay (status

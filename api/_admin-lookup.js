@@ -219,7 +219,7 @@ async function listingDetail(sql, id) {
 async function partialRefund(sql, razorpay, { orderId, amount, reason, hostPays, adminLabel }) {
   const amt = Math.round(Number(amount) || 0);
   if (amt <= 0) throw userError('Enter an amount to refund.');
-  if (!reason || String(reason).trim().length < 5) throw userError('Write the reason (the guest is told it).');
+  if (!reason || String(reason).trim().length < 5) throw userError('Write the reason (the guest is informed of it).');
   const o = (await sql`SELECT o.*, l.host_id FROM orders o LEFT JOIN listings l ON l.id = o.listing_id WHERE o.id = ${Number(orderId) || 0}`)[0];
   if (!o) throw userError('Booking not found.', 404);
   if (!o.razorpay_payment_id) throw userError('No payment is recorded for this booking, so it cannot be refunded here.');

@@ -155,7 +155,16 @@ window.addEventListener('error', function(e){
   // Date parsed FROM an existing UTC-anchored 'YYYY-MM-DD' string
   // (e.g. new Date(arrival + 'T00:00:00Z')), which stays correct on
   // its own and doesn't need this.
-  function toLocalDateStr(d){
+  // Bookings open up to 12 months ahead (api/_pricing.js MAX_DAYS_AHEAD, 365).
+// Calendars grey out check-in days past that, so a guest is not told only at
+// the last step. A day past it can still be the check-out of a stay that
+// starts in time. 364, not 365: the server counts in UTC.
+function aervaTooFarForCheckIn(iso, arrival, departure){
+  const max = toLocalDateStr(new Date(Date.now() + 364 * 864e5));
+  if(iso <= max) return false;
+  return !(arrival && !departure && iso > arrival && arrival <= max);
+}
+function toLocalDateStr(d){
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
@@ -11810,7 +11819,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
               ${codeHtml}
               ${b.status === 'paid' ? `<p class="bk-id-line">Booking ID <strong>${Number(b.id)}</strong></p>` : ''}
               ${aervaOwnBookingExtrasHtml(b)}
-              <div class="booking-actions">${completed && b.listing_id && (b.listing_type || 'stay') === 'stay' ? `<a class="btn solid" href="index.html?listing=${Number(b.listing_id)}" onclick="event.stopPropagation()" style="min-height:40px; padding:9px 16px;">Book again</a>` : ''}${chatBtnHtml}${dirHtml}${b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : ''}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
+              <div class="booking-actions">${completed && b.listing_id && (b.listing_type || 'stay') === 'stay' ? `<a class="btn solid" href="index.html?listing=${Number(b.listing_id)}" onclick="event.stopPropagation()" style="min-height:40px; padding:9px 16px;">Book again</a>` : ''}${chatBtnHtml}${dirHtml}${b.status === 'paid' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaDownloadBookingPdf(${Number(b.id)}, this)">Download PDF</button>` : ''}${(b.status === 'paid' || b.status === 'cancelled') && String(b.created_at || '') >= '2026-12-16' ? `<button type="button" class="filter-clear" onclick="event.stopPropagation(); aervaOpenTaxInvoice(${Number(b.id)}, this)">Tax invoice</button>` : ''}${reviewHtml}${b.checkin ? '' : changeHtml}${reportHtml}${b.checkin ? '' : requestHtml}${aervaOwnBookingButtonsHtml(b)}</div>
               ${promiseHtml}
               ${upcoming && b.status === 'paid' ? aervaBookingGlance(b) : ''}
               ${upcoming && b.status === 'paid' && b.listing_id ? `<div class="sx-slot sx-compact" data-suggest-exp-for="${Number(b.listing_id)}" onclick="event.stopPropagation()"></div>` : ''}
@@ -16643,12 +16652,13 @@ function aervaAmenityGridHtml(list, opts = {}){
         // A booked night can still be the day you leave (you don't sleep
         // there), as in the Check availability calendar.
         const canEnd = isBooked && !isPast && lgArrival && !lgDeparture && iso > lgArrival && !rangeHasConflict(lgArrival, iso);
-        const isDisabled = isPast || (isBooked && !canEnd);
+        const tooFar = !isPast && aervaTooFarForCheckIn(iso, lgArrival, lgDeparture);
+        const isDisabled = isPast || tooFar || (isBooked && !canEnd);
         let classes = 'calendar-day';
-        if(isDisabled) classes += ' disabled' + (isPast ? ' is-past' : ' is-booked');
+        if(isDisabled) classes += ' disabled' + (isPast ? ' is-past' : tooFar ? ' is-far' : ' is-booked');
         if(iso === lgArrival || iso === lgDeparture) classes += ' selected-start';
         else if(lgArrival && lgDeparture && iso > lgArrival && iso < lgDeparture) classes += ' in-range';
-        cellsHtml += `<div class="${classes}" data-lg-date="${iso}"${isDisabled ? ` aria-disabled="true" title="${isPast ? 'In the past' : 'Already booked'}"` : ''}>${day}</div>`;
+        cellsHtml += `<div class="${classes}" data-lg-date="${iso}"${isDisabled ? ` aria-disabled="true" title="${isPast ? 'In the past' : tooFar ? 'Bookings open up to 12 months ahead' : 'Already booked'}"` : ''}>${day}</div>`;
       }
       // Always six weeks, so the calendar keeps one height from month to month (owner, 15 Dec 2026).
       for(let i = startWeekday + daysInMonth; i < 42; i++) cellsHtml += '<div class="calendar-day empty"></div>';
@@ -17537,7 +17547,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       for(let i = 0; i < startWeekday; i++) cellsHtml += '<div class="calendar-day empty"></div>';
       for(let day = 1; day <= daysInMonth; day++){
         const iso = toLocalDateStr(new Date(viewYear, viewMonth, day));
-        const isDisabled = iso < minIso;
+        const isDisabled = iso < minIso || aervaTooFarForCheckIn(iso, resortArrival, resortDeparture);
         let classes = 'calendar-day';
         if(isDisabled) classes += ' disabled';
         if(iso === resortArrival || iso === resortDeparture) classes += ' selected-start';
@@ -20213,7 +20223,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       const cellDate = new Date(year, month, day);
       cellDate.setHours(0, 0, 0, 0);
       const iso = toLocalDateStr(cellDate);
-      const isDisabled = cellDate < calMinDate;
+      const isDisabled = cellDate < calMinDate || aervaTooFarForCheckIn(iso, searchArrivalDate, searchDepartureDate);
 
       let classes = 'calendar-day';
       if(isDisabled) classes += ' disabled';
@@ -21816,11 +21826,15 @@ function aervaAmenityGridHtml(list, opts = {}){
           <div class="payout-guest">${esc(p.guestName)}</div>
           <div class="payout-muted payout-center">${esc(day(p.arrival))} – ${esc(day(p.departure))}<br>${esc(p.listing)}</div>
           <div class="payout-row"><div><div class="payout-label">Booking</div><div class="payout-muted payout-ref">${esc(p.booking)}</div></div></div>
-          <div class="payout-label" style="margin-top:14px;">Earnings</div>
+          ${p.calcRows ? `<div class="payout-label" style="margin-top:14px;">Final calculation</div>
+          ${p.calcRows.map(r => `<div class="payout-line${r.sum ? ' payout-sum' : ''}${r.total ? ' payout-total' : ''}"><span>${r.n ? '<span class="payout-n">' + r.n + '.</span> ' : ''}${esc(r.label)}</span><span style="white-space:nowrap;">${r.note ? esc(r.note) : (r.value < 0 ? '−' : '') + inr(Math.abs(r.value))}</span></div>`).join('')}
+          <ul class="payout-notes">${(p.calcNotes || []).map(n => `<li>${esc(n)}</li>`).join('')}</ul>`
+          : `<div class="payout-label" style="margin-top:14px;">Earnings</div>
           ${p.lines.map(l => `<div class="payout-line"><span>${esc(l.label)}</span><span style="white-space:nowrap;">${l.value < 0 ? '−' : ''}${inr(Math.abs(l.value))}</span></div>`).join('')}
           <div class="payout-line payout-total"><span>Total (INR)</span><span>${inr(p.amount)}</span></div>
-          ${p.note ? `<p class="payout-muted" style="margin:12px 0 0; font-size:13px;">${esc(p.note)}</p>` : ''}
-        </div>`;
+          ${p.note ? `<p class="payout-muted" style="margin:12px 0 0; font-size:13px;">${esc(p.note)}</p>` : ''}`}
+        </div>
+        <p class="payout-center payout-print-row"><button type="button" class="filter-clear payout-print" onclick="window.print()">Print or save as PDF</button></p>`;
     })
     .catch(() => { body.innerHTML = '<p class="payout-muted">Could not load this payout. Try again.</p>'; });
 
@@ -25295,3 +25309,117 @@ document.addEventListener('click', async (e) => {
     if(msg){ msg.hidden = false; msg.textContent = err.message; msg.style.color = '#a3402f'; }
   }
 });
+
+
+// ---- GST tax invoice (owner, 17 Dec 2026: "Yes invoice should be shown") ----
+// My Bookings → Tax invoice. The server issues and keeps the invoice
+// (api/_tax-invoice.js); this only shows it, prints it (Save as PDF from the
+// print window) and lets the guest bill it to a business, once.
+function aervaTaxInvoiceDoc(v){
+  const e = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const r = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const d = (iso) => iso ? new Date(String(iso).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+  const intra = !!v.intra;
+  const taxHead = intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>';
+  const rows = (v.lines || []).map(l => `<tr><td>${e(l.description)}<div class="sm">SAC ${e(l.sac)} · ${e(l.sacName)}</div></td><td class="n">${r(l.taxable)}</td><td class="n">${l.rate}%</td>`
+    + (intra ? `<td class="n">${r(l.cgst)}<div class="sm">${l.cgstRate}%</div></td><td class="n">${r(l.sgst)}<div class="sm">${l.sgstRate}%</div></td>` : `<td class="n">${r(l.igst)}<div class="sm">${l.igstRate}%</div></td>`)
+    + `<td class="n">${r(Number(l.taxable) + Number(l.tax))}</td></tr>`).join('');
+  const T = v.totals || {};
+  const totRow = `<tr class="tot"><td>Total</td><td class="n">${r(T.taxable)}</td><td></td>` + (intra ? `<td class="n">${r(T.cgst)}</td><td class="n">${r(T.sgst)}</td>` : `<td class="n">${r(T.igst)}</td>`) + `<td class="n">${r(T.invoiceTotal)}</td></tr>`;
+  const others = (v.others || []).map(o => `<tr><td>${e(o.label)}</td><td class="n">${o.amount < 0 ? '− ' + r(-o.amount) : r(o.amount)}</td></tr>`).join('');
+  const bill = v.billTo ? `<p><strong>${e(v.billTo.name)}</strong><br>GSTIN ${e(v.billTo.gstin)}<br>${e(v.billTo.address)}</p><p class="sm">Guest: ${e(v.recipient.name)}</p>`
+    : `<p><strong>${e(v.recipient.name)}</strong>${v.recipient.email ? '<br>' + e(v.recipient.email) : ''}</p>`;
+  const S = v.supplier || {}, B = v.booking || {};
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tax invoice ${e(v.invoiceNo)}</title><style>
+    *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:28px;font-size:13.5px;line-height:1.5;background:#fff}
+    h1{font-size:22px;margin:0;letter-spacing:.04em} .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px}
+    .brand{font-size:24px;font-weight:600;letter-spacing:.02em} .sm{font-size:11.5px;color:#5a5650} .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;margin:16px 0}
+    .grid h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7a6a4f;margin:0 0 4px} .grid p{margin:0}
+    table{width:100%;border-collapse:collapse;margin:10px 0} th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:left;border-bottom:1px solid #1c1b19;padding:6px 6px}
+    td{border-bottom:1px solid #e7e0d4;padding:7px 6px;vertical-align:top} .n{text-align:right;white-space:nowrap} th.n{text-align:right} .tot td{font-weight:700;border-bottom:2px solid #1c1b19}
+    .words{margin:6px 0 14px} .note{font-size:11.5px;color:#5a5650;margin:4px 0} .foot{margin-top:22px;border-top:1px solid #e7e0d4;padding-top:10px}
+    @media (max-width:560px){ body{padding:16px;font-size:12.5px} .grid{grid-template-columns:1fr} th,td{padding:5px 3px} }
+    @media print{ body{padding:0} @page{margin:14mm} }
+  </style></head><body>
+  <div class="top"><div>${S.kind === 'host'
+      ? `<div class="brand">${e(S.name)}</div><div class="sm">${e(S.address)}<br>GSTIN ${e(S.gstin)} · PAN ${e(S.pan)}<br>Booked through Aerva Stays (${e(v.platform && v.platform.name)}, GSTIN ${e(v.platform && v.platform.gstin)})</div>`
+      : `<div class="brand">${e(S.brand || 'Aerva Stays')}</div><div class="sm">${e(S.name)} · ${e(S.address)}<br>GSTIN ${e(S.gstin)} · PAN ${e(S.pan)} · LLPIN ${e(S.llpin)}<br>${e(S.email)}</div>`}</div>
+    <div style="text-align:right"><h1>TAX INVOICE</h1><div>No. <strong>${e(v.invoiceNo)}</strong></div><div>Date ${e(d(v.invoiceDate))}</div><div class="sm">Original for recipient</div></div></div>
+  <div class="grid">
+    <div><h3>Billed to</h3>${bill}</div>
+    <div><h3>Place of supply</h3><p>${e(v.placeOfSupply && v.placeOfSupply.name)} (state code ${e(v.placeOfSupply && v.placeOfSupply.code)})</p><p class="sm">Tax payable on reverse charge: ${e(v.reverseCharge || 'No')}</p></div>
+    <div><h3>Booking</h3><p>${e(B.suite)}${B.code ? ' · ' + e(B.code) : ''}<br>${e(d(B.arrival))}${B.departure ? ' to ' + e(d(B.departure)) : ''}</p></div>
+    <div><h3>Payment</h3><p>Paid online through Aerva${B.paymentId ? '<br><span class="sm">Reference ' + e(B.paymentId) + '</span>' : ''}</p></div>
+  </div>
+  <table><thead><tr><th>Description</th><th class="n">Taxable value</th><th class="n">Rate</th>${taxHead.replace(/<th>/g, '<th class="n">')}<th class="n">Amount</th></tr></thead><tbody>${rows}${totRow}</tbody></table>
+  <p class="words"><strong>Invoice total in words:</strong> ${e(v.inWords)}</p>
+  ${others ? `<table><thead><tr><th>Other amounts on this booking</th><th class="n">Amount</th></tr></thead><tbody>${others}<tr class="tot"><td>Booking total paid</td><td class="n">${r(v.bookingTotal)}</td></tr></tbody></table>` : ''}
+  <p class="note">${e(v.note)}</p>
+  <p class="note">The accommodation is provided by the host of this home through Aerva.</p>
+  <div class="foot sm">This is a computer-generated invoice and needs no signature. Questions about this invoice: ${e(S.email || (v.platform && v.platform.email) || 'hello@aerva.in')}.</div>
+  </body></html>`;
+}
+async function aervaOpenTaxInvoice(orderId, btn){
+  const label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = 'Opening…'; }
+  let v;
+  try{
+    const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=taxInvoice&orderId=' + encodeURIComponent(orderId), { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || 'Could not open the invoice right now. Please try again.');
+    v = d.invoice;
+  }catch(err){
+    if(btn){ btn.disabled = false; btn.textContent = label; btn.insertAdjacentHTML('afterend', `<span class="tinv-err" role="status" style="display:block; font-size:13px; color:#a3402f; margin-top:6px;">${String(err.message).replace(/[<>&]/g, '')}</span>`); setTimeout(() => { const x = btn.parentNode && btn.parentNode.querySelector('.tinv-err'); if(x) x.remove(); }, 8000); }
+    return;
+  }
+  if(btn){ btn.disabled = false; btn.textContent = label; }
+  document.getElementById('aervaTaxInvoice')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'aervaTaxInvoice';
+  wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', 'Tax invoice ' + v.invoiceNo);
+  wrap.style.cssText = 'position:fixed; inset:0; z-index:10050; background:rgba(20,18,15,.55); display:flex; align-items:center; justify-content:center; padding:12px;';
+  wrap.innerHTML = `<div style="background:#fffdf9; border-radius:16px; width:min(860px,100%); height:min(92vh,1100px); display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.3);">
+      <div style="display:flex; gap:8px; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid #ece4d8; flex-wrap:wrap;">
+        <strong style="font-family:'Bodoni Moda',Georgia,serif; font-weight:500; font-size:18px;">Tax invoice ${v.invoiceNo.replace(/[<>&]/g, '')}</strong>
+        <span style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${v.billingLocked ? '' : '<button type="button" class="filter-clear" data-tinv="bill">Bill to my business</button>'}
+          <button type="button" class="btn solid" data-tinv="print" style="min-height:40px; padding:8px 16px;">Print or save as PDF</button>
+          <button type="button" class="filter-clear" data-tinv="close" aria-label="Close">Close</button>
+        </span>
+      </div>
+      <form data-tinv-form style="padding:12px 14px; border-bottom:1px solid #ece4d8; display:none; gap:8px;">
+        <p style="margin:0; font-size:13.5px;">Add your business to claim the GST. This can be done once, in the month the invoice was issued, and cannot be changed afterwards.</p>
+        <input name="name" placeholder="Business name, as registered for GST" maxlength="120" required style="padding:10px; border:1px solid #ddd3c4; border-radius:8px; font:inherit;">
+        <input name="gstin" placeholder="GSTIN, like 27ABCDE1234F1Z5" maxlength="15" required style="padding:10px; border:1px solid #ddd3c4; border-radius:8px; font:inherit; text-transform:uppercase;">
+        <input name="address" placeholder="Business address, as registered for GST" maxlength="300" required style="padding:10px; border:1px solid #ddd3c4; border-radius:8px; font:inherit;">
+        <span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><button type="submit" class="btn solid" style="min-height:40px; padding:8px 16px;">Add to invoice</button><span data-tinv-msg style="font-size:13px; color:#a3402f;"></span></span>
+      </form>
+      <iframe title="Tax invoice" style="flex:1; border:0; width:100%; background:#fff;"></iframe>
+    </div>`;
+  document.body.appendChild(wrap);
+  const frame = wrap.querySelector('iframe');
+  const paint = (inv) => { frame.srcdoc = aervaTaxInvoiceDoc(inv); };
+  paint(v);
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if(e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('click', async (e) => {
+    if(e.target === wrap) return close();
+    const b = e.target.closest('[data-tinv]'); if(!b) return;
+    if(b.dataset.tinv === 'close') return close();
+    if(b.dataset.tinv === 'print'){ try{ frame.contentWindow.focus(); frame.contentWindow.print(); }catch(err){} return; }
+    if(b.dataset.tinv === 'bill'){ const f = wrap.querySelector('[data-tinv-form]'); const show = f.style.display === 'none'; f.style.display = show ? 'grid' : 'none'; if(show) f.querySelector('input').focus(); }
+  });
+  wrap.querySelector('[data-tinv-form]').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target, msg = f.querySelector('[data-tinv-msg]'), sub = f.querySelector('button[type=submit]');
+    sub.disabled = true; msg.textContent = '';
+    try{
+      const r = await fetch(SUITES_API_BASE + '/api/guest-profile', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + guestAuthToken() },
+        body: JSON.stringify({ mode: 'invoiceBilling', orderId, name: f.elements.namedItem('name').value, gstin: f.elements.namedItem('gstin').value, address: f.elements.namedItem('address').value }) });
+      const d = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(d.error || 'Could not save the business details. Please try again.');
+      paint(d.invoice); f.remove(); wrap.querySelector('[data-tinv="bill"]')?.remove();
+    }catch(err){ msg.textContent = err.message; sub.disabled = false; }
+  });
+}
