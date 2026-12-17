@@ -6177,3 +6177,35 @@ body:has(#photoLightboxOverlay[style*="flex"]) .guide-btn{ display:none !importa
 @media (max-width:640px){.kf2-list{grid-template-columns:1fr;gap:11px}.kf2 .key-facts-title{font-size:18px}.kf2-list li{font-size:14.5px}}
 .lvd .lvb-tabs{margin-top:30px}
 @media (max-width:640px){.lvd .lvb-tabs{margin-left:-4px;margin-right:-4px}.lvd .lvb-tab{padding:13px 11px 11px;font-size:14.5px}}
+
+/* Top of the home page, a size smaller (owner, 18 Dec 2026: "also this looks oversized") */
+.hero-split, body.hero-solid .hero-split, body.hero-solid .hero-split > #spotlight, body.hero-solid .hero-split > #mapRoom{ --hero-h: clamp(380px, 52vh, 480px); }
+.hero-split > #spotlight .sp-copy{ bottom:92px; gap:8px; }
+.hero-split:has(> #filterBgWrap.is-compact) > #spotlight .sp-copy{ bottom:112px; }
+.hero-split > #spotlight .sp-kicker{ font-size:10.5px; letter-spacing:.22em; }
+.hero-split > #spotlight .sp-name{ font-size:clamp(28px, 2.9vw, 44px); line-height:1.05; }
+.hero-split > #spotlight .sp-line{ font-size:clamp(14px, 1.15vw, 17px); max-width:540px; line-height:1.45; }
+.hero-split > #spotlight .sp-facts{ font-size:13.5px; }
+.hero-split > #spotlight .sp-actions{ margin-top:4px; gap:10px; }
+.hero-split > #spotlight .sp-see{ min-height:42px; padding:0 20px; font-size:14px; }
+.hero-split > #spotlight .sp-see svg{ width:16px; height:16px; }
+.hero-split > #spotlight .sp-actions .fav-heart{ width:42px; height:42px; }
+.hero-split > #spotlight .sp-strip{ gap:8px; bottom:18px; }
+.hero-split:has(> #filterBgWrap.is-compact) > #spotlight .sp-strip{ bottom:40px; }
+.hero-split > #spotlight .sp-thumb{ flex-basis:76px; height:48px; border-radius:8px; }
+.hero-split > #mapRoom .mr-title{ font-size:clamp(18px, 1.35vw, 22px); }
+.hero-split > #mapRoom .mr-controls{ margin-top:8px; }
+.hero-split > #mapRoom .mr-from{ font-size:12.5px; }
+.hero-split > #mapRoom .mr-from select{ min-height:32px; font-size:13px; }
+.hero-split > #mapRoom .mr-chip{ min-height:32px; padding:0 11px; font-size:12.5px; }
+.hero-split > #mapRoom .mr-side-head h3, .hero-split > #mapRoom.mr-view-list .mr-side-head h3{ font-size:17px; }
+.hero-split > #mapRoom .mr-side-head span{ font-size:12px; }
+.hero-split > #mapRoom.mr-view-list .mr-list{ grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px; }
+.hero-split > #mapRoom.mr-view-list .mr-card, .hero-split > #mapRoom .mr-card{ padding:7px; gap:10px; border-radius:12px; }
+.hero-split > #mapRoom.mr-view-list .mr-card-photo, .hero-split > #mapRoom .mr-card-photo{ flex:0 0 68px; height:58px; border-radius:9px; }
+.hero-split > #mapRoom .mr-card-text{ gap:1px; }
+.hero-split > #mapRoom .mr-card-drive{ font-size:10px; letter-spacing:.1em; }
+.hero-split > #mapRoom.mr-view-list .mr-card h4, .hero-split > #mapRoom .mr-card h4{ font-size:15px; }
+.hero-split > #mapRoom .mr-card-place{ font-size:12px; }
+.hero-split > #mapRoom .mr-card-price{ font-size:12.5px; margin-top:1px; }
+@media (max-width:900px){ .hero-split > #spotlight{ height:clamp(300px, 46vh, 400px); } }
