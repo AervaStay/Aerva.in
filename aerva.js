@@ -15804,7 +15804,18 @@ function aervaAmenityGridHtml(list, opts = {}){
   return `<div class="amen-wrap${items.length <= SHOW ? ' is-open' : ''}"><ul class="amen-grid">${items.map(cell).join('')}</ul>
     ${items.length > SHOW ? `<button type="button" class="amen-all" onclick="this.closest('.amen-wrap').classList.add('is-open'); this.remove();">Show all ${items.length} amenities</button>` : ''}</div>`;
 }
-  function listingFactsHtml(listing){
+  // Small line icons for the key facts on the stay page (owner, 18 Dec 2026:
+  // "show these details and make them appear distinct and important not to miss").
+  const FACT_ICONS = {
+    'Guests': '<path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18.5 14.3c1.9.8 3 2.7 3 5.2"/>',
+    'Bedrooms': '<path d="M3 18V8M3 14h18v4M21 14v-2.5A2.5 2.5 0 0 0 18.5 9H11v5M6.5 11.5a1.5 1.5 0 1 0 0-.01"/>',
+    'Check-in': '<path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/>',
+    'Check-out': '<path d="M12 7v5l-3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/>',
+    'Refund policy': '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3zM9 12l2 2 4-4"/>',
+    'Security deposit': '<path d="M3 7h18v12H3zM3 11h18M16 15h2"/>',
+    'Extra guests': '<path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M19 8v6M16 11h6"/>'
+  };
+  function listingFactsHtml(listing, opts){
     // "1:00 PM" stays as written; "13:00" becomes "1:00 PM" (a "1:00 PM" read as 1 o'clock showed "1:00 AM").
     const nice = (t) => { const v = String(t || '').trim(); if(/[ap]\.?m/i.test(v)) return v; const m = v.match(/^(\d{1,2}):(\d{2})/); if(!m) return v; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`; };
     const isResort = listing.property_type === 'Resort';
@@ -15822,6 +15833,11 @@ function aervaAmenityGridHtml(list, opts = {}){
       if(max > t.included) facts.push(['Extra guests', t.fee > 0 ? `Price covers ${t.included}; ${guestPrice(gx(listing, t.fee))} per extra guest, per night` : `No extra charge up to ${max}`]);
     }
     if(!facts.length) return '';
+    if(opts && opts.important){
+      const ic = (k) => FACT_ICONS[k] ? `<svg class="kf-ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FACT_ICONS[k]}</svg>` : '';
+      return `<section class="key-facts" aria-label="Good to know before you book"><h2 class="key-facts-title">Good to know before you book</h2>
+        <dl class="key-facts-grid">${facts.map(([k, v]) => `<div class="kf${k === 'Extra guests' ? ' kf-wide' : ''}">${ic(k)}<div><dt>${k}</dt><dd>${v}</dd></div></div>`).join('')}</dl></section>`;
+    }
     return `<dl class="listing-facts" aria-label="About this stay">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   }
   // Reasons to trust, next to the price (owner, 24 Nov 2026). Only what is
@@ -15998,21 +16014,28 @@ function aervaAmenityGridHtml(list, opts = {}){
     const promoOfferLine = formatPromotionOffer(listing);
 
     // THE STAY PAGE (owner, 18 Dec 2026: "I want a very clean page and first
-    // focus of user would be to book it without distracting it" — "i will
-    // go with c"): one calm column — the photos, the name, the key facts,
-    // then the booking steps — and a bar fixed at the bottom of the screen
-    // with the price and the way to book, on every screen size. The rest
-    // (what's included, about, reviews, location, the host, extras) follows,
-    // with what's nearby folded.
+    // focus of user would be to book it without distracting it" — "LETS TRY
+    // B NOW"): booking first. The photos, name and a one-line summary on the
+    // left, the booking steps on the right, both on the first screen; every
+    // other detail sits one tap away in tabs underneath (Overview, What's
+    // included, Location, Reviews, Rules and policies). On a phone the
+    // booking steps follow the summary, and the price bar stays at the bottom.
     const firmPolicy = String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm';
     const lv2Offer = promoOfferLine || offerLine || formatPromotionHint(listing) || '';
+    const lvbBits = [];
+    if(Number(listing.bedrooms) > 0) lvbBits.push(`${Number(listing.bedrooms)} bedroom${Number(listing.bedrooms) === 1 ? '' : 's'}`);
+    if(Number(listing.max_guests) > 0) lvbBits.push(`up to ${Number(listing.max_guests)} guests`);
+    lvbBits.push(firmPolicy ? 'Firm refunds' : 'Flexible refunds');
+    const lvbSummary = escapeMessageHtml(lvbBits.join(' · '));
     return `
-      <div class="listing-modal-content lv2">
-        <div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>
-        ${listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) })}
-        ${listingFactsHtml(listing)}
-        ${aervaSpecialHereHtml(listing)}
-        <section class="listing-col-booking lv2-book" id="lv2Book" data-refund="${firmPolicy ? 'Firm refunds' : 'Flexible refunds'}">
+      <div class="listing-modal-content lv2 lvb">
+        <div class="lvb-top">
+          <div class="lvb-left">
+            <div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>
+            ${listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) })}
+            ${listingFactsHtml(listing, { important: true })}
+          </div>
+          <aside class="listing-col-booking lv2-book lvb-book" id="lv2Book" data-refund="${firmPolicy ? 'Firm refunds' : 'Flexible refunds'}">
             <div class="price">${priceLine}</div>
             ${listing.nightly_rate ? '<div class="price-allin">No extra fees · GST extra</div>' : ''}
             ${lv2Offer ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${lv2Offer}</div>` : ''}
@@ -16110,22 +16133,40 @@ function aervaAmenityGridHtml(list, opts = {}){
               <p id="listingBookConfirm" style="display:none; color:#3a7d44; font-size:13.5px; margin-top:10px; line-height:1.6;"></p>
             </div>
             <p class="lv2-trust">${firmPolicy ? 'Full refund 30+ days before check-in (Firm)' : 'Full refund 30+ days before check-in (Flexible)'}${listing.free_cancel_offered === true ? ' · <span data-free-cancel-line>Free cancellation available at checkout</span>' : ''} · Secure payment by UPI, card or net banking</p>
-        </section>
-        ${buildWalkthroughTeaserHtml(listing)}
-        <section class="lv2-sec"><div class="listing-included">${amenitiesHtml}${deliveryHtml}</div></section>
-        <section class="lv2-sec"><h2 class="lv2-h">About this home</h2><p class="desc lv2-desc">${escapeMessageHtml(listing.description)}</p></section>
-        <div class="listing-reviews lv2-sec" data-reviews-for="${listing.id}"></div>
-        <section class="lv2-sec"><h2 class="lv2-h">Where you’ll be</h2>
+          </aside>
+        </div>
+        <div class="lvb-tabs" role="tablist" aria-label="About this home">
+          <button type="button" class="lvb-tab" role="tab" aria-selected="true" data-lvb-tab="overview">Overview</button>
+          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="included">What’s included</button>
+          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="location">Location</button>
+          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="reviews">Reviews</button>
+          <button type="button" class="lvb-tab" role="tab" aria-selected="false" data-lvb-tab="rules">Rules and policies</button>
+        </div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="overview">
+          ${aervaSpecialHereHtml(listing)}
+          ${buildWalkthroughTeaserHtml(listing)}
+          <h2 class="lv2-h">About this home</h2>
+          <p class="desc lv2-desc">${escapeMessageHtml(listing.description)}</p>
+        </div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="included" hidden>
+          <div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>
+          ${paidAmenitiesHtml}
+        </div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="location" hidden>
           ${(listing.latitude && listing.longitude) ? `
             <div class="listing-map-embed" id="listingMapEmbed"></div>
             <div style="margin-top:8px;">${mapLinkHtml}</div>
           ` : `<p style="font-size:13px; opacity:0.6;">No location set for this property yet.</p>`}
-          <details class="lv2-fold"><summary>What’s nearby</summary><div class="listing-nearby" data-nearby-for="${listing.id}"></div></details>
+          <div class="listing-nearby" data-nearby-for="${listing.id}"></div>
           ${aervaHostRecsHtml(listing)}
-        </section>
-        <section class="lv2-sec lv2-host">${aervaHostDetailsHtml(listing)}${buildAskHostHtml(listing)}</section>
-        ${paidAmenitiesHtml}
-        ${petPolicyHtml}
+        </div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="reviews" hidden>
+          <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
+        </div>
+        <div class="lvb-panel" role="tabpanel" data-lvb-panel="rules" hidden>
+          ${petPolicyHtml}
+          <div class="lv2-host">${aervaHostDetailsHtml(listing)}${buildAskHostHtml(listing)}</div>
+        </div>
       </div>
     `;
   }
@@ -25000,6 +25041,26 @@ function supFilesHtml(files){
 }
 
 
+// The stay page's tabs (layout B, owner 18 Dec 2026): one panel at a time.
+function aervaLvbShow(name){
+  var root = document.querySelector('.listing-modal-content.lvb'); if(!root) return false;
+  var found = false;
+  root.querySelectorAll('.lvb-tab').forEach(function(t){ var on = t.getAttribute('data-lvb-tab') === name; t.setAttribute('aria-selected', on ? 'true' : 'false'); if(on) found = true; });
+  if(!found) return false;
+  root.querySelectorAll('.lvb-panel').forEach(function(p){ p.hidden = p.getAttribute('data-lvb-panel') !== name; });
+  // The map is drawn at its real size once its tab is open.
+  if(name === 'location') setTimeout(function(){ window.dispatchEvent(new Event('resize')); }, 30);
+  return true;
+}
+document.addEventListener('click', function(e){
+  var t = e.target.closest && e.target.closest('.lvb-tab'); if(!t) return;
+  aervaLvbShow(t.getAttribute('data-lvb-tab'));
+});
+document.addEventListener('keydown', function(e){
+  var t = e.target.closest && e.target.closest('.lvb-tab'); if(!t || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  var all = [].slice.call(document.querySelectorAll('.lvb-tab')); var i = all.indexOf(t);
+  var n = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]; n.focus(); n.click();
+});
 // The score at the top of a stay page jumps to its reviews, further down
 // under the photos and description (owner, 7 Dec 2026: "where to read the
 // property reviews?").
@@ -25007,6 +25068,7 @@ function supFilesHtml(files){
   function go(el){
     var root = el.closest('.listing-modal-content, #listingModalBody, #listingFullView, body');
     var slot = root && root.querySelector('.listing-reviews');
+    if(slot && slot.closest('.lvb-panel') && aervaLvbShow('reviews')){ var tabs = document.querySelector('.lvb-tabs'); (tabs || slot).scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if(slot) slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   document.addEventListener('click', function(e){ var s = e.target.closest && e.target.closest('.ts-score'); if(s) go(s); });

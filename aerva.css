@@ -5961,3 +5961,44 @@ body.has-reserve-bar .arya-fab-panel{ bottom:calc(144px + env(safe-area-inset-bo
 .lv2-book #availabilityCalendar{ max-width:520px; }
 .lv2 .listing-map-embed{ height:320px !important; aspect-ratio:auto !important; }
 @media (max-width:640px){ .lv2 .listing-map-embed{ height:240px !important; } }
+
+/* ===== Stay page, layout B (owner, 18 Dec 2026: "LETS TRY B NOW"): booking
+   first, the rest in tabs ===== */
+.listing-modal-content.lvb{ max-width:1180px; }
+.lvb-top{ display:grid; grid-template-columns:minmax(0, 1.35fr) minmax(340px, 1fr); gap:32px; align-items:start; }
+.lvb .lv2-gallery{ margin-top:0; }
+.lvb .photo-gallery5{ height:min(380px, 34vw); }
+.lvb-sum{ margin:6px 0 0; font-size:15px; color:var(--ink-2, #5a5650); }
+.lvb .lvb-book{ margin:0; position:sticky; top:96px; max-height:calc(100vh - 116px); overflow:auto; }
+.lvb-tabs{ display:flex; gap:4px; margin:34px 0 0; border-bottom:1px solid #e6ddd0; overflow-x:auto; scrollbar-width:none; position:sticky; top:72px; background:#fff; z-index:5; }
+.lvb-tabs::-webkit-scrollbar{ display:none; }
+.lvb-tab{ flex:0 0 auto; background:none; border:0; border-bottom:2px solid transparent; padding:14px 14px 12px; font:500 15px 'Jost', sans-serif; color:var(--ink-2, #5a5650); cursor:pointer; }
+.lvb-tab[aria-selected="true"]{ color:var(--ink); border-bottom-color:var(--ink); }
+.lvb-tab:focus-visible{ outline:2px solid var(--gold-deep, #8a6c39); outline-offset:-2px; }
+.lvb-panel{ padding:22px 0 10px; max-width:820px; min-height:220px; }
+.lvb-panel[hidden]{ display:none; }
+.lvb-panel .special-here{ margin-top:0; }
+.lvb .listing-reviews{ margin-top:0; }
+@media (max-width:1000px){
+  .lvb-top{ grid-template-columns:1fr; gap:18px; }
+  .lvb .lvb-book{ position:static; max-height:none; overflow:visible; }
+  .lvb .photo-gallery5{ height:min(420px, 56vw); }
+}
+@media (max-width:640px){
+  .lvb .photo-gallery5{ height:62vw; }
+  .lvb-tabs{ top:60px; margin-top:24px; }
+  .lvb-tab{ padding:12px 10px 10px; font-size:14px; }
+}
+/* Key facts, impossible to miss (owner, 18 Dec 2026). */
+.key-facts{ margin:18px 0 0; padding:18px 18px 6px; border:1px solid #e3d3b5; border-radius:16px; background:#fbf6ec; }
+.key-facts-title{ margin:0 0 12px; font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:19px; color:var(--ink); }
+.key-facts-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; margin:0 0 12px; }
+.kf{ display:flex; gap:10px; align-items:flex-start; background:#fff; border:1px solid #eadfcc; border-radius:12px; padding:12px 12px; }
+.kf-wide{ grid-column:1 / -1; }
+.kf-ic{ flex:none; color:var(--gold-deep, #8a6c39); margin-top:1px; }
+.kf dt{ margin:0; font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:#7a6a4f; }
+.kf dd{ margin:3px 0 0; font-size:16px; font-weight:600; color:var(--ink); line-height:1.35; }
+.kf dd a{ color:inherit; }
+@media (max-width:640px){ .key-facts-grid{ grid-template-columns:1fr 1fr; } .key-facts{ padding:14px 12px 4px; } .kf{ padding:10px; } .kf dd{ font-size:15px; } }
+.lvb .lvb-book{ position:static; max-height:none; overflow:visible; }
+@media (max-width:640px){ .key-facts-title{ font-size:17px; line-height:1.3; } }
