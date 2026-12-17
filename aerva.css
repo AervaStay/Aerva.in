@@ -6002,3 +6002,63 @@ body.has-reserve-bar .arya-fab-panel{ bottom:calc(144px + env(safe-area-inset-bo
 @media (max-width:640px){ .key-facts-grid{ grid-template-columns:1fr 1fr; } .key-facts{ padding:14px 12px 4px; } .kf{ padding:10px; } .kf dd{ font-size:15px; } }
 .lvb .lvb-book{ position:static; max-height:none; overflow:visible; }
 @media (max-width:640px){ .key-facts-title{ font-size:17px; line-height:1.3; } }
+
+/* ===== Stay page, layout D (owner, 18 Dec 2026: "now show design D"):
+   summary card, quick chips, one booking row, everything else folded ===== */
+.lvd-chips{ display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 4px; }
+.lvd-chip{ display:inline-flex; align-items:center; padding:7px 13px; border-radius:999px; background:#f4eee4; color:var(--ink); font-size:14px; line-height:1.2; }
+.lvd-chip-ok{ background:#e7f1e3; color:#2f5c2a; }
+.lvd-book{ margin:18px 0 8px; padding:10px; border-radius:18px; box-shadow:0 6px 24px rgba(28,26,23,.08); }
+.lvd-row{ display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:0; align-items:stretch; }
+.lvd-field{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; background:none; border:0; border-right:1px solid #eee5d8; padding:10px 14px; text-align:left; cursor:pointer; border-radius:12px; font:inherit; }
+.lvd-field:hover{ background:#faf6ef; }
+.lvd-k{ font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:#7a6a4f; }
+.lvd-v{ font-size:15.5px; font-weight:600; color:var(--ink); white-space:nowrap; }
+.lvd-go{ display:flex; flex-direction:column; justify-content:center; align-items:center; gap:1px; min-width:170px; margin-left:8px; border-radius:12px !important; padding:8px 18px !important; }
+.lvd-go small{ font-size:12px; font-weight:400; opacity:.85; }
+.lvd-flow{ border-top:1px solid #eee5d8; margin-top:10px; padding:16px 10px 6px; }
+.lvd-flow[hidden]{ display:none; }
+.lvd .key-facts{ margin-top:18px; }
+.lvd-folds{ margin-top:18px; border-top:1px solid #efe8dd; }
+.lvd-fold{ border-bottom:1px solid #efe8dd; }
+.lvd-fold > summary{ list-style:none; cursor:pointer; padding:18px 4px; font-family:'Bodoni Moda', Georgia, serif; font-size:20px; color:var(--ink); display:flex; justify-content:space-between; align-items:center; }
+.lvd-fold > summary::-webkit-details-marker{ display:none; }
+.lvd-fold > summary::after{ content:'+'; font-family:'Jost', sans-serif; font-size:24px; color:var(--gold-deep, #8a6c39); }
+.lvd-fold[open] > summary::after{ content:'−'; }
+.lvd-fold-body{ padding:0 4px 20px; }
+.lvd-fold-body .lv2-h{ display:none; }
+.lvd .lv2-book .price, .lvd .lv2-book .price-allin{ display:none; }
+@media (max-width:640px){
+  .lvd-row{ grid-template-columns:1fr 1fr; gap:6px; }
+  .lvd-field{ border:1px solid #eee5d8; }
+  .lvd-field[data-lvd-open="guests"]{ grid-column:1 / -1; }
+  .lvd-go{ grid-column:1 / -1; margin-left:0; min-height:52px; }
+  .lvd-chip{ font-size:13px; padding:6px 11px; }
+  .lvd-fold > summary{ font-size:18px; padding:16px 2px; }
+}
+@media (max-width:640px){ .key-facts-grid .kf dd{ font-size:14.5px; } .kf{ gap:8px; } .kf dt{ font-size:10.5px; letter-spacing:.06em; } }
+
+/* ===== Stay page, layout E (owner, 18 Dec 2026: "try E"): a booking bar
+   pinned to the top ===== */
+.lve-bar{ position:sticky; top:74px; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:16px;
+  margin:0 -12px 16px; padding:10px 12px; background:rgba(255,255,255,.97); border:1px solid #eee5d8; border-radius:16px; box-shadow:0 8px 24px rgba(28,26,23,.08); }
+.lve-id{ display:flex; flex-direction:column; min-width:0; }
+.lve-id strong{ font-family:'Bodoni Moda', Georgia, serif; font-weight:500; font-size:19px; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lve-id span{ font-size:13px; color:var(--ink-2, #5a5650); }
+.lve-bar .lvd-row{ grid-template-columns:auto auto auto auto; }
+.lve-bar .lvd-field{ padding:6px 14px; }
+.lve-bar .lvd-v{ font-size:14.5px; }
+.lve-bar .lvd-go{ min-width:140px; min-height:48px; }
+.lve-bar .lvd-go small:empty{ display:none; }
+.lve-book:has(> .lvd-flow[hidden]){ display:none; }
+.lve-book{ margin-top:18px; }
+.lve .lvd-flow{ border-top:0; margin-top:0; padding-top:6px; }
+@media (max-width:900px){
+  .lve-bar{ top:118px; margin:0 0 14px; padding:8px 10px; border-radius:14px; }
+  .lve-bar .lvd-field{ display:none; }
+  .lve-id strong{ font-size:16px; }
+  .lve-bar .lvd-go{ min-width:0; padding:6px 16px !important; min-height:44px; }
+}
+.lve #availabilityCalendar, .lve .guest-row, .lve #listingBookingAction, .lve .book-step{ scroll-margin-top:190px; }
+.lve .special-here{ margin-bottom:16px; }
+@media (max-width:900px){ .lve #availabilityCalendar, .lve .guest-row, .lve #listingBookingAction, .lve .book-step{ scroll-margin-top:220px; } }
