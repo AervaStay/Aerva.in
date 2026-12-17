@@ -15269,6 +15269,21 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // carousel. A 5th+ photo doesn't get hidden — the 4th tile shows a
   // "+N photos" overlay, and any tile click opens the lightbox below
   // with every photo, starting at whichever one was clicked.
+  // The stay page's gallery (owner, 18 Dec 2026: "a very clean page and
+  // first focus of user would be to book it"): one large photo and up to
+  // four beside it, "+N photos" on the last; any tile opens the lightbox.
+  function buildPhotoGalleryHtml(photos, altText, listingId){
+    if(!photos.length) return '';
+    if(photos.length < 3) return buildPhotoCollageHtml(photos, altText, listingId);
+    const shown = photos.slice(0, 5);
+    const remaining = photos.length - shown.length;
+    const tiles = shown.map((url, i) => {
+      const last = i === shown.length - 1;
+      const overlay = last ? `<div class="pg5-all">${remaining > 0 ? `Show all ${photos.length} photos` : 'Show photos'}</div>` : '';
+      return `<div class="photo-collage-tile pg5-t${i}" data-lightbox-index="${i}"><img ${aervaImgAttrs(url, i === 0 ? 1080 : 640)} alt="${escapeMessageHtml(altText)}" ${i === 0 ? 'fetchpriority="high"' : 'loading="lazy"'}>${overlay}</div>`;
+    }).join('');
+    return `<div class="photo-gallery5 pg5-n${shown.length}" data-lightbox-photos data-listing-id="${listingId}">${tiles}</div>`;
+  }
   function buildPhotoCollageHtml(photos, altText, listingId){
     if(!photos.length) return '';
     if(photos.length === 1){
@@ -15832,6 +15847,7 @@ function aervaAmenityGridHtml(list, opts = {}){
       allPhotos = [listing.cover_photo_url, ...allPhotos.filter(url => url !== listing.cover_photo_url)];
     }
     const photosHtml = buildPhotoCollageHtml(allPhotos, listing.property_name, listing.id);
+    const lv2Photos = allPhotos;
 
     const amenitiesList = Array.isArray(listing.amenities) ? listing.amenities : [];
     const servicesList = Array.isArray(listing.services) ? listing.services : [];
@@ -15981,22 +15997,26 @@ function aervaAmenityGridHtml(list, opts = {}){
     const offerLine = formatOffer(listing);
     const promoOfferLine = formatPromotionOffer(listing);
 
+    // THE STAY PAGE (owner, 18 Dec 2026: "I want a very clean page and first
+    // focus of user would be to book it without distracting it" — "i will
+    // go with c"): one calm column — the photos, the name, the key facts,
+    // then the booking steps — and a bar fixed at the bottom of the screen
+    // with the price and the way to book, on every screen size. The rest
+    // (what's included, about, reviews, location, the host, extras) follows,
+    // with what's nearby folded.
+    const firmPolicy = String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm';
+    const lv2Offer = promoOfferLine || offerLine || formatPromotionHint(listing) || '';
     return `
-      <div class="listing-modal-content">
+      <div class="listing-modal-content lv2">
+        <div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>
         ${listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) })}
         ${listingFactsHtml(listing)}
         ${aervaSpecialHereHtml(listing)}
-        <div class="listing-three-col">
-          <div class="listing-col-booking" data-refund="${String(listing.cancellation_policy || 'flexible').toLowerCase() === 'firm' ? 'Firm refunds' : 'Flexible refunds'}">
+        <section class="listing-col-booking lv2-book" id="lv2Book" data-refund="${firmPolicy ? 'Firm refunds' : 'Flexible refunds'}">
             <div class="price">${priceLine}</div>
             ${listing.nightly_rate ? '<div class="price-allin">No extra fees · GST extra</div>' : ''}
+            ${lv2Offer ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${lv2Offer}</div>` : ''}
             ${listing.nightly_rate ? `<div class="fair-price" data-fair-price="${Number(listing.id)}" hidden></div>` : ''}
-            ${offerLine ? `<div class="offer" style="margin-top:4px;">${offerLine}</div>` : ''}
-            ${promoOfferLine ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${promoOfferLine}</div>` : ''}
-            ${formatPromotionHint(listing) ? `<div class="offer" style="margin-top:4px; color:#2f5c2a;">${formatPromotionHint(listing)}</div>` : ''}
-            ${listing.free_cancel_offered === true ? '<p class="fc-available" data-free-cancel-line>Free cancellation available at checkout</p>' : ''}
-            ${listingTrustHtml(listing)}
-            ${aervaHostDetailsHtml(listing)}
             ${aervaLayoutPickerHtml(listing)}${bookStep(1, 'Choose your dates')}
             <div id="availabilityCalendar" data-listing-id="${listing.id}">
               <p style="font-size:13px; opacity:0.6;">Loading availability…</p>
@@ -16089,27 +16109,21 @@ function aervaAmenityGridHtml(list, opts = {}){
               <p id="listingBookError" class="offer" style="display:none; color:#a3402f; margin-top:10px;"></p>
               <p id="listingBookConfirm" style="display:none; color:#3a7d44; font-size:13.5px; margin-top:10px; line-height:1.6;"></p>
             </div>
-            ${buildAskHostHtml(listing)}
-          </div>
-          <div class="listing-col-photos">
-            <div class="listing-modal-section-title" style="margin-top:16px;">Photos</div>
-            ${photosHtml}
-            ${buildWalkthroughTeaserHtml(listing)}
-            ${/* What's included first, then the description (owner, 24 Nov 2026). */''}
-            <div class="listing-included">${amenitiesHtml}${deliveryHtml}</div>
-            <p class="desc" style="margin-top:16px;">${escapeMessageHtml(listing.description)}</p>
-            <div class="listing-reviews" data-reviews-for="${listing.id}"></div>
-          </div>
-          <div class="listing-col-map">
-            <div class="listing-modal-section-title" style="margin-top:16px;">Location &amp; nearby</div>
-            ${(listing.latitude && listing.longitude) ? `
-              <div class="listing-map-embed" id="listingMapEmbed"></div>
-              <div style="margin-top:8px;">${mapLinkHtml}</div>
-            ` : `<p style="font-size:13px; opacity:0.6;">No location set for this property yet.</p>`}
-              <div class="listing-nearby" data-nearby-for="${listing.id}"></div>
-              ${aervaHostRecsHtml(listing)}
-          </div>
-        </div>
+            <p class="lv2-trust">${firmPolicy ? 'Full refund 30+ days before check-in (Firm)' : 'Full refund 30+ days before check-in (Flexible)'}${listing.free_cancel_offered === true ? ' · <span data-free-cancel-line>Free cancellation available at checkout</span>' : ''} · Secure payment by UPI, card or net banking</p>
+        </section>
+        ${buildWalkthroughTeaserHtml(listing)}
+        <section class="lv2-sec"><div class="listing-included">${amenitiesHtml}${deliveryHtml}</div></section>
+        <section class="lv2-sec"><h2 class="lv2-h">About this home</h2><p class="desc lv2-desc">${escapeMessageHtml(listing.description)}</p></section>
+        <div class="listing-reviews lv2-sec" data-reviews-for="${listing.id}"></div>
+        <section class="lv2-sec"><h2 class="lv2-h">Where you’ll be</h2>
+          ${(listing.latitude && listing.longitude) ? `
+            <div class="listing-map-embed" id="listingMapEmbed"></div>
+            <div style="margin-top:8px;">${mapLinkHtml}</div>
+          ` : `<p style="font-size:13px; opacity:0.6;">No location set for this property yet.</p>`}
+          <details class="lv2-fold"><summary>What’s nearby</summary><div class="listing-nearby" data-nearby-for="${listing.id}"></div></details>
+          ${aervaHostRecsHtml(listing)}
+        </section>
+        <section class="lv2-sec lv2-host">${aervaHostDetailsHtml(listing)}${buildAskHostHtml(listing)}</section>
         ${paidAmenitiesHtml}
         ${petPolicyHtml}
       </div>
@@ -24916,7 +24930,8 @@ function aervaOpenGiftForm(b, opts){
     return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'radio';
   }
   function sync(){
-    var col = window.innerWidth <= 900 ? bookingColumn() : null;
+    // Phones; and every screen on the one-column stay page (owner, 18 Dec 2026, layout C).
+    var col = (window.innerWidth <= 900 || document.querySelector('.listing-modal-content.lv2')) ? bookingColumn() : null;
     var show = false, priceText = '', subText = '', label = 'Check dates', ready = false;
     if(col && !otherWindowOpen() && !typing()){
       var r = col.getBoundingClientRect();
