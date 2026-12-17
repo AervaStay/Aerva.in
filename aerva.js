@@ -16162,7 +16162,11 @@ function aervaAmenityGridHtml(list, opts = {}){
       const head = f.slice(0, iCal);
       const iStep1 = head.lastIndexOf('<div class="book-step');
       const g = f.slice(iG, iRest);
-      return { price: iStep1 > 0 ? head.slice(0, iStep1) : head, cal: f.slice(iCal, f.lastIndexOf('<div class="book-step', iG) > iCal ? f.lastIndexOf('<div class="book-step', iG) : iG), guests: g, rest: f.slice(iRest) };
+      let cal = f.slice(iCal, f.lastIndexOf('<div class="book-step', iG) > iCal ? f.lastIndexOf('<div class="book-step', iG) : iG);
+      // The "up to N guests" note belongs with the guests.
+      const capM = cal.match(/<div id="lgCapacityNote"[^>]*><\/div>/);
+      if(capM) cal = cal.replace(capM[0], '');
+      return { price: iStep1 > 0 ? head.slice(0, iStep1) : head, cal, guests: g + (capM ? capM[0] : ''), rest: f.slice(iRest) };
     })();
     const lvGallery = `<div class="lv2-gallery">${buildPhotoGalleryHtml(lv2Photos, listing.property_name, listing.id) || photosHtml}</div>`;
     const lvStanding = listingStandingHtml(listing, { type: 'stay', subtitle: aervaTypeLabel(listing) });
@@ -16708,6 +16712,10 @@ function aervaAmenityGridHtml(list, opts = {}){
   // so what shows here is what checkout charges.
   async function renderAvailabilityCalendar(listing){
     const container = document.getElementById('availabilityCalendar');
+    // Where this home's booking steps are: the whole booking box. In layout D
+    // the guests sit in their own pop-up, apart from the calendar (owner,
+    // 18 Dec 2026: "unable to add more than 1"), so not just the calendar's parent.
+    const lgScope = (container && (container.closest('.listing-col-booking') || container.parentElement)) || document;
     if(!container) return;
     const listingId = listing.id;
 
@@ -16927,9 +16935,9 @@ function aervaAmenityGridHtml(list, opts = {}){
     const petTypeOptions = (Array.isArray(listing.allowed_pet_types) && listing.allowed_pet_types.length)
       ? listing.allowed_pet_types : ['Dog', 'Cat'];
     const MAX_SERVICE_ANIMALS = 5;
-    const petListEl = container.parentElement.querySelector('#lgPetList');
-    const petNoteEl = container.parentElement.querySelector('#lgPetNote');
-    const petErrorEl = container.parentElement.querySelector('#lgPetTypesError');
+    const petListEl = lgScope.querySelector('#lgPetList');
+    const petNoteEl = lgScope.querySelector('#lgPetNote');
+    const petErrorEl = lgScope.querySelector('#lgPetTypesError');
     let animals = renderAvailabilityCalendar._lgAnimals[listingId]
       || Array.from({ length: lgCounts.pets || 0 }, () => ({ type: petTypeOptions[0], service: false, litter: 0 }));
     renderAvailabilityCalendar._lgAnimals[listingId] = animals;
@@ -17024,7 +17032,7 @@ function aervaAmenityGridHtml(list, opts = {}){
     // max_guests is free text ("3–4", "9+"): the largest number in it is
     // the limit, as the server reads it (parseMaxGuests in api/_pricing.js).
     const listingMaxGuests = (listing.property_type !== 'Resort') ? aervaParseMaxGuests(listing.max_guests) : null;
-    container.parentElement.querySelectorAll('.guest-step-btn[data-lg-type]').forEach(btn => {
+    lgScope.querySelectorAll('.guest-step-btn[data-lg-type]').forEach(btn => {
       btn.addEventListener('click', () => {
         const type = btn.dataset.lgType;
         const delta = btn.dataset.lgAction === 'inc' ? 1 : -1;
@@ -17045,7 +17053,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         if(delta > 0 && (type === 'adults' || type === 'children') && capNow > 0){
           const otherType = type === 'adults' ? 'children' : 'adults';
           if(next + lgCounts[otherType] > capNow){
-            const capNoteEl = container.parentElement.querySelector('#lgCapacityNote');
+            const capNoteEl = lgScope.querySelector('#lgCapacityNote');
             if(capNoteEl){
               capNoteEl.textContent = aervaLayoutOf(listing)
                 ? `${aervaLayoutOf(listing).label} sleeps up to ${capNow} guests. For more guests, choose a larger layout above.`
@@ -17059,7 +17067,7 @@ function aervaAmenityGridHtml(list, opts = {}){
         // Any successful change clears a previously-shown capacity
         // warning — otherwise decrementing back down to a valid count
         // would leave the message stuck on screen looking unresolved.
-        const capNoteEl = container.parentElement.querySelector('#lgCapacityNote');
+        const capNoteEl = lgScope.querySelector('#lgCapacityNote');
         if(capNoteEl) capNoteEl.style.display = 'none';
         const countEl = document.getElementById('lgCount' + type.charAt(0).toUpperCase() + type.slice(1));
         if(countEl) countEl.textContent = next;
