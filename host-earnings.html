@@ -833,7 +833,9 @@
         : b.deposit_status === 'held' ? 'Deposit held'
         : (Array.isArray(b.pet_types) && b.pet_types.length) ? '🐾 Bringing pets'
         : '';
-      const myPayout = (Number(b.payout_amount) || 0) - (Number(b.cohost_share) || 0);
+      // GST on Aerva's commission (18% from 18 Dec 2026) comes off the payout too.
+      const commGst = Number(b.commission_gst) || 0;
+      const myPayout = (Number(b.payout_amount) || 0) - (Number(b.cohost_share) || 0);   // payout_amount: after GST on commission (server)
       // What the host truly won't get (server: not_earned). A guest who
       // cancelled under the policy may still leave the host a payout.
       const notEarned = b.not_earned != null ? Number(b.not_earned) || 0 : myPayout;
@@ -896,7 +898,7 @@
                 paid goes to the government, so it is shown under the price,
                 not in it. */''}
           <td data-label="Booking price" class="num">${fmt((Number(b.subtotal) || 0) + freeCancelFee)}${freeCancelFee > 0 ? `<small style="display:block; opacity:0.6;">incl. ${fmt(freeCancelFee)} free cancellation</small>` : ''}${(Number(b.gst) || 0) + (Number(b.free_cancel_gst) || 0) > 0 ? `<small style="display:block; opacity:0.6;">guest also paid ${fmt((Number(b.gst) || 0) + (Number(b.free_cancel_gst) || 0))} GST, paid to the government</small>` : ''}</td>
-          <td data-label="Commission" class="num">− ${fmt(Number(b.commission_amount) || 0)}${Number.isFinite(commissionRate) && b.commission_rate !== null && b.commission_rate !== '' ? `<small style="display:block; opacity:0.5;">${commissionRate}%</small>` : ''}</td>
+          <td data-label="Commission" class="num">− ${fmt((Number(b.commission_amount) || 0) + commGst)}${Number.isFinite(commissionRate) && b.commission_rate !== null && b.commission_rate !== '' ? `<small style="display:block; opacity:0.5;">${commissionRate}%${commGst > 0 ? ` + ${fmt(commGst)} GST` : ''}</small>` : ''}</td>
           <td data-label="Your payout" class="num payout-value">${fmt(myPayout)}${b.after_cohost ? '<small style="display:block; opacity:0.6; font-weight:400;">after your co-host’s share</small>' : ''}${payoutTdsHtml(b, myPayout)}</td>
           `}
           <td data-label="Payout">${payoutStatusHtml(b)}</td>
@@ -913,7 +915,7 @@
     // The point of a table: the bottom line, without a calculator.
     const t = bookings.reduce((a, b) => ({
       paid:   a.paid   + (Number(b.subtotal) || 0) + (Number(b.gst) || 0) + (Number(b.free_cancel_fee) || 0) + (Number(b.free_cancel_gst) || 0),
-      comm:   a.comm   + (Number(b.commission_amount) || 0),
+      comm:   a.comm   + (Number(b.commission_amount) || 0) + (Number(b.commission_gst) || 0),
       cohost: a.cohost + (Number(b.cohost_share) || 0),
       payout: a.payout + (Number(b.payout_amount) || 0) - (Number(b.cohost_share) || 0),
       lost:   a.lost   + (b.not_earned != null ? (Number(b.not_earned) || 0) : (Number(b.payout_amount) || 0) - (Number(b.cohost_share) || 0)),

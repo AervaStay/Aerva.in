@@ -63,7 +63,7 @@ function diff(a, b) {
 }
 
 async function bookingsBetween(sql, listingId, from, to) {
-  const r = (await sql`SELECT count(*)::int AS n, COALESCE(sum(nights), 0)::int AS nights, COALESCE(sum(payout_amount), 0)::numeric AS pay
+  const r = (await sql`SELECT count(*)::int AS n, COALESCE(sum(nights), 0)::int AS nights, COALESCE(sum(payout_amount - round(commission_amount * COALESCE((to_jsonb(orders)->>'commission_gst_rate')::numeric, 0) / 100, 2)), 0)::numeric AS pay
                        FROM orders WHERE listing_id = ${listingId} AND status IN ('paid', 'completed')
                          AND created_at >= ${from} AND created_at < ${to}`)[0] || {};
   return { bookings: Number(r.n) || 0, nights: Number(r.nights) || 0, earnings: Math.round(Number(r.pay) || 0) };

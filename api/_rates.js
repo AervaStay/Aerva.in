@@ -114,10 +114,45 @@ async function rateAt(sql, audience, type, at = new Date()) {
   const r = rowAt(rows, audience, type, at);
   return r ? Number(r.rate) : DEFAULTS[audience];
 }
-// Both rates for a listing at a moment: { host, guest, type }.
+// GST ON AERVA'S OWN FEES (owner, 18 Dec 2026: "lets go with 1300 model").
+// 18% is added on top of the guest service fee (the guest pays it), and 18%
+// on Aerva's commission is deducted from the host's payout, as MakeMyTrip
+// does. For bookings made from AERVA_FEE_GST_FROM (India time); earlier
+// bookings, and any change to them, keep no GST on the fees. Each booking
+// keeps the rates it was made with (orders.fee_gst_rate,
+// orders.commission_gst_rate); orders.guest_service_fee is what the guest
+// paid for the fee, GST included — splitFee() takes it apart.
+const FEE_GST_RATE = Math.max(0, Math.min(28, Number(process.env.AERVA_FEE_GST_RATE || 18) || 0));
+const FEE_GST_FROM = String(process.env.AERVA_FEE_GST_FROM || '2026-12-18');
+function feeGstRateAt(at = new Date()) {
+  const t = new Date(at).getTime();
+  return Number.isFinite(t) && t >= istMidnight(FEE_GST_FROM).getTime() ? FEE_GST_RATE : 0;
+}
+// A fee paid with its GST in it → { base, gst } (whole rupees when the fee is).
+function splitFee(feeWithGst, rate) {
+  const f = Math.round((Number(feeWithGst) || 0) * 100) / 100, r = Number(rate) || 0;
+  if (!(f > 0) || !(r > 0)) return { base: Math.max(0, f), gst: 0 };
+  const base = Number.isInteger(f) ? Math.round(f * 100 / (100 + r)) : Math.round(f * 10000 / (100 + r)) / 100;
+  return { base, gst: Math.round((f - base) * 100) / 100 };
+}
+// GST on a commission amount at a rate (to the paisa).
+const commissionGst = (commission, rate) => Math.round((Number(commission) || 0) * (Number(rate) || 0)) / 100;
+// A booking moved or split into new rows (_booking-transfers.js, the
+// check-in promise) keeps the GST rates on fees it was made with.
+async function copyFeeGstRates(sql, fromId, toIds) {
+  const ids = (toIds || []).map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== Number(fromId));
+  if (!ids.length) return;
+  try {
+    await sql`UPDATE orders n SET fee_gst_rate = COALESCE(o.fee_gst_rate, 0), commission_gst_rate = COALESCE(o.commission_gst_rate, 0)
+              FROM orders o WHERE o.id = ${Number(fromId)} AND n.id = ANY(${ids})`;
+  } catch (e) { /* before the database update 2026-12-18-02 */ }
+}
+
+// Both rates for a listing at a moment: { host, guest, type, feeGst, commissionGst }.
 async function ratesFor(sql, listing, at = new Date()) {
   const type = rateType(listing);
-  return { type, host: await rateAt(sql, 'host', type, at), guest: await rateAt(sql, 'guest', type, at) };
+  const g = feeGstRateAt(at);
+  return { type, host: await rateAt(sql, 'host', type, at), guest: await rateAt(sql, 'guest', type, at), feeGst: g, commissionGst: g };
 }
 // The rates in force now for every type: { host: { type: rate }, guest: {...} }.
 async function currentRates(sql) {
@@ -343,5 +378,5 @@ async function rateHistory(sql) {
   return out.reverse();
 }
 
-module.exports = { IS_PROD_RATES, hostRules, DEFAULTS, PROPERTY_TYPES, MIN_HOST_DAYS, NOTICE_DAYS, TZ_DAYS, rateType, rateAt, ratesFor, currentRates, loadRates, rowAt, validRow,
+module.exports = { copyFeeGstRates, FEE_GST_RATE, FEE_GST_FROM, feeGstRateAt, splitFee, commissionGst, IS_PROD_RATES, hostRules, DEFAULTS, PROPERTY_TYPES, MIN_HOST_DAYS, NOTICE_DAYS, TZ_DAYS, rateType, rateAt, ratesFor, currentRates, loadRates, rowAt, validRow,
   scheduleRate, cancelRate, runRateNotices, pendingNotices, rateHistory, earliestHostDate, istToday, clearCache };

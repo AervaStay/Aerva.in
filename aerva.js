@@ -271,6 +271,10 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
   // side instead. Must match GUEST_SERVICE_FEE_RATE in create-order.js
   // exactly, since that's what actually determines the real charge.
   const GUEST_SERVICE_FEE_RATE = 5;
+  // GST on Aerva's guest service fee (owner, 18 Dec 2026), added on top and
+  // shown inside the GST line — display only; api/_rates.js decides it.
+  const FEE_GST_RATE = 18;
+  const feeGstOf = (fee) => Math.round((Number(fee) || 0) * FEE_GST_RATE / 100);
   // The rate in force for a listing's property type, sent with each listing
   // (get-listings.js, from Admin → Commission settings); 5% if missing.
   const guestFeeRateOf = (l) => {
@@ -17111,14 +17115,18 @@ function aervaAmenityGridHtml(list, opts = {}){
     // GST along with other even if it is 0") — the same as the guest
     // service fee line below it. A missing line reads as a charge the
     // guest has not been told about; a ₹0 line says what it is.
+    const feeGstShown = feeGstOf(guestServiceFee) + feeGstOf(experienceFee);
     const gstShown = stayTax.gst + experienceGst;
-    const gstLabel = experienceGst > 0 && stayTax.rate !== GST_EXPERIENCE_RATE ? 'GST' : `GST (${stayTax.rate}%)`;
+    const gstBase = experienceGst > 0 && stayTax.rate !== GST_EXPERIENCE_RATE ? 'GST' : `GST (${stayTax.rate}%)`;
+    const gstLabel = feeGstShown > 0 ? gstBase.replace(/^GST/, 'GST on the stay') : gstBase;
     rows.push(`<div class="sum-row"><span>${gstLabel}</span><span>${fmtGuest(gstShown)}</span></div>`);
+    // GST on Aerva's service fee, on its own line (owner, 18 Dec 2026).
+    if(feeGstShown > 0) rows.push(`<div class="sum-row"><span>GST on the service fee (${FEE_GST_RATE}%)</span><span>${fmtGuest(feeGstShown)}</span></div>`);
     if(listing.security_deposit && Number(listing.security_deposit) > 0){
       rows.push(`<div class="sum-row" style="opacity:0.7;"><span>Refundable deposit (covers damage and extra cleaning; refunded after check-out unless damage is reported within 24 hours)</span><span>${fmtGuest(Number(listing.security_deposit))}</span></div>`);
     }
 
-    const grandTotalInr = total + stayTax.gst + (listing.security_deposit ? Number(listing.security_deposit) : 0) + experienceTotal + experienceGst + experienceFee;
+    const grandTotalInr = total + stayTax.gst + (listing.security_deposit ? Number(listing.security_deposit) : 0) + experienceTotal + experienceGst + experienceFee + feeGstShown;
     // The phone's bottom bar shows this total once dates are chosen (owner, 7 Dec 2026).
     {
       const dm = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
@@ -18539,6 +18547,10 @@ function aervaAmenityGridHtml(list, opts = {}){
     // ---- Price details (adds up to what was charged) ----
     const subtotal = num(b.subtotal), gst = num(b.gst), fee = num(b.guest_service_fee), deposit = num(b.deposit_amount);
     const transferFee = Math.min(fee, num(b.transfer_fee)); // inside guest_service_fee on a transferred part
+    // GST on the service fee (orders.fee_gst_rate, 18% from 18 Dec 2026) sits
+    // inside guest_service_fee; it is shown in the GST row, as at checkout.
+    const feeGstRate = Number(b.fee_gst_rate) || 0;
+    const feeGst = feeGstRate > 0 ? fee - Math.round(fee * 100 / (100 + feeGstRate)) : 0;
     const coupon = num(b.coupon_discount), discount = num(b.discount_amount);
     const freeCancel = num(b.free_cancel_fee), freeCancelGst = num(b.free_cancel_gst);
     const paid = Math.max(0, (num(b.total) || subtotal + gst + fee + deposit + freeCancel + freeCancelGst) - coupon);
@@ -18548,9 +18560,10 @@ function aervaAmenityGridHtml(list, opts = {}){
       [`${isExp ? 'Experience' : 'Stay'} · ${unit}`, inr(subtotal + discount)],
       discount ? ['Offer applied', '−' + inr(discount)] : null,
       freeCancel ? [`Free cancellation${b.free_cancel_until_label ? ` <em>(full refund until ${esc(b.free_cancel_until_label)})</em>` : ''}`, inr(freeCancel)] : null,
-      fee - transferFee ? ['Guest service fee', inr(fee - transferFee)] : null,
+      fee - transferFee - feeGst ? ['Guest service fee', inr(fee - transferFee - feeGst)] : null,
       transferFee ? ['Aerva transfer fee', inr(transferFee)] : null,
-      gst + freeCancelGst ? ['GST', inr(gst + freeCancelGst)] : null,
+      gst + freeCancelGst ? [feeGst ? 'GST on the stay' : 'GST', inr(gst + freeCancelGst)] : null,
+      feeGst ? [`GST on the service fee (${feeGstRate}%)`, inr(feeGst)] : null,
       deposit ? [`Refundable security deposit${depositWord ? ` <em>(${esc(depositWord)})</em>` : ''}`, inr(deposit)] : null,
       coupon ? ['Aerva coupon', '−' + inr(coupon)] : null
     ].filter(Boolean);
@@ -22196,8 +22209,10 @@ function aervaShowBookingSuccess(summary, codes, opts){
     if(c.stay) parts.push(billRow('Stay', c.stay + (Number(c.discount) || 0)));
     if(c.discount) parts.push(billRow('Offer applied', -c.discount));
     if(c.freeCancel) parts.push(billRow('Free cancellation', c.freeCancel));
-    parts.push(billRow('GST', c.gst || 0));
+    // GST on the stay and on the service fee, each on its own line (owner, 18 Dec 2026).
+    parts.push(billRow(Number(c.feeGst) > 0 ? 'GST on the stay' : 'GST', c.gst || 0));
     parts.push(billRow('Guest service fee', c.fee || 0));
+    if(Number(c.feeGst) > 0) parts.push(billRow('GST on the service fee (18%)', c.feeGst));
     if(c.deposit) parts.push(billRow('Refundable deposit', c.deposit));
     if(c.coupon) parts.push(billRow('Coupon', -c.coupon));
     if(c.credit) parts.push(billRow('Aerva credit', -c.credit));
@@ -23059,7 +23074,7 @@ async function openChangeBooking(orderId, listingName, chose){
   body.innerHTML = `
     ${bookStep(1, isStay ? 'New dates' : 'New date')}
     ${o.kind === 'pair' ? '<p class="step-help">This experience includes a stay. Both move together.</p>' : ''}
-    ${o.started ? `<p class="step-help">${isStay ? `Your stay has started (from 12 AM on the check-in date), so check-in stays ${esc(new Date(o.current.arrival + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }))}. You can bring check-out forward: the check-in night stays part of your stay. <strong>Leaving early: no refund is made for the nights you do not stay.</strong>` : 'This has already started, so the date cannot move. You can change the number of guests.'}${o.windowEndsLabel ? ` Changes during a stay can be asked for until ${esc(o.windowEndsLabel)} (the property’s time).` : ''}</p>` : ''}
+    ${o.started ? `<p class="step-help">${isStay ? `Your stay has started (from 12 AM on the check-in date), so check-in stays ${esc(new Date(o.current.arrival + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }))}. You can bring check-out forward: the check-in night stays part of your stay. <strong>Leaving early: the nights you do not stay come back as Aerva credit under this booking’s refund policy (nothing for the next 24 hours).</strong>` : 'This has already started, so the date cannot move. You can change the number of guests.'}${o.windowEndsLabel ? ` Changes during a stay can be asked for until ${esc(o.windowEndsLabel)} (the property’s time).` : ''}</p>` : ''}
     ${isStay && !o.started && o.listingId ? '<div id="chCal" class="ch-cal"><p class="payout-muted">Loading availability…</p></div>' : ''}
     <label class="payout-label" for="chIn">${isStay ? 'Check-in' : 'Date'}</label>
     <input id="chIn" type="date" value="${esc(o.current.arrival)}" min="${esc(o.today)}" ${o.started ? 'disabled' : ''} style="${field}">
@@ -23110,9 +23125,15 @@ async function openChangeBooking(orderId, listingName, chose){
     if(!ok){ msg.textContent = d.error || 'Could not price this change.'; return; }
     const line = (l, v) => `<div class="payout-line"><span>${esc(l)}</span><span>${v}</span></div>`;
     const kept = Math.max(0, Number(d.couponNotReturned) || 0);
-    const diffText = d.difference > 0 ? `You pay ${inr(d.difference)} more` : d.difference < 0 ? (-d.difference - kept > 0 ? `You get back ${inr(-d.difference - kept)}` : 'No refund is due') : d.leavingEarly ? 'No refund is due' : 'The total stays the same';
-    // Leaving early (owner, 10 Nov 2026 01:28): said before the guest confirms.
-    const early = d.leavingEarly ? `<p class="step-help" id="chLeavingEarly" style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; margin:10px 0;"><strong>${esc(d.leavingEarly.message || 'Leaving early: no refund is made for the nights you do not stay.')}</strong> The remaining nights are released, and the amount for them (${inr(d.leavingEarly.notRefunded)}) is neither refunded nor held as credit.</p>` : '';
+    const diffText = d.difference > 0 ? `You pay ${inr(d.difference)} more` : d.difference < 0 ? (-d.difference - kept > 0 ? `You get back ${inr(-d.difference - kept)}` : 'No refund is due') : d.leavingEarly ? (Number(d.leavingEarly.credit) > 0 ? `${inr(d.leavingEarly.credit)} back as Aerva credit` : 'Nothing comes back for the nights not stayed') : 'The total stays the same';
+    // Leaving early (owner, 18 Dec 2026): the nights not stayed come back as
+    // Aerva credit under the refund policy, night by night — said before the guest confirms.
+    const earlyNights = d.leavingEarly && Array.isArray(d.leavingEarly.nights) ? d.leavingEarly.nights : [];
+    const nightDay = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const early = d.leavingEarly ? `<div class="step-help" id="chLeavingEarly" style="background:#fff4e5; border:1px solid #e8c48a; border-radius:8px; padding:10px 12px; margin:10px 0;">
+        <p style="margin:0 0 6px;"><strong>Leaving early.</strong> The nights you will not stay are released. Under this booking’s ${d.leavingEarly.policy === 'firm' ? 'Firm' : 'Flexible'} refund policy, each one is treated as cancelled now:</p>
+        ${earlyNights.length ? `<ul style="margin:0 0 6px; padding-left:18px;">${earlyNights.map(n => `<li>Night of ${esc(nightDay(n.date))}: ${n.pct > 0 ? n.pct + '% back as Aerva credit' : 'nothing back (too close to the date)'}</li>`).join('')}</ul>` : ''}
+        <p style="margin:0;">${Number(d.leavingEarly.credit) > 0 ? `<strong>${inr(d.leavingEarly.credit)}</strong> comes back to you as Aerva credit, to use on another booking or to have refunded to your payment at any time from My Bookings.` : 'Nothing comes back for these nights.'} Aerva’s service fee is not refunded.</p></div>` : '';
     out.innerHTML = `${bookStep(o.limits.amenities.length ? 4 : 3, 'Check the new total')}
       <p class="step-help">${d.summary ? d.summary.split('; ').map(esc).join('<br>') : 'Nothing has changed yet.'}</p>
       ${d.lines.map(l => line(l.label, inr(l.amount))).join('')}
@@ -23125,7 +23146,7 @@ async function openChangeBooking(orderId, listingName, chose){
       ${d.summary ? '<button type="button" class="btn solid" id="chSend" style="width:100%; margin-top:10px;">Send change request to host</button>' : ''}`;
     const send = out.querySelector('#chSend');
     if(send) send.addEventListener('click', async () => {
-      if(d.leavingEarly && !confirm('Leaving early: no refund is made for the nights you do not stay. Do you want to send this request?')) return;
+      if(d.leavingEarly && !confirm(Number(d.leavingEarly.credit) > 0 ? `Leaving early: ${inr(d.leavingEarly.credit)} comes back to you as Aerva credit under the refund policy. Do you want to send this request?` : 'Leaving early: nothing comes back for the nights you do not stay, under the refund policy. Do you want to send this request?')) return;
       send.disabled = true;
       const res = await post({ mode: 'requestChange', orderId, change });
       if(!res.ok){ msg.textContent = res.d.error || 'Could not send the request.'; send.disabled = false; return; }
@@ -23596,7 +23617,7 @@ function aervaBookingGlance(b){
     } else {
       items.push('Your stay has started: it can no longer be cancelled.');
     }
-    if(b.can_change !== false) items.push(`Change dates, guests or add-ons${b.group ? ' (guests can only be added)' : ', or move nights to another property of this host'}: until 10 AM on ${next} (the property’s time). Before check-in a cheaper change refunds the difference; leaving early after check-in gives nothing back for the nights you don’t stay.`);
+    if(b.can_change !== false) items.push(`Change dates, guests or add-ons${b.group ? ' (guests can only be added)' : ', or move nights to another property of this host'}: until 10 AM on ${next} (the property’s time). Before check-in a cheaper change refunds the difference; leaving early after check-in returns the nights you don’t stay as Aerva credit, under the refund policy.`);
     if(!b.stay_window_closed) items.push(`Report a problem during the stay: by 10 AM on ${next}, with photos.`);
     items.push('Aerva’s check-in promise: if on arrival the place does not exist, or is not as listed or not available, report it on your check-in day, no later than 10 AM the next day (with a photo) — waiting can cost you your booking payment. Aerva moves you to another place (you pay only the difference in price and GST) or refunds everything, including the service fee.');
   }
@@ -25315,11 +25336,14 @@ document.addEventListener('click', async (e) => {
 // My Bookings → Tax invoice. The server issues and keeps the invoice
 // (api/_tax-invoice.js); this only shows it, prints it (Save as PDF from the
 // print window) and lets the guest bill it to a business, once.
-function aervaTaxInvoiceDoc(v){
+// fee: Aerva's own invoice for its service fee, when a GST-registered host
+// supplied the stay (printed on a page of its own after the host's invoice).
+function aervaTaxInvoiceDoc(v, fee){
   const e = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const r = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const d = (iso) => iso ? new Date(String(iso).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
-  const intra = !!v.intra;
+  const section = (v) => {
+  const intra = (v.lines || []).length ? (v.lines[0].igst ? false : !!(v.lines[0].cgst || v.lines[0].sgst) || !!v.intra) : !!v.intra;
   const taxHead = intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>';
   const rows = (v.lines || []).map(l => `<tr><td>${e(l.description)}<div class="sm">SAC ${e(l.sac)} · ${e(l.sacName)}</div></td><td class="n">${r(l.taxable)}</td><td class="n">${l.rate}%</td>`
     + (intra ? `<td class="n">${r(l.cgst)}<div class="sm">${l.cgstRate}%</div></td><td class="n">${r(l.sgst)}<div class="sm">${l.sgstRate}%</div></td>` : `<td class="n">${r(l.igst)}<div class="sm">${l.igstRate}%</div></td>`)
@@ -25330,18 +25354,7 @@ function aervaTaxInvoiceDoc(v){
   const bill = v.billTo ? `<p><strong>${e(v.billTo.name)}</strong><br>GSTIN ${e(v.billTo.gstin)}<br>${e(v.billTo.address)}</p><p class="sm">Guest: ${e(v.recipient.name)}</p>`
     : `<p><strong>${e(v.recipient.name)}</strong>${v.recipient.email ? '<br>' + e(v.recipient.email) : ''}</p>`;
   const S = v.supplier || {}, B = v.booking || {};
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tax invoice ${e(v.invoiceNo)}</title><style>
-    *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:28px;font-size:13.5px;line-height:1.5;background:#fff}
-    h1{font-size:22px;margin:0;letter-spacing:.04em} .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px}
-    .brand{font-size:24px;font-weight:600;letter-spacing:.02em} .sm{font-size:11.5px;color:#5a5650} .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;margin:16px 0}
-    .grid h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7a6a4f;margin:0 0 4px} .grid p{margin:0}
-    table{width:100%;border-collapse:collapse;margin:10px 0} th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:left;border-bottom:1px solid #1c1b19;padding:6px 6px}
-    td{border-bottom:1px solid #e7e0d4;padding:7px 6px;vertical-align:top} .n{text-align:right;white-space:nowrap} th.n{text-align:right} .tot td{font-weight:700;border-bottom:2px solid #1c1b19}
-    .words{margin:6px 0 14px} .note{font-size:11.5px;color:#5a5650;margin:4px 0} .foot{margin-top:22px;border-top:1px solid #e7e0d4;padding-top:10px}
-    @media (max-width:560px){ body{padding:16px;font-size:12.5px} .grid{grid-template-columns:1fr} th,td{padding:5px 3px} }
-    @media print{ body{padding:0} @page{margin:14mm} }
-  </style></head><body>
-  <div class="top"><div>${S.kind === 'host'
+  return `<div class="top"><div>${S.kind === 'host'
       ? `<div class="brand">${e(S.name)}</div><div class="sm">${e(S.address)}<br>GSTIN ${e(S.gstin)} · PAN ${e(S.pan)}<br>Booked through Aerva Stays (${e(v.platform && v.platform.name)}, GSTIN ${e(v.platform && v.platform.gstin)})</div>`
       : `<div class="brand">${e(S.brand || 'Aerva Stays')}</div><div class="sm">${e(S.name)} · ${e(S.address)}<br>GSTIN ${e(S.gstin)} · PAN ${e(S.pan)} · LLPIN ${e(S.llpin)}<br>${e(S.email)}</div>`}</div>
     <div style="text-align:right"><h1>TAX INVOICE</h1><div>No. <strong>${e(v.invoiceNo)}</strong></div><div>Date ${e(d(v.invoiceDate))}</div><div class="sm">Original for recipient</div></div></div>
@@ -25355,19 +25368,34 @@ function aervaTaxInvoiceDoc(v){
   <p class="words"><strong>Invoice total in words:</strong> ${e(v.inWords)}</p>
   ${others ? `<table><thead><tr><th>Other amounts on this booking</th><th class="n">Amount</th></tr></thead><tbody>${others}<tr class="tot"><td>Booking total paid</td><td class="n">${r(v.bookingTotal)}</td></tr></tbody></table>` : ''}
   <p class="note">${e(v.note)}</p>
-  <p class="note">The accommodation is provided by the host of this home through Aerva.</p>
+  ${v.part === 'fee' ? '' : '<p class="note">The accommodation is provided by the host of this home through Aerva.</p>'}
   <div class="foot sm">This is a computer-generated invoice and needs no signature. Questions about this invoice: ${e(S.email || (v.platform && v.platform.email) || 'hello@aerva.in')}.</div>
+`;
+  };
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tax invoice ${e(v.invoiceNo)}</title><style>
+    *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:28px;font-size:13.5px;line-height:1.5;background:#fff}
+    h1{font-size:22px;margin:0;letter-spacing:.04em} .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px}
+    .brand{font-size:24px;font-weight:600;letter-spacing:.02em} .sm{font-size:11.5px;color:#5a5650} .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;margin:16px 0}
+    .grid h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7a6a4f;margin:0 0 4px} .grid p{margin:0}
+    table{width:100%;border-collapse:collapse;margin:10px 0} th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;text-align:left;border-bottom:1px solid #1c1b19;padding:6px 6px}
+    td{border-bottom:1px solid #e7e0d4;padding:7px 6px;vertical-align:top} .n{text-align:right;white-space:nowrap} th.n{text-align:right} .tot td{font-weight:700;border-bottom:2px solid #1c1b19}
+    .words{margin:6px 0 14px} .note{font-size:11.5px;color:#5a5650;margin:4px 0} .foot{margin-top:22px;border-top:1px solid #e7e0d4;padding-top:10px}
+    @media (max-width:560px){ body{padding:16px;font-size:12.5px} .grid{grid-template-columns:1fr} th,td{padding:5px 3px} }
+    @media print{ body{padding:0} @page{margin:14mm} }
+      .pb{page-break-before:always;break-before:page;margin-top:36px;padding-top:24px;border-top:3px double #1c1b19}
+  </style></head><body>
+  ${section(v)}${fee ? `<div class="pb"></div>${section(fee)}` : ''}
   </body></html>`;
 }
 async function aervaOpenTaxInvoice(orderId, btn){
   const label = btn ? btn.textContent : '';
   if(btn){ btn.disabled = true; btn.textContent = 'Opening…'; }
-  let v;
+  let v, feeInv = null;
   try{
     const r = await fetch(SUITES_API_BASE + '/api/guest-profile?mode=taxInvoice&orderId=' + encodeURIComponent(orderId), { headers: { 'Authorization': 'Bearer ' + guestAuthToken() } });
     const d = await r.json().catch(() => ({}));
     if(!r.ok) throw new Error(d.error || 'Could not open the invoice right now. Please try again.');
-    v = d.invoice;
+    v = d.invoice; feeInv = d.feeInvoice || null;
   }catch(err){
     if(btn){ btn.disabled = false; btn.textContent = label; btn.insertAdjacentHTML('afterend', `<span class="tinv-err" role="status" style="display:block; font-size:13px; color:#a3402f; margin-top:6px;">${String(err.message).replace(/[<>&]/g, '')}</span>`); setTimeout(() => { const x = btn.parentNode && btn.parentNode.querySelector('.tinv-err'); if(x) x.remove(); }, 8000); }
     return;
@@ -25380,7 +25408,7 @@ async function aervaOpenTaxInvoice(orderId, btn){
   wrap.style.cssText = 'position:fixed; inset:0; z-index:10050; background:rgba(20,18,15,.55); display:flex; align-items:center; justify-content:center; padding:12px;';
   wrap.innerHTML = `<div style="background:#fffdf9; border-radius:16px; width:min(860px,100%); height:min(92vh,1100px); display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.3);">
       <div style="display:flex; gap:8px; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid #ece4d8; flex-wrap:wrap;">
-        <strong style="font-family:'Bodoni Moda',Georgia,serif; font-weight:500; font-size:18px;">Tax invoice ${v.invoiceNo.replace(/[<>&]/g, '')}</strong>
+        <strong style="font-family:'Bodoni Moda',Georgia,serif; font-weight:500; font-size:18px;">Tax invoice ${v.invoiceNo.replace(/[<>&]/g, '')}${feeInv ? ' and ' + String(feeInv.invoiceNo).replace(/[<>&]/g, '') : ''}</strong>
         <span style="display:flex; gap:8px; flex-wrap:wrap;">
           ${v.billingLocked ? '' : '<button type="button" class="filter-clear" data-tinv="bill">Bill to my business</button>'}
           <button type="button" class="btn solid" data-tinv="print" style="min-height:40px; padding:8px 16px;">Print or save as PDF</button>
@@ -25398,8 +25426,8 @@ async function aervaOpenTaxInvoice(orderId, btn){
     </div>`;
   document.body.appendChild(wrap);
   const frame = wrap.querySelector('iframe');
-  const paint = (inv) => { frame.srcdoc = aervaTaxInvoiceDoc(inv); };
-  paint(v);
+  const paint = (inv, fee) => { frame.srcdoc = aervaTaxInvoiceDoc(inv, fee); };
+  paint(v, feeInv);
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if(e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
@@ -25419,7 +25447,7 @@ async function aervaOpenTaxInvoice(orderId, btn){
         body: JSON.stringify({ mode: 'invoiceBilling', orderId, name: f.elements.namedItem('name').value, gstin: f.elements.namedItem('gstin').value, address: f.elements.namedItem('address').value }) });
       const d = await r.json().catch(() => ({}));
       if(!r.ok) throw new Error(d.error || 'Could not save the business details. Please try again.');
-      paint(d.invoice); f.remove(); wrap.querySelector('[data-tinv="bill"]')?.remove();
+      paint(d.invoice, d.feeInvoice || null); f.remove(); wrap.querySelector('[data-tinv="bill"]')?.remove();
     }catch(err){ msg.textContent = err.message; sub.disabled = false; }
   });
 }

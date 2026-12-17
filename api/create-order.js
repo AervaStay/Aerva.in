@@ -177,7 +177,8 @@ function foldFeeIntoLines(lines, groups) {
   groups.forEach(({ x, lines: made }) => {
     const own = made.filter(l => FEE_BEARING.has(l.kind));
     const head = own.find(l => l.kind === 'room' || l.kind === 'experience');
-    const fee = Math.round(Number(x.guestServiceFee) || 0);
+    // Only the fee itself goes into the prices; its GST is in the GST line.
+    const fee = Math.round((Number(x.guestServiceFee) || 0) - (Number(x.guestServiceFeeGst) || 0));
     if (!head) return;
     const r = Number(x.guestFeeRatePct) || 0;
     const base = own.reduce((t, l) => t + (Number(l.amount) || 0), 0);
@@ -232,8 +233,16 @@ function priceLines(stayDetails, experienceDetails, { gst, fee, deposit, coupon 
   // a charge the guest had not been shown. The rate comes from the items
   // themselves, so the label still reads "GST (5%)" at ₹0.
   const rates = [...new Set([...stayDetails, ...experienceDetails].map(x => Number(x.gstRate)).filter(r => r > 0))];
-  lines.push({ kind: 'gst', label: rates.length === 1 ? `GST (${rates[0]}%)` : 'GST', amount: gst });
-  lines.push({ kind: 'fee', label: 'Guest service fee', amount: fee });
+  // GST on Aerva's service fee (18%, from 18 Dec 2026) is part of the GST
+  // line; the fee line is the fee itself. What is charged is unchanged.
+  const feeGstAll = [...stayDetails, ...experienceDetails].reduce((t, x) => t + (Number(x.guestServiceFeeGst) || 0), 0) || Number(feeGst) || 0;
+  const feeRates = [...new Set([...stayDetails, ...experienceDetails].map(x => Number(x.feeGstRate)).filter(r => r > 0))];
+  // Shown separately (owner, 18 Dec 2026): GST on the stay, then GST on the
+  // service fee — two rates, as on the tax invoice.
+  const stayLabel = feeGstAll > 0 ? 'GST on the stay' : 'GST';
+  lines.push({ kind: 'gst', label: rates.length === 1 ? `${stayLabel} (${rates[0]}%)` : stayLabel, amount: gst });
+  if (feeGstAll > 0) lines.push({ kind: 'fee_gst', label: feeRates.length === 1 ? `GST on the service fee (${feeRates[0]}%)` : 'GST on the service fee', amount: feeGstAll });
+  lines.push({ kind: 'fee', label: 'Guest service fee', amount: fee - feeGstAll });
   if (allIn) foldFeeIntoLines(lines, groups);
   if (deposit) lines.push({ kind: 'deposit', label: 'Refundable deposit', amount: deposit });
   if (coupon) lines.push({ kind: 'coupon', label: 'Coupon', amount: -coupon });
@@ -759,6 +768,13 @@ module.exports = async (req, res) => {
       const priced = await priceStay(sql, s, i);
       if (priced.error) return res.status(400).json({ error: plainError(priced.error, requestedItems), reason: priced.reason || undefined });
       const d = priced.detail;
+      // Aerva must be registered for GST in the home's state to take a stay
+      // it supplies (_aerva-gstins.js). Until then the home cannot be booked.
+      try {
+        const lr = (await sql`SELECT id, host_id, listing_type, pincode, city, formatted_address FROM listings WHERE id = ${d.listingId}`)[0];
+        const ok = await require('./_aerva-gstins').canBook(sql, lr);
+        if (!ok.ok) return res.status(409).json({ error: plainError(`Stay ${i + 1}: ${d.suite} cannot be booked on Aerva just yet. Please choose another home.`, requestedItems), reason: 'state_not_open' });
+      } catch (err) { console.error('GST state check skipped:', err.message); }
       if (d.roomId && Number(d.depositAmount) > 0) {
         if (resortDepositTaken.has(d.listingId)) d.depositAmount = 0;
         else resortDepositTaken.add(d.listingId);

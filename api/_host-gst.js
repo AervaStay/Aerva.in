@@ -96,7 +96,16 @@ async function stampOrder(sql, orderId) {
     const o = (await sql`SELECT id, listing_id, gst, COALESCE((to_jsonb(orders)->>'free_cancel_gst')::numeric, 0) AS fcg FROM orders WHERE id = ${orderId}`)[0];
     if (!o) return null;
     const s = await supplierFor(sql, o.listing_id);
-    if (s.supplier !== 'host') { await sql`UPDATE orders SET gst_supplier = 'aerva' WHERE id = ${orderId} AND gst_supplier IS NULL`; return s; }
+    if (s.supplier !== 'host') {
+      // Aerva supplies it (section 9(5)): through its GSTIN for the home's
+      // state (_aerva-gstins.js) — CGST + SGST paid in that state.
+      const AG = require('./_aerva-gstins');
+      const l = (await sql`SELECT pincode, city, formatted_address, experience_meeting_point_address FROM listings WHERE id = ${o.listing_id}`)[0];
+      const reg = await AG.forState(sql, (l && AG.stateCodeOf(l)) || AG.HOME);
+      await sql`UPDATE orders SET gst_supplier = 'aerva', supplier_gstin = ${reg ? reg.gstin : null}, supplier_address = ${reg ? reg.address : null}
+                WHERE id = ${orderId} AND gst_supplier IS NULL`;
+      return Object.assign({}, s, { gstin: reg ? reg.gstin : null });
+    }
     await sql`UPDATE orders SET gst_supplier = 'host', supplier_gstin = ${s.gstin}, supplier_legal_name = ${s.legalName}, supplier_address = ${s.address},
                                 gst_to_host = ${r2(Number(o.gst) + Number(o.fcg))}
               WHERE id = ${orderId} AND gst_supplier IS NULL`;

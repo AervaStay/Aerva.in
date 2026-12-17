@@ -810,7 +810,7 @@
      roughly where a submitted address actually pins before approving. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="aerva-policies.js?v=2026-12-18e"></script>
+<script src="aerva-policies.js?v=2026-12-18n"></script>
 </head>
 <body>
 
@@ -1221,8 +1221,10 @@
       <button type="button" class="approve-btn" id="accCsvCredits">Aerva credits (CSV)</button>
       <button type="button" class="approve-btn" id="accCsvSummary">Summary (CSV)</button>
       <button type="button" class="approve-btn" id="accCsvInvoices" title="Every GST tax invoice of the month, one row per line, for the GSTR-1">GST invoices (CSV)</button>
-      <button type="button" class="approve-btn" id="accCsvTcs" title="TCS on GST-registered hosts' stays, per host GSTIN, for the GSTR-8">TCS (CSV)</button></div>
+      <button type="button" class="approve-btn" id="accCsvTcs" title="TCS on GST-registered hosts' stays, per host GSTIN, for the GSTR-8">TCS (CSV)</button>
+      <button type="button" class="approve-btn" id="accCsvComm" title="Aerva's monthly tax invoices to hosts for its commission and the 18% GST on it, for the GSTR-1. A month is issued once it is over.">Commission invoices (CSV)</button></div>
     <div id="accountsReport"><p style="opacity:0.6;">Loading…</p></div>
+    <div id="aervaGstBox" style="margin-top:22px;"></div>
   </div>
 
   <div id="payoutsView" style="display:none;">
@@ -2999,22 +3001,60 @@
   const accInr = (n) => '₹' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   // GST tax invoices of the month (_tax-invoice.js monthCsv), for the CA.
   document.addEventListener('click', async (e) => {
-    const b = e.target.closest && e.target.closest('#accCsvInvoices, #accCsvTcs'); if(!b) return;
-    const isTcs = b.id === 'accCsvTcs';
+    const b = e.target.closest && e.target.closest('#accCsvInvoices, #accCsvTcs, #accCsvComm'); if(!b) return;
+    const isTcs = b.id === 'accCsvTcs', isComm = b.id === 'accCsvComm';
     const m = document.getElementById('accMonth');
     if(!m.value){ const d = new Date(Date.now() + 5.5 * 3600e3); m.value = d.toISOString().slice(0, 7); }
     b.disabled = true; const label = b.textContent; b.textContent = 'Preparing…';
     try{
-      const res = await fetch(API_BASE + '/api/get-pending-listings?' + (isTcs ? 'tcsCsv=' : 'taxInvoicesCsv=') + encodeURIComponent(m.value), { headers: authHeaders() });
+      const res = await fetch(API_BASE + '/api/get-pending-listings?' + (isTcs ? 'tcsCsv=' : isComm ? 'commissionInvoicesCsv=' : 'taxInvoicesCsv=') + encodeURIComponent(m.value), { headers: authHeaders() });
       const d = await res.json();
       if(!res.ok) throw new Error(d.error || 'Could not prepare the file.');
       const url = URL.createObjectURL(new Blob(['\ufeff' + d.csv], { type: 'text/csv' }));
-      const a = document.createElement('a'); a.href = url; a.download = (isTcs ? 'aerva-tcs-' : 'aerva-gst-invoices-') + d.month + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+      const a = document.createElement('a'); a.href = url; a.download = (isTcs ? 'aerva-tcs-' : isComm ? 'aerva-commission-invoices-' : 'aerva-gst-invoices-') + d.month + '.csv'; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     }catch(err){ const el = document.getElementById('accountsReport'); if(el) el.insertAdjacentHTML('afterbegin', '<p class="error">' + escAdmin(err.message) + '</p>'); }
     finally{ b.disabled = false; b.textContent = label; }
   });
+  // Aerva's GSTIN in each state (api/_aerva-gstins.js; owner, 18 Dec 2026).
+  async function loadAervaGstins(msg){
+    const box = document.getElementById('aervaGstBox'); if(!box) return;
+    let d;
+    try{
+      const r = await fetch(API_BASE + '/api/get-pending-listings?aervaGstins=1', { headers: authHeaders() });
+      d = await r.json(); if(!r.ok) throw new Error(d.error || 'Could not load.');
+    }catch(err){ box.innerHTML = '<p class="error">' + escAdmin(err.message) + '</p>'; return; }
+    const rows = (d.gstins || []).map(g => `<tr><td>${escAdmin(g.state)} (${escAdmin(g.stateCode)})</td><td><strong>${escAdmin(g.gstin || 'not set')}</strong></td><td>${escAdmin(g.address || '')}</td>
+      <td>${g.home ? 'Main registration' : `<button type="button" class="reject-btn" data-agst-remove="${Number(g.id)}">Remove</button>`}</td></tr>`).join('');
+    const held = d.heldBack || [];
+    box.innerHTML = `<h3 style="margin:0 0 6px;">Aerva’s GSTIN in each state<span class="inf" tabindex="0" role="note" aria-label="About state GSTINs">i<span class="inf-tip">A stay whose host is not registered for GST is Aerva’s supply (section 9(5)) in the home’s state, so its GST is paid there as CGST + SGST, through Aerva’s GSTIN for that state — as Airbnb does. Until Aerva has one, homes there whose host has no GSTIN for that state are not shown in search and cannot be booked; they open as soon as the GSTIN is added. Aerva’s service fee and commission stay on the Maharashtra GSTIN.</span></span></h3>
+      ${msg ? `<p class="${msg.ok ? '' : 'error'}" style="margin:4px 0;">${escAdmin(msg.text)}</p>` : ''}
+      <table class="tds-table"><thead><tr><th>State</th><th>GSTIN</th><th>Place of business</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <form id="agstForm" class="tds-bar" style="margin-top:8px;"><label>GSTIN <input name="gstin" maxlength="15" placeholder="30ACRFA2035N1Z…" style="text-transform:uppercase;" required></label>
+        <label style="flex:1;">Place of business for that state <input name="address" maxlength="300" placeholder="As on the registration certificate" style="width:100%;" required></label>
+        <button type="submit" class="approve-btn">Add state GSTIN</button></form>
+      <p style="font-size:13.5px; margin:10px 0 0;">${held.length ? `<strong>Homes held back (${held.length}):</strong> ${held.map(h => escAdmin(h.name) + ' — ' + escAdmin(h.state || '')).join('; ')}. They open once Aerva’s GSTIN for that state is added, or the host adds their own.` : 'No homes are held back: every live home is in a state where Aerva or its host is registered for GST.'}</p>`;
+    box.querySelector('#agstForm').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = e.target; const btn = f.querySelector('button'); btn.disabled = true;
+      try{
+        const r = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({ aervaGstin: { action: 'add', gstin: f.elements.namedItem('gstin').value, address: f.elements.namedItem('address').value } }) });
+        const x = await r.json(); if(!r.ok) throw new Error(x.error || 'Could not add it.');
+        loadAervaGstins({ ok: true, text: 'Added. Homes in that state are open for booking now.' });
+      }catch(err){ loadAervaGstins({ ok: false, text: err.message }); }
+    });
+    box.querySelectorAll('[data-agst-remove]').forEach(b => b.addEventListener('click', async () => {
+      if(!confirm('Remove this GSTIN? Homes in that state whose host has no GSTIN will stop taking bookings.')) return;
+      try{
+        const r = await fetch(API_BASE + '/api/get-pending-listings', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({ aervaGstin: { action: 'remove', id: Number(b.dataset.agstRemove) } }) });
+        const x = await r.json(); if(!r.ok) throw new Error(x.error || 'Could not remove it.');
+        loadAervaGstins({ ok: true, text: 'Removed.' });
+      }catch(err){ loadAervaGstins({ ok: false, text: err.message }); }
+    }));
+  }
   async function loadAccounts(){
+    loadAervaGstins();
     const el = document.getElementById('accountsReport'), m = document.getElementById('accMonth');
     if(!m.value){ const d = new Date(Date.now() + 5.5 * 3600e3); m.value = d.toISOString().slice(0, 7); }
     el.innerHTML = '<p style="opacity:0.6;">Loading…</p>';
@@ -3059,7 +3099,7 @@
     ['Booking ID', 'bookingId'], ['Reference', 'reference'], ['Event', 'event'], ['Recognised on', 'recognisedOn'], ['Type', 'type'], ['Guest', 'guest'], ['Listing', 'listing'], ['Host', 'host'],
     ['Arrival', 'arrival'], ['Departure', 'departure'], ['Paid on', 'paidOn'], ['Booking price (INR)', 'bookingPrice'], ['of which free cancellation add-on (INR)', 'freeCancellation'], ['Paid by coupon (INR)', 'paidByCoupon'], ['Paid with Aerva credit (INR)', 'paidByCredit'], ['Credit came from (booking, Razorpay payment)', 'creditFrom'], ['GST on stay charged (INR)', 'gstOnStay'],
     ['Guest service fee (INR)', 'serviceFee'], ['Security deposit (INR)', 'deposit'], ['Charged to guest (INR)', 'charged'], ['Refunded to guest (INR)', 'refundedToGuest'],
-    ['Income: commission (INR)', 'commissionIncome'], ['Income: guest service fee (INR)', 'serviceFeeIncome'], ['Payable to host incl. co-hosts (INR)', 'hostPayable'], ['of which co-hosts (INR)', 'cohostShares'], ['GST payable s.9(5) (INR)', 'gstPayable'], ['Moved to the guest’s Aerva credit (INR)', 'feeCreditHeld'], ['Transfer (split from, fee, difference)', 'transfer'], ['Difference to check (INR)', 'difference']
+    ['Income: commission (INR)', 'commissionIncome'], ['Income: guest service fee (INR)', 'serviceFeeIncome'], ['Payable to host incl. co-hosts (INR)', 'hostPayable'], ['of which co-hosts (INR)', 'cohostShares'], ['GST payable on the stay s.9(5) (INR)', 'gstOnStay'], ['GST on commission (INR)', 'gstOnCommission'], ['GST on service fee (INR)', 'gstOnFee'], ['GST payable in all (INR)', 'gstPayable'], ['Moved to the guest’s Aerva credit (INR)', 'feeCreditHeld'], ['Transfer (split from, fee, difference)', 'transfer'], ['Difference to check (INR)', 'difference']
   ], accData.bookings); });
   document.getElementById('accCsvCash').addEventListener('click', () => { if(accData) accCsv('money-in-out', [
     ['Date', 'date'], ['Type', 'type'], ['Booking ID', 'bookingId'], ['Reference', 'reference'], ['Razorpay payment', 'payment'], ['Payee', 'payee'], ['In through Razorpay (INR)', 'amountIn'], ['Out (INR)', 'amountOut'],

@@ -825,6 +825,22 @@ module.exports = async (req, res) => {
       }
     }
 
+    // ---- Homes outside Maharashtra need a GSTIN for their state ----
+    // Owner, 18 Dec 2026: "For now, any homes outside Maharashtra - Make it
+    // mandatory to fill GSTIN else, they can't list." Aerva is registered for
+    // GST in Maharashtra only; a home in another state is listed only when its
+    // host is registered for GST there (the host then supplies the stay), or
+    // once Aerva itself is registered in that state (_aerva-gstins.js).
+    // Drafts can still be saved.
+    if (!isExperience && !isDraft) {
+      try {
+        const chk = await require('./_aerva-gstins').canBook(sql, { listing_type: 'stay', host_id: hostId, pincode: safePincode, formatted_address: safeFormattedAddress, city: safeCity });
+        if (!chk.ok) {
+          return res.status(400).json({ error: `Homes in ${chk.state || 'this state'} can be listed only by a host registered for GST there. Please add your GSTIN for ${chk.state || 'that state'} in Payout details → GST registration, then submit again.`, field: 'gstin', reason: 'gstin_required' });
+        }
+      } catch (err) { console.error('GST state check skipped:', err.message); }
+    }
+
     // ---- Where new stay photos were taken (_photo-location.js) ----
     // Recorded for the admin's review; nothing is refused for location.
     let stayPhotoUrls = [];

@@ -122,6 +122,7 @@ function toDateStr(val) {
 function publicLocation(row) {
   if (!row) return row;
   delete row.formatted_address;
+  delete row.gst_pincode;   // only for the GST state check (_aerva-gstins.js)
   // Exact distances from a chosen point would give the exact spot back
   // (three searches are enough). Results are already sorted by it.
   delete row.distance_km;
@@ -2391,7 +2392,7 @@ module.exports = async (req, res) => {
         COALESCE((to_jsonb(listings)->>'instant_book')::boolean, true) AS instant_book,
         discount_type, discount_value, discount_min_nights, discount_description,
         exterior_photo_urls, interior_photo_urls, cover_photo_url,
-        latitude, longitude, formatted_address,
+        latitude, longitude, formatted_address, to_jsonb(listings)->>'pincode' AS gst_pincode,
         pet_friendly, max_pets_allowed, allowed_pet_types, pet_fee, security_deposit,
         created_at, timezone,
         -- shown on the listing page before a guest picks dates (owner's guest review, 11 Nov 2026)
@@ -2866,6 +2867,13 @@ module.exports = async (req, res) => {
       const rates = await require('./_cancellations').listingCancelRates(sql, filtered.map(l => l.id));
       filtered.forEach(l => { const x = rates[l.id] || { rate: 0, bookings: 0 }; l.host_cancel_rate = x.rate; l.host_cancel_bookings = Number(x.bookings) || 0; });
     } catch (err) { /* left out: the card then shows nothing rather than a made-up 0% */ }
+    // Homes Aerva cannot take bookings for yet (_aerva-gstins.js): in a state
+    // where Aerva has no GSTIN and the host has none either. Left out until
+    // Aerva registers there (or the host adds their GSTIN for that state).
+    try {
+      const blocked = await require('./_aerva-gstins').blockedIds(sql, filtered);
+      if (blocked.size) for (let i = filtered.length - 1; i >= 0; i--) if (blocked.has(Number(filtered[i].id))) filtered.splice(i, 1);
+    } catch (err) { console.error('GST state check skipped (non-fatal):', err.message); }
     // host_id is internal — never send it to a browser.
     // Smaller layouts of the home, cleaned (_pricing.js layoutsOf): [] when none.
     { const { layoutsOf } = require('./_pricing'); filtered.forEach(l => { try { l.layouts = l.property_type === 'Resort' ? [] : layoutsOf(l); } catch (e) { l.layouts = []; } }); }

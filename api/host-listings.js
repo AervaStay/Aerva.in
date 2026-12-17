@@ -689,7 +689,7 @@ function trimForCohost(ctx, mode, body) {
     // What these listings earn (booking total, the host's payout), for the
     // co-host's own listings only — every co-host sees it.
     const seesHostMoney = cohostCan(ctx, 'host_earnings');
-    const HOST_FIGURES = ['total', 'subtotal', 'gst', 'payout_amount', 'commission_amount', 'commission_rate', 'not_earned', 'guest_service_fee', 'free_cancel_fee', 'free_cancel_gst', 'free_cancel_commission'];
+    const HOST_FIGURES = ['total', 'subtotal', 'gst', 'payout_amount', 'commission_amount', 'commission_rate', 'not_earned', 'guest_service_fee', 'free_cancel_fee', 'free_cancel_gst', 'free_cancel_commission', 'commission_gst', 'commission_gst_rate'];
     const out = {
       // Every co-host gets the Manage page, through their own link: it
       // stops working when they are removed and cannot rename the listing.
@@ -1583,6 +1583,7 @@ module.exports = async (req, res) => {
         SELECT p.id, p.payee_type, COALESCE(to_jsonb(p)->>'kind', 'booking') AS kind, p.gross, p.commission, p.cohost_shares, p.deductions, p.tds, p.tds_rate, p.pan_furnished, p.net,
                (to_jsonb(p)->>'tds_base')::numeric AS tds_base,
                COALESCE((to_jsonb(p)->>'gst_passed')::numeric, 0) AS gst_passed, COALESCE((to_jsonb(p)->>'tcs')::numeric, 0) AS tcs,
+               COALESCE((to_jsonb(p)->>'commission_gst')::numeric, 0) AS commission_gst,
                p.deducted_penalty_ids, p.sent_at, p.reference, COALESCE(o.confirmation_code, '#' || o.id) AS code, o.suite_name, o.arrival, o.departure
         FROM payouts p JOIN orders o ON o.id = p.order_id
         WHERE p.status = 'sent' AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') >= ${start}::timestamp AND (p.sent_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp
@@ -1601,9 +1602,9 @@ module.exports = async (req, res) => {
       // (what Form 26AS shows as the amount credited) — for a booking, the amount
       // due after commission and co-host shares; for a reimbursement to a
       // co-host, the coupon amount.
-      const head = ['Payout ID', 'As', 'Type', 'Booking', 'Listing', 'Check-in', 'Check-out', 'Gross (INR)', 'Aerva commission (INR)', 'Co-host shares (INR)', 'Deductions (INR)', 'TDS deducted on (INR)', 'TDS (INR)', 'TDS rate %', 'PAN given', 'Coupon reimbursement (INR)', 'GST passed to you (INR)', 'TCS (INR)', 'Net paid (INR)', 'Sent on', 'Bank reference', 'Notes'];
+      const head = ['Payout ID', 'As', 'Type', 'Booking', 'Listing', 'Check-in', 'Check-out', 'Gross (INR)', 'Aerva commission (INR)', 'GST on commission (INR)', 'Co-host shares (INR)', 'Deductions (INR)', 'TDS deducted on (INR)', 'TDS (INR)', 'TDS rate %', 'PAN given', 'Coupon reimbursement (INR)', 'GST passed to you (INR)', 'TCS (INR)', 'Net paid (INR)', 'Sent on', 'Bank reference', 'Notes'];
       const lines = [`Aerva payout statement — ${me.name || me.email || ''} — ${m[1]}-${m[2]}`, '', head.join(',')];
-      const tot = { gross: 0, commission: 0, cohost: 0, deductions: 0, tds: 0, net: 0, reimb: 0, tdsOn: 0, gst: 0, tcs: 0 };
+      const tot = { gross: 0, commission: 0, commissionGst: 0, cohost: 0, deductions: 0, tds: 0, net: 0, reimb: 0, tdsOn: 0, gst: 0, tcs: 0 };
       const rupees = (v) => '₹' + (Math.round(Number(v || 0) * 100) / 100).toLocaleString('en-IN');
       let anyReimb = false;
       const js = [];
@@ -1618,17 +1619,18 @@ module.exports = async (req, res) => {
           : taken.map(x => `${x.label}: −${rupees(x.amount)}`).join('; ');
         if (isReimb || taken.length) anyReimb = true;
         lines.push([r.id, r.payee_type === 'host' ? 'Host' : 'Co-host', r.kind === 'deposit' ? 'Deposit compensation' : isReimb ? 'Coupon reimbursed by host' : 'Booking', r.code, r.suite_name, d(r.arrival), d(r.departure),
-          n(gross), n(r.commission), n(r.cohost_shares), n(deductions), n(tdsOn), n(r.tds), n(r.tds_rate), r.pan_furnished ? 'Yes' : 'No', n(reimb), n(r.gst_passed), n(r.tcs), n(r.net), d(r.sent_at), r.reference || '', note].map(q).join(','));
+          n(gross), n(r.commission), n(r.commission_gst), n(r.cohost_shares), n(deductions), n(tdsOn), n(r.tds), n(r.tds_rate), r.pan_furnished ? 'Yes' : 'No', n(reimb), n(r.gst_passed), n(r.tcs), n(r.net), d(r.sent_at), r.reference || '', note].map(q).join(','));
         tot.gst += Number(r.gst_passed) || 0; tot.tcs += Number(r.tcs) || 0;
         js.push({ id: r.id, as: r.payee_type === 'host' ? 'Host' : 'Co-host', type: r.kind === 'deposit' ? 'Deposit compensation' : isReimb ? 'Coupon reimbursed by host' : 'Booking',
-          booking: r.code, listing: r.suite_name, arrival: d(r.arrival), departure: d(r.departure), gross: Number(n(gross)), commission: Number(n(r.commission)), cohost: Number(n(r.cohost_shares)),
+          booking: r.code, listing: r.suite_name, arrival: d(r.arrival), departure: d(r.departure), gross: Number(n(gross)), commission: Number(n(r.commission)), commissionGst: Number(n(r.commission_gst)), cohost: Number(n(r.cohost_shares)),
           deductions: Number(n(deductions)), reimb: Number(n(reimb)), tds: Number(n(r.tds)), tdsRate: Number(r.tds_rate) || 0, gst: Number(n(r.gst_passed)), tcs: Number(n(r.tcs)), net: Number(n(r.net)),
           sentOn: d(r.sent_at), reference: r.reference || '', note });
-        tot.gross += gross; tot.commission += Number(r.commission) || 0; tot.cohost += Number(r.cohost_shares) || 0;
+        tot.gross += gross; tot.commission += Number(r.commission) || 0; tot.commissionGst += Number(r.commission_gst) || 0; tot.cohost += Number(r.cohost_shares) || 0;
         tot.deductions += deductions; tot.tds += Number(r.tds) || 0; tot.net += Number(r.net) || 0; tot.reimb += reimb; tot.tdsOn += tdsOn;
       }
-      lines.push(['Total', '', '', '', '', '', '', n(tot.gross), n(tot.commission), n(tot.cohost), n(tot.deductions), n(tot.tdsOn), n(tot.tds), '', '', n(tot.reimb), n(tot.gst), n(tot.tcs), n(tot.net), '', '', ''].map(q).join(','));
+      lines.push(['Total', '', '', '', '', '', '', n(tot.gross), n(tot.commission), n(tot.commissionGst), n(tot.cohost), n(tot.deductions), n(tot.tdsOn), n(tot.tds), '', '', n(tot.reimb), n(tot.gst), n(tot.tcs), n(tot.net), '', '', ''].map(q).join(','));
       if (tot.gst || tot.tcs) lines.push('GST passed to you: the GST guests paid on stays you supplied as a GST-registered host, for you to pay on your GST return. TCS: tax collected at source (section 52 of the CGST Act), deposited by Aerva against your GSTIN; claim it on your GST return.');
+      if (tot.commissionGst) lines.push('GST on commission: 18% GST on Aerva’s commission, deducted from the payout. Aerva’s monthly tax invoice for it is under Payouts → Commission invoices.');
       lines.push('', 'TDS is deducted under section 194-O and credited against your PAN; it shows in your Form 26AS. Questions: raise a request in the Resolution Center at aerva.in/index.html?view=help');
       lines.push('TDS deducted on: the amount credited to you that the row’s TDS applies to, as in Form 26AS (for a booking, the amount due after Aerva’s commission and co-host shares).');
       if (anyReimb) lines.push('Coupon reimbursement: a guest’s cancellation coupon paid by a co-host and covered by the host, moved by Aerva between their two payouts, with no commission and no fee. Host: the full coupon amount is taken after the host’s own TDS, which it does not change. Co-host: TDS is deducted from the reimbursement at the co-host’s own rate, as on their share (0.1% with a PAN; 5% without one or with an inoperative PAN); it is in the TDS column of that row, counts in the co-host’s total for the year and shows in their Form 26AS. Please confirm the treatment in your books with your CA.');
@@ -2255,6 +2257,19 @@ module.exports = async (req, res) => {
     }
   }
   // GET ?coach=1&listingId= → Arya's plan when bookings are not coming (_host-coach.js).
+  // ---- Commission invoices (_fee-invoices.js; owner, 18 Dec 2026) ----
+  // GET ?commissionInvoices=1 → Aerva's monthly tax invoices to this host for
+  // its commission and the GST on it (finished months are issued on first look).
+  if (req.method === 'GET' && req.query.commissionInvoices === '1') {
+    try {
+      const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      return res.status(200).json(await require('./_fee-invoices').forHost(sql, g.host_id));
+    } catch (err) {
+      console.error('commissionInvoices failed:', err.message);
+      return res.status(500).json({ error: 'Could not load your commission invoices right now. Please try again in a minute.' });
+    }
+  }
   // ---- GST registration (_host-gst.js; owner, 18 Dec 2026: "same as MMT") ----
   // GET ?gstRegistrations=1 → this host's GSTINs in use.
   // POST { gstRegistration: { action: 'add', gstin, legalName, address } | { action: 'remove', id } }
@@ -2345,7 +2360,8 @@ module.exports = async (req, res) => {
                END                                                 AS bucket,
                o.status                                            AS status,
                COALESCE(SUM(o.total), 0)             AS gross,
-               COALESCE(SUM(o.payout_amount), 0)     AS payout,
+               -- after GST on Aerva's commission (_rates.js), as the host is paid
+               COALESCE(SUM((o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))), 0)     AS payout,
                COALESCE(SUM(o.commission_amount), 0) AS commission,
                COALESCE(SUM(o.nights), 0)            AS nights,
                COUNT(*)                              AS bookings
@@ -2385,7 +2401,7 @@ module.exports = async (req, res) => {
                  o.listing_id AS "listingId",
                  CASE WHEN o.arrival <= CURRENT_DATE THEN 'current' ELSE 'upcoming' END AS bucket,
                  o.status AS status,
-                 COALESCE(SUM(GREATEST(0, COALESCE(o.payout_amount, 0)
+                 COALESCE(SUM(GREATEST(0, COALESCE((o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2)), 0)
                    - COALESCE((SELECT SUM(s.amount) FROM order_cohost_shares s WHERE s.order_id = o.id), 0))), 0) AS paid
           FROM orders o JOIN listings l ON l.id = o.listing_id
           WHERE l.host_id = ${guest.host_id} AND o.created_at >= ${windowStart} AND o.created_at < ${windowEnd}
@@ -2545,7 +2561,7 @@ module.exports = async (req, res) => {
           for (const room of rooms) {
             const bookedRangesRaw = await sql`
               SELECT o.id, o.arrival AS start_date, o.departure AS end_date, o.guest_email, o.guests, o.nights, o.total,
-                     o.payout_amount, o.deposit_amount, o.deposit_status, o.created_at, o.razorpay_order_id,
+                     (o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))::float AS payout_amount, o.deposit_amount, o.deposit_status, o.created_at, o.razorpay_order_id,
                      COALESCE(NULLIF(btrim(concat_ws(' ', to_jsonb(o)->>'guest_first_name', to_jsonb(o)->>'guest_last_name')), ''), g.name) AS guest_name,
                      g.phone AS guest_phone, to_jsonb(o)->>'confirmation_code' AS confirmation_code,
                      to_jsonb(g)->>'phone_verified_at' AS guest_phone_verified
@@ -2593,7 +2609,7 @@ module.exports = async (req, res) => {
         } else {
           const bookedRangesRaw = await sql`
             SELECT o.id, o.arrival AS start_date, o.departure AS end_date, o.guest_email, o.guests, o.nights, o.total,
-                     o.payout_amount, o.deposit_amount, o.deposit_status, o.created_at, o.razorpay_order_id,
+                     (o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))::float AS payout_amount, o.deposit_amount, o.deposit_status, o.created_at, o.razorpay_order_id,
                      COALESCE(NULLIF(btrim(concat_ws(' ', to_jsonb(o)->>'guest_first_name', to_jsonb(o)->>'guest_last_name')), ''), g.name) AS guest_name,
                      g.phone AS guest_phone, to_jsonb(o)->>'confirmation_code' AS confirmation_code,
                      to_jsonb(g)->>'phone_verified_at' AS guest_phone_verified
@@ -4633,7 +4649,12 @@ module.exports = async (req, res) => {
     const bookings = await sql`
       SELECT o.id, o.suite_name, o.listing_id, o.arrival, o.departure, o.nights, o.guests,
              o.subtotal, o.discount_amount, o.gst,
-             o.commission_rate, o.commission_amount, o.payout_amount,
+             o.commission_rate, o.commission_amount,
+             -- What the host is paid: after GST on Aerva's commission (_rates.js).
+             (o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))::float AS payout_amount,
+             -- GST on Aerva's commission (_rates.js), taken from the payout.
+             round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2)::float AS commission_gst,
+             COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0)::float AS commission_gst_rate,
              -- The free cancellation add-on the guest bought (_pricing.js):
              -- inside commission_amount / payout_amount; shown on its own.
              COALESCE((to_jsonb(o)->>'free_cancel_fee')::int, 0) AS free_cancel_fee,
@@ -4928,7 +4949,7 @@ module.exports = async (req, res) => {
     try {
       const rows = await sql`
         SELECT o.id, o.suite_name, o.listing_id, o.arrival, o.departure, o.guests, o.nights,
-               o.payout_amount, (SELECT COALESCE(SUM(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id)::int AS cohost_shares_total,
+               (o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))::float AS payout_amount, (SELECT COALESCE(SUM(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id)::int AS cohost_shares_total,
                o.guest_email, g.name AS guest_name, g.profile_photo_url,
                COALESCE(l.listing_type, 'stay') AS listing_type,
                l.experience_start_time, l.experience_duration_days,
@@ -5026,7 +5047,7 @@ module.exports = async (req, res) => {
       // calendar), so the host can prepare (owner, 9 Nov 2026).
       const UPCOMING_DAYS = 14;
       const next = await sql`
-        SELECT o.id, o.suite_name, o.listing_id, o.arrival, o.departure, o.guests, o.nights, o.payout_amount, (SELECT COALESCE(SUM(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id)::int AS cohost_shares_total, o.guest_email,
+        SELECT o.id, o.suite_name, o.listing_id, o.arrival, o.departure, o.guests, o.nights, (o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2))::float AS payout_amount, (SELECT COALESCE(SUM(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id)::int AS cohost_shares_total, o.guest_email,
                g.name AS guest_name, g.profile_photo_url, COALESCE(l.listing_type, 'stay') AS listing_type, l.experience_start_time,
                l.check_in_time, l.check_out_time, o.pet_types, o.service_animal_types, o.young_litter_count,
                COALESCE(NULLIF(btrim(l.cover_photo_url), ''), CASE WHEN jsonb_typeof(l.exterior_photo_urls->0) = 'string' THEN l.exterior_photo_urls->>0 ELSE l.exterior_photo_urls->0->>'url' END) AS cover_photo_url,
@@ -5093,7 +5114,16 @@ module.exports = async (req, res) => {
       if (s > 0) { b.payout_amount = Math.max(0, (Number(b.payout_amount) || 0) - s); b.after_cohost = true; }
       b.cohost_share = 0;
     });
-    return res.status(200).json({ listings: listingsWithLinks, hostBadge, bookings, bookingsMeta, verification, complianceNotices, today, waitingForDetails });
+    // Homes that cannot be booked yet: in a state where neither Aerva nor this
+    // host is registered for GST (_aerva-gstins.js).
+    let gstHolds = [];
+    try {
+      const AG = require('./_aerva-gstins');
+      const mine = await sql`SELECT id, property_name, host_id, listing_type, pincode, city, formatted_address FROM listings WHERE host_id = ${guest.host_id} AND status = 'approved'`;
+      const blocked = await AG.blockedIds(sql, mine);
+      gstHolds = mine.filter(l => blocked.has(Number(l.id))).map(l => ({ listingId: l.id, name: l.property_name, state: require('./_host-gst').stateName(AG.stateCodeOf(l)) }));
+    } catch (err) { gstHolds = []; }
+    return res.status(200).json({ listings: listingsWithLinks, hostBadge, bookings, bookingsMeta, verification, complianceNotices, today, waitingForDetails, gstHolds });
   } catch (err) {
     console.error('host-listings error:', err);
     return res.status(500).json({ error: 'Could not load your listings.' });

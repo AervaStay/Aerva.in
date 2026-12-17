@@ -123,7 +123,7 @@ module.exports = async (req, res) => {
                  -- Not on every database yet: read through to_jsonb so an
                  -- older one returns null instead of failing the query.
                  to_jsonb(o)->>'free_cancel_fee' AS free_cancel_fee,
-                 to_jsonb(o)->>'free_cancel_gst' AS free_cancel_gst
+                 to_jsonb(o)->>'free_cancel_gst' AS free_cancel_gst, to_jsonb(o)->>'fee_gst_rate' AS fee_gst_rate
           FROM orders o LEFT JOIN listings l ON l.id = o.listing_id
           WHERE o.razorpay_order_id = ${razorpay_order_id} AND o.status = 'paid' ORDER BY o.id`;
         let paid = null, currency = 'INR', method = null;
@@ -143,11 +143,13 @@ module.exports = async (req, res) => {
         // booked two homes together paid one amount and should see one
         // breakdown of it.
         const sum = (f) => rows.reduce((t, r) => t + (Number(r[f]) || 0), 0);
+        const feeGst = rows.reduce((t, r) => t + require('./_rates').splitFee(Number(r.guest_service_fee) || 0, r.fee_gst_rate).gst, 0);
         const charges = {
           stay: sum('subtotal'), discount: sum('discount_amount'),
           freeCancel: sum('free_cancel_fee'),
+          // GST on the service fee (18% from 18 Dec 2026) is shown inside GST, as at checkout.
           gst: sum('gst') + sum('free_cancel_gst'),
-          fee: sum('guest_service_fee'), deposit: sum('deposit_amount'),
+          fee: sum('guest_service_fee') - feeGst, feeGst, deposit: sum('deposit_amount'),
           coupon: sum('coupon_discount'), credit: sum('fee_credit_used'),
           total: sum('total')
         };
