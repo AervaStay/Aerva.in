@@ -211,9 +211,43 @@ async function createForHostCancellation(sql, orderIds) {
   return made;
 }
 
-// (creditForShorterStay — the nights not stayed back as credit — was removed
-// on 10 Nov 2026, 01:28: leaving early gives nothing back. Old credits with
-// reason 'stay_shortened' stay as they are: ordinary credit, refundable.)
+// Leaving early (_booking-changes.js; owner, 18 Dec 2026: "Aerva credit:
+// unused nights after the first 24 hours are returned as Aerva credit. Also,
+// cancellation policy rules apply"): the part of the nights not stayed that
+// the refund policy returns is held as ordinary Aerva credit, reason
+// 'stay_shortened' — used on another booking, or refunded to the original
+// payment whenever the guest asks. (From 10 Nov to 18 Dec 2026 leaving
+// early gave nothing back.) Returns { credit, back, expiresAt }.
+async function creditForShorterStay(sql, orderId, amount, { changeId = null, nights = [], policy = '' } = {}) {
+  const want = Math.max(0, Math.round(Number(amount) || 0));
+  const out = { credit: 0, back: 0, expiresAt: null };
+  if (!want) return out;
+  const o = (await sql`SELECT id, guest_id, guest_email, suite_name, razorpay_payment_id, created_at AS paid_at, to_jsonb(orders)->>'confirmation_code' AS code
+                       FROM orders WHERE id = ${Number(orderId) || 0}`)[0];
+  if (!o) return out;
+  // Paid with no money at all (credit only): it goes back onto that credit.
+  if (!o.razorpay_payment_id || !/^pay_/.test(String(o.razorpay_payment_id))) {
+    out.back = await giveBack(sql, o.id, want);
+    if (out.back >= want) return out;
+  }
+  const credit = want - out.back;
+  const which = (nights || []).filter(n => Number(n.pct) > 0).map(n => `${n.date} ${n.pct}%`).join(', ');
+  const note = `Stay shortened${o.code ? ` (booking ${o.code})` : ''}${changeId ? `, change #${changeId}` : ''}: nights not stayed, under the ${policy === 'firm' ? 'Firm' : 'Flexible'} policy${which ? ` (${which})` : ''}`;
+  const c = (await sql`INSERT INTO fee_credits (guest_id, guest_email, source_order_id, razorpay_payment_id, amount, remaining, expires_at, reason)
+            VALUES (${o.guest_id}, ${o.guest_email}, ${o.id}, ${o.razorpay_payment_id}, ${credit}, ${credit}, ${creditEnd(o.paid_at)}::timestamptz, 'stay_shortened')
+            ON CONFLICT (source_order_id) DO UPDATE SET amount = fee_credits.amount + EXCLUDED.amount, remaining = fee_credits.remaining + EXCLUDED.remaining, status = 'active',
+              expires_at = GREATEST(fee_credits.expires_at, EXCLUDED.expires_at)
+            WHERE fee_credits.status <> 'refunding' RETURNING *`)[0];
+  if (!c) throw Object.assign(new Error('Your Aerva credit is being refunded right now. Please try again in a few minutes.'), { isUserFacing: true, status: 409 });
+  out.credit = credit; out.expiresAt = c.expires_at;
+  await entry(sql, c.id, 'issued', credit, { orderId: o.id, reference: o.razorpay_payment_id, note });
+  await email(o.guest_email, `${inr(want)} is with you as Aerva credit`, `
+    <div style="font-family:sans-serif; max-width:520px; color:#1c1a17; line-height:1.6;">
+      <p>You shortened your stay at <strong>${esc(o.suite_name)}</strong>. Under the booking’s refund policy, <strong>${inr(want)}</strong> for the nights you will not stay is held for you as Aerva credit${out.expiresAt ? ` until <strong>${day(out.expiresAt)}</strong>` : ''}.</p>
+      <p>Book another stay or experience by then and it is taken off what you pay, automatically. Or have it refunded to your original payment method at any time from My Bookings — whatever is left on that date is refunded to it automatically.</p>
+      <p style="font-size:12px; opacity:0.6;">${helpLine({}, 'Questions?')}</p></div>`);
+  return out;
+}
 
 // A booking moved in part to another property of the same host for less
 // (_booking-transfers.js): the difference, after Aerva's transfer fee, is
@@ -798,4 +832,4 @@ async function forGuest(sql, guestId) {
   } catch (e) { return []; }
 }
 
-module.exports = { nonCash, refundableNow, FEE_CREDIT_DAYS, createForHostCancellation, creditForWholeBooking, creditForGroupPayers, creditForTransfer, creditForCheckinRebook, giveBack, creditOn, available, allocate, spread, claim, unclaim, recordUses, refundCredit, runExpired, forGuest, remindOnSignIn, remindQuarterly, remindEnding, creditEnd, bellNotice, wallet };
+module.exports = { creditForShorterStay, nonCash, refundableNow, FEE_CREDIT_DAYS, createForHostCancellation, creditForWholeBooking, creditForGroupPayers, creditForTransfer, creditForCheckinRebook, giveBack, creditOn, available, allocate, spread, claim, unclaim, recordUses, refundCredit, runExpired, forGuest, remindOnSignIn, remindQuarterly, remindEnding, creditEnd, bellNotice, wallet };

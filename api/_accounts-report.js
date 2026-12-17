@@ -127,6 +127,7 @@ async function recognisedBookings(sql, from, end) {
            COALESCE(o.order_type, 'stay') AS order_type,
            o.subtotal, o.gst, o.guest_service_fee, o.deposit_amount, o.total,
            COALESCE(to_jsonb(o)->>'gst_supplier', 'aerva') AS gst_supplier,
+           COALESCE((to_jsonb(o)->>'fee_gst_rate')::numeric, 0) AS fee_gst_rate, COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) AS commission_gst_rate,
            COALESCE((to_jsonb(o)->>'coupon_discount')::numeric, 0) AS coupon_discount,
            COALESCE((to_jsonb(o)->>'fee_credit_used')::numeric, 0) AS credit_used,
            -- The free cancellation add-on (_pricing.js): its price is inside
@@ -234,9 +235,12 @@ async function recognisedBookings(sql, from, end) {
   orders.forEach(o => { o.fee_credit_held = held[o.id] || 0; o.credit_from = creditFrom[o.id] || ''; o.paid_by_credit = Math.max(0, Number(o.credit_used) - (back[o.id] || 0)); });
   return orders.map(o => {
     const subtotal = r2(o.subtotal), gst = r2(o.gst), fee = r2(o.guest_service_fee), deposit = r2(o.deposit_amount);
-    const commission = r2(o.commission_amount), hostPayable = r2(o.payout_amount);
+    const commission = r2(o.commission_amount);
+    // GST on Aerva's commission (_rates.js): taken from the host's share, payable by Aerva.
+    const gstOnCommission = require('./_rates').commissionGst(commission, o.commission_gst_rate);
+    const hostPayable = r2(Number(o.payout_amount) - gstOnCommission);
     // GST stays payable on the part of the price the host keeps (the rest was refunded with it).
-    const kept = r2(commission + hostPayable);
+    const kept = r2(commission + Number(o.payout_amount));
     // GST is refunded at the cancellation's refund percentage; without one
     // (a host cancelling refunds everything), in proportion to what is kept.
     const pct = o.refund_percent != null && o.refund_percent !== '' ? Math.max(0, Math.min(100, Number(o.refund_percent))) : null;
@@ -246,7 +250,7 @@ async function recognisedBookings(sql, from, end) {
     // A GST-registered host supplied this stay (_host-gst.js): the GST is
     // theirs to pay, held by Aerva until their payout — not Aerva's output GST.
     const hostSupplied = o.gst_supplier === 'host';
-    const gstPayable = hostSupplied ? 0 : gstKept;
+    const gstOnStay = hostSupplied ? 0 : gstKept;
     const gstForHost = hostSupplied ? gstKept : 0;
     const refunded = r2(Number(o.refunded_paise) / 100);
     // Charged in money: the coupon and any Aerva credit are not money.
@@ -263,7 +267,12 @@ async function recognisedBookings(sql, from, end) {
     const keptAll = r2(charged - deposit - (refunded - r2(o.deposit_in_refund)) + paidByCredit);
     // Moved to the guest's Aerva credit: not income of this booking.
     const feeCreditHeld = r2(o.fee_credit_held);
-    const feeIncome = o.status === 'paid' ? fee : r2(Math.max(0, Math.min(fee, keptAll - commission - hostPayable - gstPayable - gstForHost - feeCreditHeld)));
+    // The service fee kept, GST on it included (fee_gst_rate, _rates.js): the
+    // GST part is payable to the government, the rest is income.
+    const feeKept = o.status === 'paid' ? fee : r2(Math.max(0, Math.min(fee, keptAll - commission - hostPayable - gstOnCommission - gstOnStay - gstForHost - feeCreditHeld)));
+    const gstOnFee = require('./_rates').splitFee(feeKept, o.fee_gst_rate).gst;
+    const feeIncome = r2(feeKept - gstOnFee);
+    const gstPayable = r2(gstOnStay + gstOnCommission + gstOnFee);
     const recognisedOn = o.status === 'cancelled' && o.cancelled_at
       ? new Date(new Date(o.cancelled_at).getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)
       : isoDay(o.arrival);
@@ -275,7 +284,7 @@ async function recognisedBookings(sql, from, end) {
       charged,
       refundedToGuest: refunded,
       commissionIncome: commission, serviceFeeIncome: feeIncome,
-      hostPayable, cohostShares: r2(o.cohost_shares), gstPayable, gstForHost, gstSupplier: hostSupplied ? 'host' : 'aerva',
+      hostPayable, cohostShares: r2(o.cohost_shares), gstPayable, gstOnStay, gstOnCommission, gstOnFee, gstForHost, gstSupplier: hostSupplied ? 'host' : 'aerva',
       // Should be 0: what the guest paid (deposit aside), less refunds, less
       // every ledger it went to. Anything else is for the CA to look at
       // (e.g. Aerva refunding its own fee as an exception, or a coupon).
@@ -494,7 +503,8 @@ async function accountsReport(sql, month) {
   // payout_amount is the hosts' side in full; co-hosts' part of it is in
   // order_cohost_shares, so the two are split here.
   const recognised = (await sql`
-    SELECT COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE) THEN o.payout_amount ELSE 0 END), 0) AS v,
+    SELECT COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE)
+                        THEN o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2) ELSE 0 END), 0) AS v,
            COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE) THEN (SELECT COALESCE(sum(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id) ELSE 0 END), 0) AS co
     FROM orders o
     WHERE (o.razorpay_payment_id ~ '^pay_[A-Za-z0-9]{14}$' AND o.razorpay_order_id ~ '^order_[A-Za-z0-9]{14}$') AND (
@@ -502,7 +512,7 @@ async function accountsReport(sql, month) {
       OR (o.status = 'cancelled' AND (o.cancelled_at AT TIME ZONE 'Asia/Kolkata') < ${end}::timestamp))`)[0];
   const recognisedCo = Number(recognised.co) || 0, recognisedHost = (Number(recognised.v) || 0) - recognisedCo;
   const paid = (await sql`
-    SELECT COALESCE(sum(p.gross - p.commission - p.cohost_shares) FILTER (WHERE p.payee_type = 'host'), 0) AS host,
+    SELECT COALESCE(sum(p.gross - p.commission - p.cohost_shares - COALESCE((to_jsonb(p)->>'commission_gst')::numeric, 0)) FILTER (WHERE p.payee_type = 'host'), 0) AS host,
            COALESCE(sum(p.gross) FILTER (WHERE p.payee_type <> 'host'), 0) AS co
     FROM payouts p WHERE p.status = 'sent' AND COALESCE(p.kind, 'booking') <> 'deposit'
       AND EXISTS (SELECT 1 FROM orders o WHERE o.id = p.order_id AND (o.razorpay_payment_id ~ '^pay_[A-Za-z0-9]{14}$' AND o.razorpay_order_id ~ '^order_[A-Za-z0-9]{14}$'))
@@ -530,7 +540,10 @@ async function accountsReport(sql, month) {
   const summary = {
     month: label,
     income: { commission: sum(bookings, 'commissionIncome'), serviceFee: sum(bookings, 'serviceFeeIncome') },
-    gstOnStaysPayable: sum(bookings, 'gstPayable'),
+    gstOnStaysPayable: sum(bookings, 'gstOnStay'),
+    gstOnCommission: sum(bookings, 'gstOnCommission'),
+    gstOnServiceFees: sum(bookings, 'gstOnFee'),
+    gstPayableAll: sum(bookings, 'gstPayable'),
     gstCollectedForHosts: sum(bookings, 'gstForHost'),
     gstPassedToHosts,
     tcsCollected,
@@ -565,7 +578,7 @@ async function accountsReport(sql, month) {
       'Only real money is counted: payments made through Razorpay, refunds Razorpay has processed and payouts actually sent. Test or dummy bookings are left out.',
       'Income is Aerva’s commission and guest service fee only. Booking amounts are held for hosts (Aerva is their payment-collection agent).',
       'Recognised at check-in, or on the cancellation date for cancelled bookings. Dates are India time.',
-      'GST payable is the GST on stays recognised this month (s.9(5)). GST on Aerva’s own fees is not included here — confirm with your CA.',
+      'GST payable is the GST on stays recognised this month (s.9(5)), plus GST on Aerva’s own fees: 18% on the commission (taken from the host’s payout) and 18% on the guest service fee (paid by the guest), for bookings made from 18 Dec 2026.',
       'TDS payable is the TDS deducted from payouts sent this month: deposit by the 7th of next month.',
       'GST-registered hosts supply their own stays: the GST on those stays is the host’s (held by Aerva until their payout, then passed to them), not Aerva’s output GST. TCS is kept back from those payouts for Aerva’s monthly TCS return (GSTR-8) — confirm the rate and dates with your CA.',
       'Razorpay’s charges are taken from Razorpay for each payment and payout (Aerva pays them). The charge before GST is an expense; the GST on it can be claimed as input tax credit. Razorpay deducts them from its settlements, so the bank receives the payments less these charges.',
@@ -615,14 +628,15 @@ async function balancesAt(sql, day) {
     SELECT COALESCE(sum(amount_paise), 0) / 100.0 AS settled FROM razorpay_settlements
     WHERE (settled_at AT TIME ZONE 'Asia/Kolkata') < ${day}::timestamp`);
   const rec = await one(sql`
-    SELECT COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE) THEN o.payout_amount ELSE 0 END), 0) AS hostside,
+    SELECT COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE)
+                        THEN o.payout_amount - round(o.commission_amount * COALESCE((to_jsonb(o)->>'commission_gst_rate')::numeric, 0) / 100, 2) ELSE 0 END), 0) AS hostside,
            COALESCE(sum(CASE WHEN (o.status = 'paid' OR (to_jsonb(o)->>'payout_on_cancel')::boolean IS TRUE) THEN (SELECT COALESCE(sum(s.amount), 0) FROM order_cohost_shares s WHERE s.order_id = o.id) ELSE 0 END), 0) AS co
     FROM orders o
     WHERE o.razorpay_payment_id ~ '^pay_[A-Za-z0-9]{14}$' AND o.razorpay_order_id ~ '^order_[A-Za-z0-9]{14}$' AND (
       (o.status = 'paid' AND o.arrival < ${day}::date)
       OR (o.status = 'cancelled' AND (o.cancelled_at AT TIME ZONE 'Asia/Kolkata') < ${day}::timestamp))`);
   const paid = await one(sql`
-    SELECT COALESCE(sum(p.gross - p.commission - p.cohost_shares) FILTER (WHERE p.payee_type = 'host' AND COALESCE(p.kind, 'booking') <> 'deposit'), 0) AS host,
+    SELECT COALESCE(sum(p.gross - p.commission - p.cohost_shares - COALESCE((to_jsonb(p)->>'commission_gst')::numeric, 0)) FILTER (WHERE p.payee_type = 'host' AND COALESCE(p.kind, 'booking') <> 'deposit'), 0) AS host,
            COALESCE(sum(p.gross) FILTER (WHERE p.payee_type <> 'host' AND COALESCE(p.kind, 'booking') <> 'deposit'), 0) AS co,
            COALESCE(sum(p.gross) FILTER (WHERE p.kind = 'deposit'), 0) AS deposit
     FROM payouts p
@@ -810,7 +824,7 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
   const backM = await overpaidRecovered(sql, start, end);
 
   const income = summary.income;
-  const gstOut = summary.gstOnStaysPayable;
+  const gstOut = summary.gstOnStaysPayable, gstComm = summary.gstOnCommission, gstFee = summary.gstOnServiceFees;
   const tdsHost = sum(payouts.filter(p => p.payee_type === 'host'), p => p.tds), tdsCo = sum(payouts.filter(p => p.payee_type !== 'host'), p => p.tds);
   const transferred = sum(bookings, b => b.serviceFeeIncome + b.commissionIncome + b.hostPayable + b.gstPayable + (b.gstForHost || 0) + (b.feeCreditHeld || 0));
   const bookingDiff = sum(bookings, b => b.difference);
@@ -867,10 +881,12 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
       L('Razorpay charges (before GST)', -r2(payFees - payFeesGst + poutFees - poutFeesGst), 'Indirect expenses: Bank charges', 'Razorpay’s fees on payments and payouts — an expense', { sign: '−' }),
       L('Income after Razorpay charges', r2(income.total - (payFees - payFeesGst + poutFees - poutFeesGst)), 'Profit and loss', 'Before Aerva’s other expenses', { strong: true })
     ] },
-    { title: 'GST', note: 'GST on Aerva’s own commission and service fee is not shown here — confirm with your CA.', lines: [
+    { title: 'GST', note: 'Output GST on stays Aerva supplies (s.9(5)) and on Aerva’s own fees — 18% on the commission and on the guest service fee, for bookings made from 18 Dec 2026. The commission GST is invoiced to hosts each month (Commission invoices CSV).', lines: [
       L('GST on bookings (s.9(5))', gstOut, 'Duties & taxes: Output GST', 'GST on stays checked in or cancelled this month — Aerva pays it to the government'),
+      L('GST on Aerva’s commission', gstComm, 'Duties & taxes: Output GST', 'Taken from hosts’ payouts on the same stays'),
+      L('GST on guest service fees', gstFee, 'Duties & taxes: Output GST', 'Paid by guests with the service fee kept on the same stays'),
       L('GST on Razorpay charges', -r2(payFeesGst + poutFeesGst), 'Duties & taxes: Input GST', 'Can be claimed as input tax credit', { sign: '−' }),
-      L('Net GST payable', r2(gstOut - payFeesGst - poutFeesGst), 'Duties & taxes', 'Before GST on Aerva’s own fees', { strong: true })
+      L('Net GST payable', r2(gstOut + gstComm + gstFee - payFeesGst - poutFeesGst), 'Duties & taxes', '', { strong: true })
     ] },
     { title: 'TDS (194-O)', note: 'Deposit with the government by the 7th of next month.', lines: [
       L('TDS on hosts', tdsHost, 'Duties & taxes: TDS payable', 'Cut from payouts to hosts this month'),
@@ -898,9 +914,9 @@ async function buildStatement(sql, { start, end, label, bookings, cash, payouts,
       ...check('co', open.cohost, [earnedCo, reimbToCo, -sum(coP, p => p.net), -sum(coP, p => p.tds), -sum(coP, p => p.deductions), backM.co], close.cohost),
       L('Closing payable', close.cohost, 'Sundry creditors: Co-hosts', 'Owed to co-hosts at month end', { strong: true })
     ] },
-    { title: 'Aerva credits (liability)', note: 'Credit held for guests: Aerva’s service fee when a host cancels, and (before 10 Nov 2026) the nights not stayed when a stay was shortened — leaving early now gives nothing back. No money moves when a credit is made or used — it was received through Razorpay on the booking it came from. Every movement, with that booking and Razorpay payment, is in the Aerva credits CSV.', lines: [
+    { title: 'Aerva credits (liability)', note: 'Credit held for guests: Aerva’s service fee when a host cancels, and the nights not stayed when a stay is shortened (under the refund policy; none from 10 Nov to 18 Dec 2026). No money moves when a credit is made or used — it was received through Razorpay on the booking it came from. Every movement, with that booking and Razorpay payment, is in the Aerva credits CSV.', lines: [
       L('Opening credits held', open.credits, 'Current liabilities: Aerva credits (guests)', 'Held for guests at the start of the month'),
-      L('Credits made', creditMade, 'Current liabilities: Aerva credits (guests)', 'From bookings a host cancelled, stays shortened during the stay before 10 Nov 2026 (from Advance from guests), and natural disasters approved by Aerva (from Advance from guests; the deposit is always refunded to the payment) — ordinary credit, used or refunded to the original payment when the guest asks', { sign: '+' }),
+      L('Credits made', creditMade, 'Current liabilities: Aerva credits (guests)', 'From bookings a host cancelled, stays shortened during the stay (under the refund policy, from Advance from guests), and natural disasters approved by Aerva (from Advance from guests; the deposit is always refunded to the payment) — ordinary credit, used or refunded to the original payment when the guest asks', { sign: '+' }),
       ...(creditBack ? [L('Given back to credits', creditBack, 'Current liabilities: Aerva credits (guests)', 'The credit part of bookings refunded this month', { sign: '+' })] : []),
       L('Used on new bookings', -creditIn, 'Current liabilities: Aerva credits (guests)', 'Taken off new bookings (to Advance from guests)', { sign: '−' }),
       L('Refunded to guests', -creditRefunded, 'Current liabilities: Aerva credits (guests)', 'Refunded through Razorpay to the original payment, at the guest’s request or when the credit period ended', { sign: '−' }),

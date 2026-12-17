@@ -703,7 +703,11 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
       const amenityCommission = Math.round((amenityTotal + animalFees) * (rates.host / 100));
       // Flat rate on the whole stay subtotal — added on top of what the
       // guest pays, never subtracted from what the host receives.
-      const guestServiceFee = Math.round(staySubtotal * (rates.guest / 100));
+      // GST on the fee (18% from 18 Dec 2026, _rates.js), added on top:
+      // guestServiceFee is what the guest pays for the fee, GST included.
+      const guestServiceFeeBase = Math.round(staySubtotal * (rates.guest / 100));
+      const guestServiceFeeGst = Math.round(guestServiceFeeBase * (rates.feeGst || 0) / 100);
+      const guestServiceFee = guestServiceFeeBase + guestServiceFeeGst;
 
       // Refundable security deposit — the host's own per-listing amount,
       // charged in full on top of everything else. Never discounted,
@@ -765,9 +769,10 @@ async function priceStay(sql, s, i, { excludeOrderId = null, at = null } = {}) {
         roomPortion,
         baseCommission,
         amenityCommission,
-        guestServiceFee,
+        guestServiceFee, guestServiceFeeBase, guestServiceFeeGst,
         commissionRatePct: rates.host,
         guestFeeRatePct: rates.guest,
+        feeGstRate: rates.feeGst || 0, commissionGstRate: rates.commissionGst || 0,
         depositAmount,
         gst: stayTax.gst,
         gstRate: stayTax.rate,
@@ -871,11 +876,13 @@ async function priceExperience(sql, ex, i, { at = null } = {}) {
   const rates = await ratesFor(sql, { listing_type: 'experience' }, at || new Date());
   const commissionRate = rates.host;
   const commissionAmount = Math.round(subtotal * (commissionRate / 100));
-  const guestServiceFee = Math.round(subtotal * (rates.guest / 100));
+  const guestServiceFeeBase = Math.round(subtotal * (rates.guest / 100));
+  const guestServiceFeeGst = Math.round(guestServiceFeeBase * (rates.feeGst || 0) / 100);
+  const guestServiceFee = guestServiceFeeBase + guestServiceFeeGst;
   const expTax = experienceGst(subtotal);
   return { detail: {
     listingId: experience.id, suite: experience.property_name, date: ex.date, endDate: endDateExclusive, durationDays, guests,
-    subtotal, commissionRate, commissionAmount, guestServiceFee, guestFeeRatePct: rates.guest, gst: expTax.gst, gstRate: expTax.rate,
+    subtotal, commissionRate, commissionAmount, guestServiceFee, guestServiceFeeBase, guestServiceFeeGst, feeGstRate: rates.feeGst || 0, commissionGstRate: rates.commissionGst || 0, guestFeeRatePct: rates.guest, gst: expTax.gst, gstRate: expTax.rate,
     // broken out for the guest-facing summary
     priceUnit: experience.experience_price_unit === 'per_person' ? 'per_person' : 'group', unitPrice: price,
     subtotalBeforeDiscount, discountAmount

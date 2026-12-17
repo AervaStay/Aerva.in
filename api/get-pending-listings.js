@@ -1926,6 +1926,43 @@ module.exports = async (req, res) => {
       return res.status(500).json({ error: 'Could not build the TCS list right now.' });
     }
   }
+  // ---- Aerva's GSTIN in each state (_aerva-gstins.js) ----
+  // GET ?aervaGstins=1 → every state Aerva is registered in, and the homes held back.
+  // POST { aervaGstin: { action: 'add', gstin, address } | { action: 'remove', id } }
+  if ((req.method === 'GET' && req.query.aervaGstins === '1') || (req.method === 'POST' && req.body && req.body.aervaGstin)) {
+    try {
+      const AG = require('./_aerva-gstins');
+      let out;
+      if (req.method === 'POST') {
+        const b = req.body.aervaGstin || {};
+        out = b.action === 'add' ? await AG.add(sql, { gstin: b.gstin, address: b.address, by: ADMIN_ACTOR })
+            : b.action === 'remove' ? await AG.remove(sql, { id: b.id, by: ADMIN_ACTOR })
+            : { error: 'Choose add or remove.', status: 400 };
+        if (out.error) return res.status(out.status || 400).json({ error: out.error });
+        await logAudit(sql, { action: b.action === 'add' ? 'aerva_gstin_added' : 'aerva_gstin_removed', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'gstin', metadata: { gstin: b.gstin || null, id: b.id || null } });
+      } else out = { gstins: await AG.list(sql) };
+      // Homes held back now: approved stays in states with no Aerva GSTIN whose host has none.
+      const live = await sql`SELECT id, property_name, host_id, listing_type, pincode, city, formatted_address FROM listings WHERE status = 'approved' AND COALESCE(listing_type, 'stay') <> 'experience'`;
+      const blocked = await AG.blockedIds(sql, live);
+      out.heldBack = live.filter(l => blocked.has(Number(l.id))).map(l => ({ id: l.id, name: l.property_name, state: require('./_host-gst').stateName(AG.stateCodeOf(l)) }));
+      return res.status(200).json(out);
+    } catch (err) {
+      console.error('aervaGstins failed:', err.message);
+      return res.status(500).json({ error: 'Could not load Aerva’s GST registrations right now.' });
+    }
+  }
+  // GET ?commissionInvoicesCsv=YYYY-MM — Aerva's commission invoices to hosts for the month (_fee-invoices.js).
+  if (req.method === 'GET' && typeof req.query.commissionInvoicesCsv === 'string') {
+    try {
+      const csv = await require('./_fee-invoices').monthCsv(sql, req.query.commissionInvoicesCsv);
+      if (csv == null) return res.status(400).json({ error: 'Choose a month.' });
+      await logAudit(sql, { action: 'commission_invoices_exported', success: true, actorType: 'admin', ...ADMIN_AUDIT, targetType: 'report', metadata: { month: req.query.commissionInvoicesCsv } });
+      return res.status(200).json({ month: req.query.commissionInvoicesCsv, csv });
+    } catch (err) {
+      console.error('commissionInvoicesCsv failed:', err.message);
+      return res.status(500).json({ error: 'Could not build the commission invoice list right now.' });
+    }
+  }
   if (req.method === 'GET' && typeof req.query.taxInvoicesCsv === 'string') {
     try {
       const csv = await require('./_tax-invoice').monthCsv(sql, req.query.taxInvoicesCsv);

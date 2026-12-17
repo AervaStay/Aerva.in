@@ -80,6 +80,7 @@
   <p class="lead">Where Aerva sends your earnings, and the payouts already sent.</p>
 
   <div id="payoutsBody"><p class="loading">Loading…</p></div>
+  <div id="commInvBox"></div>
   <div id="gstBox"></div>
 </div>
 
@@ -503,16 +504,18 @@
     const R = (v) => '\u20b9' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const anyGst = rows.some(x => x.gst > 0 || x.tcs > 0);
     const calc = [
-      ['1', 'Earnings from stays (after co-host shares)', T.gross - T.cohost],
-      ...(anyGst ? [['2', 'GST on stays, collected for you', T.gst]] : []),
+      ['#', 'Earnings from stays (after co-host shares)', T.gross - T.cohost],
+      ...(anyGst ? [['#', 'GST on stays, collected for you', T.gst]] : []),
       ['A', 'Gross amount', T.gross - T.cohost + T.gst, true],
-      ['3', 'Aerva commission', -T.commission],
-      ['4', 'TDS (section 194-O)', -T.tds],
-      ...(anyGst ? [['5', 'TCS (section 52, CGST Act)', -T.tcs]] : []),
-      ...(T.deductions ? [['6', 'Coupons and other deductions', -T.deductions]] : []),
-      ...(T.reimb ? [['7', 'Coupon reimbursements', T.reimb]] : []),
+      ['#', 'Aerva commission', -T.commission],
+      ...(T.commissionGst ? [['#', 'GST on Aerva commission (18%)', -T.commissionGst]] : []),
+      ['#', 'TDS (section 194-O)', -T.tds],
+      ...(anyGst ? [['#', 'TCS (section 52, CGST Act)', -T.tcs]] : []),
+      ...(T.deductions ? [['#', 'Coupons and other deductions', -T.deductions]] : []),
+      ...(T.reimb ? [['#', 'Coupon reimbursements', T.reimb]] : []),
       ['', 'Paid to you this month', T.net, true, true]
     ];
+    { let k = 0; calc.forEach(c => { if(c[0] === '#') c[0] = String(++k); }); }
     const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Payout statement ${esc(m)}</title><style>
       *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:26px;font-size:13px;line-height:1.5}
       h1{font-size:22px;margin:0} .sm{font-size:11.5px;color:#5a5650} .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px;margin-bottom:14px}
@@ -528,12 +531,13 @@
       <h2>Final calculation</h2>
       <table class="calc"><tbody>${calc.map(([n, l, v, sum, tot]) => `<tr class="${tot ? 't' : sum ? 's' : ''}"><td>${n ? (/[A-Z]/.test(n) ? '(' + n + ')' : n + '.') : ''} ${esc(l)}</td><td></td><td>${v < 0 ? '−' : ''}${R(Math.abs(v))}</td></tr>`).join('')}</tbody></table>
       <h2>Payouts sent (${rows.length})</h2>
-      ${rows.length ? `<div class="wide"><table><thead><tr><th>Sent</th><th>Booking</th><th>Earnings</th><th>Commission</th>${anyGst ? '<th>GST to you</th>' : ''}<th>TDS</th>${anyGst ? '<th>TCS</th>' : ''}<th>Deductions</th><th>Paid</th></tr></thead><tbody>
+      ${rows.length ? `<div class="wide"><table><thead><tr><th>Sent</th><th>Booking</th><th>Earnings</th><th>Commission</th>${T.commissionGst ? '<th>GST on commission</th>' : ''}${anyGst ? '<th>GST to you</th>' : ''}<th>TDS</th>${anyGst ? '<th>TCS</th>' : ''}<th>Deductions</th><th>Paid</th></tr></thead><tbody>
         ${rows.map(x => `<tr><td>${esc(x.sentOn)}<div class="sm">${esc(x.reference)}</div></td><td>${esc(x.listing)} · ${esc(x.booking)}<div class="sm">${esc(x.type)}${x.as === 'Co-host' ? ' · as co-host' : ''} · ${esc(x.arrival)} to ${esc(x.departure)}</div></td>
-          <td>${R(x.gross - x.cohost)}</td><td>${R(x.commission)}</td>${anyGst ? `<td>${R(x.gst)}</td>` : ''}<td>${R(x.tds)}</td>${anyGst ? `<td>${R(x.tcs)}</td>` : ''}<td>${R(x.deductions - x.reimb)}</td><td><strong>${R(x.net)}</strong></td></tr>`).join('')}
+          <td>${R(x.gross - x.cohost)}</td><td>${R(x.commission)}</td>${T.commissionGst ? `<td>${R(x.commissionGst || 0)}</td>` : ''}${anyGst ? `<td>${R(x.gst)}</td>` : ''}<td>${R(x.tds)}</td>${anyGst ? `<td>${R(x.tcs)}</td>` : ''}<td>${R(x.deductions - x.reimb)}</td><td><strong>${R(x.net)}</strong></td></tr>`).join('')}
       </tbody></table></div>` : '<p>No payouts were sent this month.</p>'}
       <ul>
         <li>TDS is deducted under section 194-O of the Income-tax Act and credited against your PAN; it shows in your Form 26AS.</li>
+        ${T.commissionGst ? '<li>GST on Aerva’s commission is charged at 18% and deducted from each payout. Aerva’s monthly tax invoice for it is under Commission invoices on this page' + (anyGst ? '; claim it as input tax credit on your GST return.' : '.') + '</li>' : ''}
         ${anyGst ? '<li>GST to you: GST guests paid on stays you supplied as a GST-registered host, for you to pay on your GST return. TCS is deposited by Aerva against your GSTIN; claim it on your return.</li>' : '<li>Aerva paid the GST on your stays as the electronic commerce operator; there is no GST for you to pay on them.</li>'}
         <li>Computer-generated statement. Questions: ${esc(d.aerva.email)}.</li>
       </ul></body></html>`;
@@ -608,6 +612,84 @@
 })();
 </script>
 <script src="aerva-header.js?v=2026-12-16a" defer></script>
+
+<script>
+// Commission invoices (api/_fee-invoices.js; owner, 18 Dec 2026): Aerva's
+// monthly tax invoice for its commission and the 18% GST on it, deducted
+// from payouts. Hosts only, never a co-host.
+(function(){
+  const box = document.getElementById('commInvBox');
+  const API = (window.AERVA_API || 'https://aerva-in.vercel.app') + '/api/host-listings';
+  const token = (function(){ try{ return localStorage.getItem('aerva_guest_session'); }catch(e){ return null; } })();
+  if(!box || !token) return;
+  if(window.AervaCohost && typeof window.AervaCohost.get === 'function' && window.AervaCohost.get()) return;
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const R = (v) => '\u20b9' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const monthName = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const dayName = (d) => new Date(String(d).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  let list = [];
+  function invoiceDoc(v){
+    const S = v.supplier || {}, T = v.totals || {}, intra = !!v.intra;
+    const rows = (v.lines || []).map(l => `<tr><td>${esc(l.description)}<div class="sm">SAC ${esc(l.sac)} · ${esc(l.sacName)}</div></td><td class="n">${R(l.taxable)}</td><td class="n">${l.rate}%</td>`
+      + (intra ? `<td class="n">${R(l.cgst)}</td><td class="n">${R(l.sgst)}</td>` : `<td class="n">${R(l.igst)}</td>`) + `<td class="n">${R(Number(l.taxable) + Number(l.tax))}</td></tr>`).join('');
+    const bill = v.billTo ? `<p><strong>${esc(v.billTo.name)}</strong><br>GSTIN ${esc(v.billTo.gstin)}<br>${esc(v.billTo.address)}</p>` : `<p><strong>${esc(v.recipient && v.recipient.name)}</strong></p>`;
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Tax invoice ${esc(v.invoiceNo)}</title><style>
+      *{box-sizing:border-box} body{font-family:Georgia,'Times New Roman',serif;color:#1c1b19;margin:0;padding:26px;font-size:13px;line-height:1.5}
+      .top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid #1c1b19;padding-bottom:12px} h1{font-size:22px;margin:0}
+      .brand{font-size:22px;font-weight:600} .sm{font-size:11.5px;color:#5a5650} .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 26px;margin:14px 0}
+      .grid h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7a6a4f;margin:0 0 4px} .grid p{margin:0}
+      table{width:100%;border-collapse:collapse;margin:10px 0} th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;text-align:left;border-bottom:1px solid #1c1b19;padding:5px}
+      td{border-bottom:1px solid #e7e0d4;padding:6px 5px;vertical-align:top} .n{text-align:right;white-space:nowrap} .tot td{font-weight:700;border-bottom:2px solid #1c1b19}
+      @media (max-width:560px){ body{padding:12px;font-size:12px} .grid{grid-template-columns:1fr} }
+      @media print{ body{padding:0} @page{margin:14mm} }
+    </style></head><body>
+      <div class="top"><div><div class="brand">${esc(S.brand || 'Aerva Stays')}</div><div class="sm">${esc(S.name)} · ${esc(S.address)}<br>GSTIN ${esc(S.gstin)} · PAN ${esc(S.pan)} · LLPIN ${esc(S.llpin)}<br>${esc(S.email)}</div></div>
+        <div style="text-align:right"><h1>TAX INVOICE</h1><div>No. <strong>${esc(v.invoiceNo)}</strong></div><div>Date ${esc(dayName(v.invoiceDate))}</div><div class="sm">Original for recipient</div></div></div>
+      <div class="grid"><div><h3>Billed to</h3>${bill}</div>
+        <div><h3>Place of supply</h3><p>${esc(v.placeOfSupply && v.placeOfSupply.name)} (state code ${esc(v.placeOfSupply && v.placeOfSupply.code)})</p><p class="sm">Tax payable on reverse charge: No</p></div>
+        <div><h3>For</h3><p>${esc(v.booking && v.booking.suite)}</p></div></div>
+      <table><thead><tr><th>Description</th><th class="n">Taxable value</th><th class="n">Rate</th>${intra ? '<th class="n">CGST</th><th class="n">SGST</th>' : '<th class="n">IGST</th>'}<th class="n">Amount</th></tr></thead>
+        <tbody>${rows}<tr class="tot"><td>Total</td><td class="n">${R(T.taxable)}</td><td></td>${intra ? `<td class="n">${R(T.cgst)}</td><td class="n">${R(T.sgst)}</td>` : `<td class="n">${R(T.igst)}</td>`}<td class="n">${R(T.invoiceTotal)}</td></tr></tbody></table>
+      <p><strong>Invoice total in words:</strong> ${esc(v.inWords)}</p>
+      <p class="sm">${esc(v.note)}</p>
+      <p class="sm" style="border-top:1px solid #e7e0d4; padding-top:8px; margin-top:18px;">This is a computer-generated invoice and needs no signature. Questions: ${esc(S.email || 'hello@aerva.in')}.</p>
+    </body></html>`;
+  }
+  function open(v){
+    document.getElementById('commInvOverlay')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'commInvOverlay'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', 'Tax invoice ' + v.invoiceNo);
+    wrap.style.cssText = 'position:fixed; inset:0; z-index:5000; background:rgba(20,18,15,.55); display:flex; align-items:center; justify-content:center; padding:12px;';
+    wrap.innerHTML = '<div style="background:#fffdf9; border-radius:14px; width:min(900px,100%); height:min(92vh,1100px); display:flex; flex-direction:column; overflow:hidden;">'
+      + '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid #ece4d8; flex-wrap:wrap;"><strong style="font-family:\'Bodoni Moda\',Georgia,serif; font-weight:500; font-size:18px;">Tax invoice ' + esc(v.invoiceNo) + '</strong>'
+      + '<span style="display:flex; gap:8px;"><button type="button" class="btn-solid" data-ci="print">Print or save as PDF</button><button type="button" class="btn-line" data-ci="close">Close</button></span></div>'
+      + '<iframe title="Tax invoice" style="flex:1; border:0; width:100%; background:#fff;"></iframe></div>';
+    document.body.appendChild(wrap);
+    const frame = wrap.querySelector('iframe'); frame.srcdoc = invoiceDoc(v);
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if(e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('click', (e) => {
+      if(e.target === wrap) return close();
+      const b = e.target.closest('[data-ci]'); if(!b) return;
+      if(b.dataset.ci === 'close') return close();
+      try{ frame.contentWindow.focus(); frame.contentWindow.print(); }catch(err){}
+    });
+  }
+  fetch(API + '?commissionInvoices=1', { headers: { 'Authorization': 'Bearer ' + token } })
+    .then(r => r.ok ? r.json() : null).then(d => {
+      if(!d || (!(d.invoices || []).length && !d.pendingMonth)) return;
+      list = d.invoices || [];
+      box.innerHTML = `<div class="card"><h2>Commission invoices</h2>
+        <p class="note" style="opacity:0.85;">Aerva’s tax invoice for its commission and the 18% GST on it, which are deducted from your payouts. One each month, for the payouts sent in that month${list.some(v => v.billTo) ? '; with your GSTIN, you can claim the GST as input tax credit' : ''}.</p>
+        ${list.map((v, i) => `<div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; border-top:1px solid #f0e9df; padding:12px 0;">
+          <span><strong>${esc(monthName(v.month))}</strong> · ${esc(v.invoiceNo)}<br><span class="note" style="margin:0;">Commission ${R(v.totals.taxable)} + GST ${R(v.totals.tax)} = ${R(v.totals.invoiceTotal)}${v.billTo ? ' · GSTIN ' + esc(v.billTo.gstin) : ''}</span></span>
+          <button type="button" class="btn-line" data-ci-open="${i}">View</button></div>`).join('')}
+        ${d.pendingMonth ? `<p class="note" style="border-top:1px solid #f0e9df; padding-top:12px; margin-bottom:0;">${esc(monthName(d.pendingMonth))}: the invoice is issued once the month ends.</p>` : ''}</div>`;
+      box.querySelectorAll('[data-ci-open]').forEach(b => b.addEventListener('click', () => open(list[Number(b.dataset.ciOpen)])));
+    }).catch(() => {});
+})();
+</script>
 
 <script>
 // GST registration (api/_host-gst.js; owner, 18 Dec 2026: "same as MMT").

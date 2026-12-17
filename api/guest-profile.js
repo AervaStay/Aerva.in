@@ -90,11 +90,17 @@ function changeView(qc) {
   if (q.petFeeAmount) lines.push({ label: 'Pet fee', amount: q.petFeeAmount });
   // The free cancellation add-on stays with the booking (_booking-changes.js).
   if (q.freeCancelFee) lines.push({ label: q.freeCancelExtra ? `Free cancellation (₹${Number(q.freeCancelExtra).toLocaleString('en-IN')} more for the added nights)` : 'Free cancellation (kept)', amount: q.freeCancelFee });
-  if (q.gst || q.freeCancelGst) lines.push({ label: 'GST', amount: (q.gst || 0) + (q.freeCancelGst || 0) });
-  lines.push({ label: 'Guest service fee', amount: q.guestServiceFee });
+  // GST on the service fee (18% from 18 Dec 2026) is in the GST line, as at checkout.
+  const feeGst = Number(q.guestServiceFeeGst) || 0;
+  if (q.gst || q.freeCancelGst) lines.push({ label: feeGst ? 'GST on the stay' : 'GST', amount: (q.gst || 0) + (q.freeCancelGst || 0) });
+  lines.push({ label: 'Guest service fee', amount: q.guestServiceFee - feeGst });
+  if (feeGst) lines.push({ label: `GST on the service fee (${Number(q.feeGstRate) || 18}%)`, amount: feeGst });
   if (q.depositAmount) lines.push({ label: 'Refundable deposit', amount: q.depositAmount });
   // Leaving early (owner, 10 Nov 2026 01:28): the nights not stayed stay paid.
-  if (qc.leavingEarly) lines.push({ label: 'Nights you don’t stay (not refunded)', amount: qc.leavingEarly.notRefunded });
+  // Leaving early (owner, 18 Dec 2026): the part the refund policy returns
+  // comes back as Aerva credit; the rest of the nights not stayed is kept.
+  if (qc.leavingEarly && qc.leavingEarly.credit > 0) lines.push({ label: 'Back to you as Aerva credit (nights not stayed, under the refund policy)', amount: qc.leavingEarly.credit });
+  if (qc.leavingEarly && qc.leavingEarly.notRefunded > 0) lines.push({ label: 'Nights not stayed, not returned under the refund policy', amount: qc.leavingEarly.notRefunded });
   return { summary: qc.summary, lines, oldTotal: qc.oldTotal, newTotal: qc.newTotal, difference: qc.difference, couponNotReturned: qc.couponNotReturned || 0,
            leavingEarly: qc.leavingEarly || null };
 }
@@ -782,7 +788,8 @@ module.exports = async (req, res) => {
             suite: o.suite_name || 'Your booking', listingId: o.listing_id, arrival: day(o.arrival), departure: day(o.departure),
             nights: Number(o.nights) || 0, guests: Number(o.guests) || 1,
             subtotal: n(o.subtotal), gst: n(o.gst), freeCancelFee: n(o.free_cancel_fee), freeCancelGst: n(o.free_cancel_gst),
-            guestServiceFee: n(o.guest_service_fee), depositAmount: n(o.deposit_amount), feeCreditUsed: n(o.fee_credit_used),
+            guestServiceFee: n(o.guest_service_fee), guestServiceFeeGst: require('./_rates').splitFee(n(o.guest_service_fee), o.fee_gst_rate).gst,
+            depositAmount: n(o.deposit_amount), feeCreditUsed: n(o.fee_credit_used),
             date: day(o.arrival)
           };
           const codes = o.confirmation_code ? [{ item: item.suite, code: o.confirmation_code }] : [];

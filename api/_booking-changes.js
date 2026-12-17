@@ -13,13 +13,21 @@ require('./_email-shell');
 // however long the host takes to answer (until check-out day begins).
 // During a stay check-in cannot move and the check-in night is always
 // kept: the new check-out is the day after check-in or later. LEAVING
-// EARLY (owner, 10 Nov 2026 01:28): a guest may still shorten the stay once
-// it has started, so the dates are freed — but there is no refund and no
-// Aerva credit for the nights not stayed, and the host is paid in full for
-// the original dates (commission as normal). Such a change keeps every
-// money column of the booking as paid (quote.keepPaid); the guest is informed
-// "Leaving early: you won't get anything back for the nights you don't
-// stay." before confirming. A change during the stay that costs MORE is
+// EARLY: a guest may still shorten the stay once it has started, so the
+// dates are freed. (Owner, 10 Nov 2026: nothing back. Owner, 18 Dec 2026:
+// "Aerva credit: unused nights after the first 24 hours are returned as
+// Aerva credit. Also, cancellation policy rules apply" — and the host pays
+// for it.) Each night not stayed is treated as cancelled at the moment the
+// change is asked for, under the booking's refund policy tiers, counted to
+// that night's check-in time: e.g. Flexible, a night 2–4 days away 30%,
+// 5–9 days 50%; Firm, 5–29 days 50%. A night less than the last tier away
+// (Flexible under 2 days, Firm under 5 — so always the next 24 hours) gives
+// nothing. That part of the night's price and its GST is held as Aerva
+// credit (reason 'stay_shortened'), never refunded to the payment at once;
+// the booking's price, GST, commission and host payout go down by it (an
+// amount already paid out comes off the host's next payout). Aerva's service
+// fee is kept, and the booking's total stays as paid (quote.keepPaid; the
+// credit is the difference). The guest sees the credit before confirming. A change during the stay that costs MORE is
 // paid as usual. Before check-in a cheaper change still refunds the
 // difference to the payment. The limit is checked when asking, when the
 // host answers, when paying and when applying.
@@ -149,7 +157,7 @@ async function couponShareOfCut(sql, o, q, refundOwed, ids) {
 
 async function loadBooking(sql, orderId) {
   const load = async (id) => (await sql`
-    SELECT o.*, l.property_name, l.property_type, l.host_id, l.timezone, l.max_guests, l.pet_friendly, l.max_pets_allowed,
+    SELECT o.*, l.property_name, l.property_type, l.host_id, l.timezone, to_jsonb(l)->>'check_in_time' AS listing_check_in_time, l.max_guests, l.pet_friendly, l.max_pets_allowed,
            l.allowed_pet_types, l.pet_fee, l.listing_type, l.experience_type, l.hosting_listing_id,
            (now() AT TIME ZONE COALESCE(NULLIF(btrim(l.timezone), ''), 'Asia/Kolkata'))::date AS local_today
     FROM orders o JOIN listings l ON l.id = o.listing_id WHERE o.id = ${id}`)[0];
@@ -203,7 +211,32 @@ function windowLabel(arrivalStr) {
   const d = new Date(arrivalStr + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1);
   return '10 AM on ' + d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 }
-const LEAVING_EARLY = 'Leaving early: no refund is made for the nights you do not stay.';
+const LEAVING_EARLY = 'Leaving early: nights you do not stay are returned as Aerva credit under this booking’s refund policy. Nights less than the policy’s last window away (the next 24 hours always) are not returned.';
+
+// Leaving early (see the top): the Aerva credit for the nights dropped, night
+// by night under the refund policy tiers, counted from `nowMs`.
+function earlyCreditFor(o, q, nowMs = Date.now()) {
+  const C = require('./_cancellations');
+  const { daysBeforeCheckIn } = require('./_booking-rules');
+  const oldDep = o.departureStr, newDep = String(q.departure || '').slice(0, 10);
+  const dates = [];
+  for (let d = new Date(newDep + 'T00:00:00Z'); d.toISOString().slice(0, 10) < oldDep && dates.length < 400; d.setUTCDate(d.getUTCDate() + 1)) dates.push(d.toISOString().slice(0, 10));
+  const dSub = Math.max(0, Number(o.subtotal) - Number(q.subtotal)), dGst = Math.max(0, Number(o.gst) - Number(q.gst));
+  const out = { credit: 0, creditSub: 0, creditGst: 0, nights: [], policy: C.policyKey(o.cancellation_policy) };
+  if (!dates.length || !(dSub > 0)) return out;
+  let pctSum = 0;
+  for (const date of dates) {
+    const days = daysBeforeCheckIn(date, o.timezone || 'Asia/Kolkata', o.listing_check_in_time || '2:00 PM', nowMs);
+    const t = C.policyTier(o.cancellation_policy, days);
+    const pct = t.pct || 0;
+    pctSum += pct;
+    out.nights.push({ date, days, pct });
+  }
+  out.creditSub = Math.round(dSub / dates.length * pctSum / 100);
+  out.creditGst = Math.round(dGst / dates.length * pctSum / 100);
+  out.credit = out.creditSub + out.creditGst;
+  return out;
+}
 const CLOSED = 'This booking can no longer be changed. Once a stay has started, changes can be asked for until 10 AM on the day after check-in.';
 
 async function assertChangeable(sql, o, guestId, requestedAt = null) {
@@ -369,13 +402,15 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
   addOnAfterChange(q, o);
   // Whole rupees, as stored (a listing's deposit may have paise).
   let newTotal = Math.round(q.subtotal + q.gst + q.guestServiceFee + Number(q.depositAmount) + q.freeCancelFee + q.freeCancelGst);
-  // Leaving early (the stay has started and the change costs less): nothing
-  // comes back — the booking keeps everything as paid and the host is paid
-  // for the original dates (owner, 10 Nov 2026 01:28).
+  // Leaving early (the stay has started and the change costs less): the
+  // nights dropped come back as Aerva credit under the refund policy (owner,
+  // 18 Dec 2026); the rest stays paid. The total stays as paid.
   let leavingEarly = null;
   if (o.started && newTotal < o.totalNow) {
-    leavingEarly = { notRefunded: o.totalNow - newTotal, message: LEAVING_EARLY };
+    const early = earlyCreditFor(o, q);
+    leavingEarly = { notRefunded: Math.max(0, o.totalNow - newTotal - early.credit), credit: early.credit, nights: early.nights, policy: early.policy, message: LEAVING_EARLY };
     q.keepPaid = true;
+    q.earlyCredit = early;
     newTotal = o.totalNow;
   }
   // A confirmed group (split-payment) booking is non-refundable if plans change
@@ -395,7 +430,7 @@ async function quoteChange(sql, orderId, guestId, input, requestedAt = null) {
   if (removed) parts.push(`Removed ${removed} add-on${removed === 1 ? '' : 's'}`);
   if (q.freeCancelExtra > 0 && parts.length) parts.push(`Free cancellation for the added night${Math.max(0, q.nights - Number(o.nights)) === 1 ? '' : 's'}: ${inr(q.freeCancelExtra)} + GST`);
   return { booking: o, kind: 'stay', input: { arrival, departure, adults, children, infants: Math.max(0, Math.floor(Number(input.infants) || 0)), pets: s.pets, petTypes: s.petTypes, amenityIds },
-           quote: Object.assign({ kind: 'stay' }, q), oldTotal: o.totalNow, newTotal, difference: newTotal - o.totalNow, summary: parts.join('; ') + (leavingEarly && parts.length ? '; leaving early (no refund for the nights not stayed)' : ''),
+           quote: Object.assign({ kind: 'stay' }, q), oldTotal: o.totalNow, newTotal, difference: newTotal - o.totalNow, summary: parts.join('; ') + (leavingEarly && parts.length ? (leavingEarly.credit > 0 ? `; leaving early (${inr(leavingEarly.credit)} back as Aerva credit)` : '; leaving early (nothing back for the nights not stayed)') : ''),
            leavingEarly,
            couponNotReturned: await couponShareOfCut(sql, o, Object.assign({ kind: 'stay' }, q), Math.max(0, o.totalNow - newTotal), [o.id]) };
 }
@@ -517,8 +552,9 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
     } catch (err) { console.error('order_amenities not updated:', err.message); }
     try { await sql`UPDATE order_cohost_shares SET amount = round(${payout}::numeric * percent / 100) WHERE order_id = ${orderId}`; } catch (e) { /* none */ }
   };
-  // Leaving early (quote.keepPaid): no refund, no credit; the money stays as paid.
-  if (q.keepPaid && refundOwed > 0) throw userError('This change was priced as leaving early, so nothing is refunded. Please ask again.', 409);
+  // Leaving early (quote.keepPaid): no refund to the payment; any credit is Aerva credit.
+  if (q.keepPaid && refundOwed > 0) throw userError('This change was priced as leaving early, so nothing is refunded to your payment. Please ask again.', 409);
+  const early = q.keepPaid && q.earlyCredit && Number(q.earlyCredit.credit) > 0 ? q.earlyCredit : null;
   let plan = null;
   try {
     // Lower total: the refund owed is written down BEFORE the booking
@@ -583,6 +619,15 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
               depositStatus: o.deposit_status }
           : { subtotal: d.subtotal, discount: d.discountAmount || 0, gst: d.gst, fee: d.guestServiceFee, total: v.total, rate: v.rate, commission: v.commission, payout: v.payout,
               deposit: d.depositAmount, depositStatus: d.depositAmount > 0 ? 'held' : 'none' };
+        // The nights returned as Aerva credit come off the price, GST,
+        // commission and the host's payout; the total stays as paid.
+        if (early) {
+          const dComm = Math.round(Number(early.creditSub) * (Number(o.commission_rate) || 0) / 100);
+          m.subtotal = Math.max(0, m.subtotal - Number(early.creditSub));
+          m.gst = Math.max(0, m.gst - Number(early.creditGst));
+          m.commission = Math.max(0, m.commission - dComm);
+          m.payout = Math.max(0, m.payout - (Number(early.creditSub) - dComm));
+        }
         if (q.keepPaid) v.payout = m.payout;
         const up = await withMoney(sql`
           UPDATE orders SET arrival = ${input.arrival}, departure = ${input.departure}, nights = ${d.nights}, guests = ${d.guests},
@@ -610,6 +655,16 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
     throw err;
   }
   await releaseClaim(sql, ids, claim);
+  // Leaving early: the credit for the nights returned (_fee-credits.js).
+  let earlyMade = 0;
+  if (early) {
+    try { earlyMade = (await require('./_fee-credits').creditForShorterStay(sql, o.id, early.credit, { changeId: change.id, nights: early.nights, policy: early.policy })).credit; }
+    catch (err) {
+      console.error('leaving-early credit not made (make it by hand):', o.id, err.message);
+      await logAudit(sql, { action: 'leaving_early_credit_failed', success: false, actorType: 'system', targetType: 'order', targetId: o.id,
+        metadata: { changeId: change.id, credit: early.credit, error: String(err.message || err).slice(0, 300) } });
+    }
+  }
 
   // Paid out already (payouts go the day after check-in): a change during
   // the stay is settled against it — less owed comes off the next payout,
@@ -646,7 +701,7 @@ async function applyChange(sql, razorpay, change, { paymentId = null } = {}) {
     metadata: { changeId: change.id, difference: change.difference, refundedInr, couponBack, couponNotReturned: couponLostPart, refundFailed, paymentId, summary: change.summary, leavingEarly: !!q.keepPaid } });
   const couponLost = couponLostPart + Math.max(0, couponBack - (back.credit || 0));
   const money = change.difference > 0 ? `Paid: ${inr(change.difference)}.`
-    : q.keepPaid ? 'Leaving early: no refund is made for the nights not stayed.'
+    : q.keepPaid ? (early ? `Leaving early: ${inr(early.credit)} for the nights not stayed is held as Aerva credit, under the refund policy.` : 'Leaving early: nothing is returned for the nights not stayed, under the refund policy.')
     : change.difference < 0 ? `Refund: ${inr(refundedInr)}${back.credit ? ` plus ${inr(back.credit)} back on your Aerva credit` : ''}${couponLost > 0 ? ` (the ${inr(couponLost)} paid by coupon is not returned)` : ''}.${refundFailed ? ' The refund is delayed; Aerva is sending it and will follow up.' : ''}` : '';
   await postThreadMessage(sql, o.id, 'host', `Booking changed. ${change.summary}. ${money}`.trim());
   const host = (await sql`SELECT email FROM guests WHERE host_id = ${o.host_id} ORDER BY id LIMIT 1`)[0];

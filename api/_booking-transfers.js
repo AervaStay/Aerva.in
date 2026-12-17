@@ -409,6 +409,7 @@ async function applyTransfer(sql, razorpay, change, { paymentId = null } = {}) {
     }
     // GST supplier for the home(s) the booking is at now (_host-gst.js).
     await require('./_host-gst').restampOrders(sql, [o.id, ...newIds]);
+    await require('./_rates').copyFeeGstRates(sql, o.id, newIds);
   } catch (err) {
     await releaseClaim(sql, ids, claim);
     throw err;

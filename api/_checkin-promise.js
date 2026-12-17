@@ -745,6 +745,7 @@ async function applyRebook(sql, razorpay, change, { paymentId = null } = {}) {
     }
     // GST supplier for the new home (_host-gst.js).
     await require('./_host-gst').restampOrders(sql, [newId]);
+    await require('./_rates').copyFeeGstRates(sql, o.id, [newId]);
   } catch (err) {
     if (claim && o) await C.releaseClaim(sql, [o.id], claim);
     await sql`UPDATE checkin_reports SET status = 'confirmed', rebook_change_id = NULL WHERE id = ${reportId} AND status = 'rebooking'`;

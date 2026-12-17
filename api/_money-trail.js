@@ -110,11 +110,15 @@ async function trail(sql, orderId) {
   const couponBack = o.status === 'cancelled' ? sum(couponsBack.filter(c => Number(c.amount) <= coupon + 0.001), c => c.amount) : 0;
 
   // Host and co-hosts.
-  const hostShare = r2(o.status === 'paid' || j.payout_on_cancel === true ? o.payout_amount : 0);
   const commission = r2(o.status === 'paid' || j.payout_on_cancel === true ? o.commission_amount : 0);
+  // GST on Aerva's commission (_rates.js): taken from the host's share.
+  const commissionGst = require('./_rates').commissionGst(commission, j.commission_gst_rate);
+  const hostShare = r2(o.status === 'paid' || j.payout_on_cancel === true ? Number(o.payout_amount) - commissionGst : 0);
   const cohostRows = await soft(sql`SELECT COALESCE(sum(amount), 0) AS v FROM order_cohost_shares WHERE order_id = ${o.id}`, [{ v: 0 }]);
   const cohostShares = hostShare > 0 ? r2(cohostRows[0].v) : 0;
   const payoutRows = await soft(sql`SELECT p.id, COALESCE(p.kind, 'booking') AS kind, p.payee_type, p.gross, p.commission, p.cohost_shares, p.deductions, p.tds,
+                                           COALESCE((to_jsonb(p)->>'commission_gst')::numeric, 0) AS commission_gst, COALESCE((to_jsonb(p)->>'gst_passed')::numeric, 0) AS gst_passed,
+                                           COALESCE((to_jsonb(p)->>'tcs')::numeric, 0) AS tcs,
                                            p.tds_rate, p.tds_reason, p.net, p.status, p.failure_reason, p.razorpayx_payout_id, p.reference, p.sent_at, p.created_at,
                                            to_jsonb(p)->>'arriving_by' AS arriving_by, h.name AS host_name, gu.name AS cohost_name
                                     FROM payouts p LEFT JOIN hosts h ON h.id = p.host_id LEFT JOIN guests gu ON gu.id = p.payee_guest_id
@@ -123,15 +127,17 @@ async function trail(sql, orderId) {
     // What this payout row says the payee earns (before TDS): a host's row
     // carries the booking price, less commission and co-host shares.
     const earns = p.payee_type === 'host' && p.kind === 'booking'
-      ? r2(Number(p.gross) - Number(p.commission || 0) - Number(p.cohost_shares || 0))
+      ? r2(Number(p.gross) - Number(p.commission || 0) - Number(p.cohost_shares || 0) - Number(p.commission_gst || 0))
       : r2(p.gross);
+    // Not earnings: GST passed to a GST-registered host, less TCS (_host-gst.js).
+    const passed = r2(Number(p.gst_passed || 0) - Number(p.tcs || 0));
     return { id: p.id, kind: p.kind, to: p.payee_type === 'cohost' ? 'Co-host' : 'Host', name: p.payee_type === 'cohost' ? (p.cohost_name || '') : (p.host_name || ''),
       earns, tds: r2(p.tds), tdsRate: Number(p.tds_rate) || 0, tdsReason: p.tds_reason || '', deductions: r2(p.deductions), net: r2(p.net),
       // 'due' after an attempt the bank refused: a failure, not just waiting.
       state: p.status === 'due' && /^Last attempt:/.test(String(p.failure_reason || '')) ? 'failed' : (PAYOUT_STATE[p.status] || 'waiting'), status: p.status, razorpayId: p.razorpayx_payout_id || p.reference || '', why: p.failure_reason || '',
       sentAt: p.sent_at, dueOn: p.arriving_by || null,
       // net must be what they earn less TDS and anything deducted for an earlier debt
-      netCheck: r2(earns - Number(p.tds || 0) - Number(p.deductions || 0) - Number(p.net)) };
+      netCheck: r2(earns - Number(p.tds || 0) - Number(p.deductions || 0) + passed - Number(p.net)) };
   });
   const bookingPayouts = payouts.filter(p => p.kind === 'booking' || /^adjustment|^rest/.test(p.kind));
   const depositToHost = sum(payouts.filter(p => p.kind === 'deposit'), p => p.earns);
@@ -148,9 +154,11 @@ async function trail(sql, orderId) {
   })();
   const depositHeld = ['held', 'disputed'].includes(String(o.deposit_status || '')) ? r2(o.deposit_amount) : 0;
   const placedBeforeFee = r2(sum(refundedLive, r => r.amount) + creditMade + couponBack + creditGivenBack
-    + hostShare + depositToHost + commission + gstNow + depositHeld);
+    + hostShare + depositToHost + commission + commissionGst + gstNow + depositHeld);
   const feeKept = o.status === 'paid' ? fee : r2(moneyIn - placedBeforeFee);
   const placed = r2(placedBeforeFee + (o.status === 'paid' ? fee : feeKept));
+  // The fee kept carries its GST (fee_gst_rate, _rates.js): GST, not Aerva's.
+  const feeSplit = require('./_rates').splitFee(Math.max(0, feeKept), j.fee_gst_rate);
   const difference = r2(moneyIn - placed);
 
   // ---------------- CHECKS ----------------
@@ -170,7 +178,12 @@ async function trail(sql, orderId) {
   refunds.filter(r => r.state === 'moving' && r.at && Date.now() - new Date(r.at).getTime() > 10 * 864e5).forEach(r => problems.push({ amount: r.amount, text: `Refund of ${rs(r.amount)} still not confirmed by Razorpay after 10 days` }));
   payouts.filter(p => p.state === 'failed').forEach(p => problems.push({ amount: p.net, text: `${p.to} payout of ${rs(p.net)} failed: ${(p.why || 'no reason given').replace(/^Last attempt:\s*/, '')}` }));
   payouts.filter(p => Math.abs(p.netCheck) >= 0.01).forEach(p => problems.push({ amount: p.netCheck, text: `${p.to} payout #${p.id}: earns ${rs(p.earns)} − TDS ${rs(p.tds)} − deductions ${rs(p.deductions)} ≠ ${rs(p.net)} sent` }));
-  const hostRowsEarn = sum(bookingPayouts, p => p.earns);
+  // Paid out before the booking was reduced (a change during the stay, a
+  // stay shortened): the overpaid part is recorded to come off the host's
+  // later payouts (_payouts.js settleAfterPayout), so it is not a problem here.
+  const overpaid = await soft(sql`SELECT COALESCE(sum(amount), 0) AS v FROM host_penalties WHERE order_id = ${o.id}
+                                  AND COALESCE(to_jsonb(host_penalties)->>'kind', '') = 'overpaid' AND COALESCE(status, 'owed') <> 'cancelled' AND payer_guest_id IS NULL`, [{ v: 0 }]);
+  const hostRowsEarn = r2(sum(bookingPayouts, p => p.earns) - Number(overpaid[0].v || 0));
   if (bookingPayouts.length && Math.abs(hostRowsEarn - hostShare) >= 0.01 && !payouts.some(p => p.state === 'waiting' && /on hold/i.test(p.why))) {
     problems.push({ amount: r2(hostShare - hostRowsEarn), text: `Host's share is ${rs(hostShare)} but the payouts add up to ${rs(hostRowsEarn)}` });
   }
@@ -195,8 +208,8 @@ async function trail(sql, orderId) {
       // 2026: its TDS was missing from what Aerva holds for the government).
       sentNet: sum(ownPaid, p => p.net), tds: sum(ownPaid, p => p.tds),
       notSent: r2(Math.max(0, hostShare - sum(sent, p => p.earns)) + Math.max(0, depositToHost - sum(payouts.filter(p => p.kind === 'deposit' && p.state === 'done'), p => p.earns))) },
-    aerva: { commission, serviceFee: feeKept, total: r2(commission + feeKept) },
-    gst: gstNow,
+    aerva: { commission, serviceFee: feeSplit.base, total: r2(commission + feeSplit.base) },
+    gst: r2(gstNow + commissionGst + feeSplit.gst), gstOnFees: { commission: commissionGst, serviceFee: feeSplit.gst },
     deposit: { amount: r2(o.deposit_amount), status: o.deposit_status || 'none', held: depositHeld, toHost: depositToHost,
       refunded: sum(refundedLive.filter(r => r.deposit), r => r.amount) + depositInCancelRefund },
     check: { in: moneyIn, placed, difference, ok: problems.length === 0, problems, notes }

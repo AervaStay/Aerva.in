@@ -151,7 +151,7 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     doc.font('Helvetica').fontSize(8.5).fillColor('#888').text(`${bids.length ? `Booking ID: ${bids.join(', ')}   ·   ` : ''}Payment reference: ${razorpayOrderId}`, L, doc.y);
     doc.moveDown(1.4);
 
-    let sumSubtotal = 0, sumGst = 0, sumFee = 0, sumDeposit = 0, sumFreeCancel = 0;
+    let sumSubtotal = 0, sumGst = 0, sumFee = 0, sumFeeGst = 0, sumDeposit = 0, sumFreeCancel = 0;
     const kv = (k, v) => {
       const y = doc.y;
       doc.font('Helvetica').fontSize(10).fillColor(SOFT).text(k, L, y, { width: 105 });
@@ -195,6 +195,7 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       doc.moveDown(1.2);
       sumSubtotal += Number(s.subtotal) || 0;
       sumFee += Number(s.guestServiceFee) || 0;
+      sumFeeGst += Number(s.guestServiceFeeGst) || 0;
       sumDeposit += Number(s.depositAmount) || 0;
     });
 
@@ -220,6 +221,7 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
       doc.moveDown(1.2);
       sumSubtotal += Number(ex.subtotal) || 0;
       sumFee += Number(ex.guestServiceFee) || 0;
+      sumFeeGst += Number(ex.guestServiceFeeGst) || 0;
     });
 
     // ---- What was paid ---- (not on a gift's copy: a gift never shows its price)
@@ -241,7 +243,9 @@ function generateBookingConfirmationPdf(stays, experiences, razorpayOrderId, cha
     row('Bookings', fmt(sumSubtotal));
     if (sumFreeCancel > 0) row('Free cancellation', fmt(sumFreeCancel));
     if (sumGst > 0) row('GST', fmt(sumGst));
-    if (sumFee > 0) row('Guest service fee', fmt(sumFee));
+    // The fee's own GST (18% from 18 Dec 2026) on a line of its own.
+    if (sumFee > 0) row('Guest service fee', fmt(sumFee - sumFeeGst));
+    if (sumFeeGst > 0) row('GST on the service fee', fmt(sumFeeGst));
     if (sumDeposit > 0) row('Refundable security deposit', fmt(sumDeposit));
     if (coupon > 0) row('Coupon', '- ' + fmt(coupon));
     if (credit > 0) row('Aerva credit', '- ' + fmt(credit));
@@ -662,6 +666,14 @@ async function insertRow(sql, ctx, row, cancelledReason) {
   // Who supplies it for GST (_host-gst.js): the host when they have a GSTIN
   // for the home's state, else Aerva. Recorded once, at payment.
   if (paid) await require('./_host-gst').stampOrder(sql, id);
+  // GST on Aerva's fees (_rates.js): the rates this booking was priced with —
+  // 18% on the guest service fee (inside guest_service_fee) and 18% on the
+  // commission (deducted from the host's payout). 0 for a price worked out before.
+  const feeGstRate = Number(it && it.feeGstRate) || 0, commissionGstRate = Number(it && it.commissionGstRate) || 0;
+  if (feeGstRate || commissionGstRate) {
+    try { await sql`UPDATE orders SET fee_gst_rate = ${feeGstRate}, commission_gst_rate = ${commissionGstRate} WHERE id = ${id}`; }
+    catch (e) { console.error('GST rates on fees not recorded (apply the database update 2026-12-18-02):', id, e.message); }
+  }
   // A smaller layout of the home (2026-12-07-02-layouts.sql): recorded so a
   // change of dates is priced for the same layout. Before the update: skipped.
   if (row.type === 'stay' && it && it.layoutKey) {
@@ -1342,7 +1354,7 @@ async function finishBooking(sql, razorpay, ctx, rows, { conflictReason = null, 
   await markIdDeadlineIfMissing(sql, written.map(w => w.id), ctx.guestId);
   // GST tax invoices (_tax-invoice.js), one per booking row. Best effort:
   // a guest opening the invoice issues it then if this did not.
-  try { for (const w of written) await require('./_tax-invoice').issueForOrder(sql, w.id); }
+  try { for (const w of written) { await require('./_tax-invoice').issueForOrder(sql, w.id); await require('./_tax-invoice').feeInvoiceForOrder(sql, w.id); } }
   catch (err) { console.error('tax invoice at confirmation failed:', err.message); }
   return { status: 'confirmed', confirmationCodes: ctx.confirmationCodes || [], orderIds: written.map(w => w.id) };
 }
