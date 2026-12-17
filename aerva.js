@@ -16120,6 +16120,12 @@ function aervaAmenityGridHtml(list, opts = {}){
             <div id="listingBookingAction" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--line-dark);">
               <div class="sx-slot" data-suggest-exp-for="${Number(listing.id)}"></div>
               ${bookStep(4, 'Your details')}
+              <div class="bk-me" data-bk-me hidden>
+                <span class="bk-me-pic" data-bk-me-pic aria-hidden="true"></span>
+                <span class="bk-me-text"><span class="bk-me-k">Booking as</span><strong data-bk-me-name></strong><span class="bk-me-sub" data-bk-me-sub></span></span>
+                <button type="button" class="bk-me-edit" data-bk-me-edit>Change</button>
+              </div>
+              <div class="bk-me-fields" data-bk-fields>
               <p class="step-help">Your name and the number of guests go to your host; we send your confirmation to this email.</p>
               <div class="field">
                 <label for="listingBookFirstName">First name <span style="color:#a3402f;">*</span></label>
@@ -16137,12 +16143,16 @@ function aervaAmenityGridHtml(list, opts = {}){
                 <label for="listingBookPhone">Mobile number <span style="color:#a3402f;">*</span></label>
                 <input id="listingBookPhone" type="tel" placeholder="10-digit mobile number" autocomplete="tel" required>
               </div>
-              ${aervaBookOptionsHtml(listing)}
+              </div>
+              <div class="bk-opts">${aervaBookOptionsHtml(listing)}</div>
+              <details class="bk-more" data-bk-more>
+                <summary>Have a coupon? <span>Add it here</span></summary>
               <div class="field" id="listingCouponField" style="margin-top:12px;">
                 <label for="listingCouponCode">Coupon code <span class="label-hint">${guestAuthToken() ? '(optional)' : '(optional — log in to use one)'}</span></label>
                 <input id="listingCouponCode" type="text" placeholder="e.g. AERVA-XXXXXXXXXX" style="text-transform:uppercase;">
                 <p class="coupon-rule">Coupons cover the booking price only. Service fee, GST and any deposit are charged in full. Any unused coupon balance is not refunded.</p>
               </div>
+              </details>
               <button type="button" class="btn solid" id="listingBookNowBtn" data-request="${listing.instant_book === false ? '1' : ''}" style="width:100%; margin-top:6px;">${listing.instant_book === false ? 'Request to book' : 'Continue to payment'}</button>
               <p class="ib-note" id="listingRequestNote"${listing.instant_book === false ? '' : ' hidden'}>The host has 24 hours to accept. Your payment is held, not taken: it is taken only if the host accepts. If they decline or do not answer, nothing is charged and the hold is released.</p>
               ${listing.instant_book === false ? PAY_NOTE_HTML.replace('<span class="pay-note-instant">', '<span class="pay-note-instant" hidden>') : PAY_NOTE_HTML}
@@ -22157,6 +22167,52 @@ function aervaQuoteErrorHtml(err){
 // ---- Your details: filled in from the signed-in account ----
 // Name, email and mobile number, so a guest never types them twice. Only
 // empty fields are filled; nothing the guest typed is replaced.
+
+// The stay page's quick Reserve step (owner, 18 Dec 2026: "when i click on
+// reserve, my existing details shows up in a different way"): a signed-in
+// guest whose name, email and mobile are known sees them as one line with
+// "Change", not four boxes. Gift and split stay in view (owner, 18 Dec 2026:
+// "keep a check box for gift or split but not in more options direct. make them
+// also focused"); only the coupon waits under "Have a coupon?".
+function aervaBkMeSync(force){
+  const me = document.querySelector('[data-bk-me]'), fields = document.querySelector('[data-bk-fields]');
+  if(!me || !fields) return;
+  const v = (f) => ((document.getElementById('listingBook' + f) || {}).value || '').trim();
+  const first = v('FirstName'), last = v('LastName'), email = v('Email'), phone = v('Phone');
+  const ok = first && last && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && /^(\+?91)?[6-9]\d{9}$/.test(phone.replace(/[\s-]/g, ''));
+  if(fields.dataset.bkEditing === '1' && !force) return;
+  const show = !!ok;
+  me.hidden = !show; fields.hidden = show;
+  if(show){
+    const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const digits = phone.replace(/\D/g, '').slice(-10);
+    me.querySelector('[data-bk-me-name]').textContent = first + ' ' + last;
+    me.querySelector('[data-bk-me-sub]').innerHTML = '<span>' + esc(email) + '</span><span>+91 ' + esc(digits.slice(0, 5) + ' ' + digits.slice(5)) + '</span>';
+    me.querySelector('[data-bk-me-pic]').textContent = first.charAt(0).toUpperCase();
+  }
+  const more = document.querySelector('[data-bk-more]'), cc = document.getElementById('listingCouponCode');
+  if(more && cc && cc.value.trim()) more.open = true;
+}
+window.aervaBkMeSync = aervaBkMeSync;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-bk-me-edit]');
+  if(!b) return;
+  const fields = document.querySelector('[data-bk-fields]'), me = document.querySelector('[data-bk-me]');
+  if(!fields || !me) return;
+  fields.dataset.bkEditing = '1'; fields.hidden = false; me.hidden = true;
+  const f = document.getElementById('listingBookFirstName'); if(f) f.focus();
+});
+// A booking that cannot go ahead without the fields opens them again.
+document.addEventListener('click', (e) => {
+  if(!(e.target.closest && e.target.closest('#listingBookNowBtn'))) return;
+  setTimeout(() => {
+    const err = document.getElementById('listingBookError');
+    if(err && err.style.display !== 'none' && /name|email|mobile|phone/i.test(err.textContent)){
+      const fields = document.querySelector('[data-bk-fields]'), me = document.querySelector('[data-bk-me]');
+      if(fields){ fields.dataset.bkEditing = '1'; fields.hidden = false; } if(me) me.hidden = true;
+    }
+  }, 60);
+}, true);
 let aervaPrefillPromise = null;
 // ---- A booking in progress survives a refresh ----
 // Reported 14 Nov 2026: "even after refresh, booking details form should
@@ -22246,6 +22302,7 @@ function aervaPrefillBooking(){
       const put = (suffix, value) => { const el = document.getElementById(prefix + suffix); if(el && !el.value && value) el.value = value; };
       put('FirstName', d.firstName); put('LastName', d.lastName); put('Email', d.email); put('Phone', phoneLocal);
     });
+    aervaBkMeSync();
   });
 }
 
@@ -22574,6 +22631,7 @@ function aervaBookStepsRefresh(){
       else if(k === 'details'){
         const req = reg.flatMap(e => [...(e.matches && e.matches('input[required], select[required]') ? [e] : []), ...(e.querySelectorAll ? e.querySelectorAll('input[required], select[required]') : [])]).filter(vis);
         done = req.length > 0 && req.every(i => String(i.value || '').trim() && (!i.checkValidity || i.checkValidity()));
+        if(!done && reg.some(e => e.matches && e.matches('[data-bk-me]') && !e.hidden)) done = true;   // saved details shown as one line
       }
       else done = prevDone;
       st.classList.toggle('is-done', !!done);
@@ -25130,14 +25188,14 @@ function aervaOpenGiftForm(b, opts){
       // Reserve goes to the booking steps; "Check dates" and the dates line go to the calendar.
       bar.querySelector('.reserve-bar-btn').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
-        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false;   // layout D: open the booking steps
+        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false; if(window.aervaBkMeSync) aervaBkMeSync();   // layout D: open the booking steps
         var act = c.querySelector('#listingBookingAction, #resortBookingAction');
         var cal = c.querySelector('#availabilityCalendar');
         (act && visible(act) ? act : (cal || c)).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       bar.querySelector('.rb-sub').addEventListener('click', function(){
         var c = bookingColumn(); if(!c) return;
-        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false;
+        var fl = c.querySelector('[data-lvd-flow]'); if(fl) fl.hidden = false; if(window.aervaBkMeSync) aervaBkMeSync();
         var cal = c.querySelector('#availabilityCalendar');
         (cal || c).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
@@ -25204,7 +25262,7 @@ document.addEventListener('scroll', function(e){
     }
     pops(r, null);
     if(!flow) return;
-    flow.hidden = false; r.classList.add('lvd-open');
+    flow.hidden = false; r.classList.add('lvd-open'); if(window.aervaBkMeSync) window.aervaBkMeSync();
     var act = r.querySelector('#listingBookingAction');
     var target = what === 'guests' ? r.querySelector('.guest-row') : (what === 'go' && act && act.offsetParent) ? act : (split ? flow : r.querySelector('#availabilityCalendar'));
     (target || flow).scrollIntoView({ behavior: 'smooth', block: 'start' });

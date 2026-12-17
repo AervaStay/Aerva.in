@@ -6128,3 +6128,36 @@ body:has(#photoLightboxOverlay[style*="flex"]) .guide-btn{ display:none !importa
   .lvd-pop, .lvd-pop-guests{ position:static; width:auto; max-width:none; margin:10px 0 0; box-shadow:none; }
 }
 .photo-lightbox-overlay{ background:rgba(14,12,10,.985) !important; }
+
+/* Quick Reserve step (18 Dec 2026): saved details as one line, extras folded away */
+.bk-me{display:flex;align-items:center;gap:14px;padding:14px 16px;margin:10px 0 14px;border:1px solid var(--line-dark,#e4ddd2);border-radius:14px;background:#fbf8f3}
+.bk-me[hidden],.bk-me-fields[hidden]{display:none!important}
+.bk-me-pic{flex:0 0 42px;height:42px;border-radius:50%;background:#8a6a3b;color:#fff;display:flex;align-items:center;justify-content:center;font-family:'Bodoni Moda',Georgia,serif;font-size:19px}
+.bk-me-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.bk-me-k{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#8b7f70}
+.bk-me-text strong{font-size:16px;font-weight:600;color:#1c1a17}
+.bk-me-sub{font-size:13px;color:#6b6258;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bk-me-edit{flex:0 0 auto;background:none;border:0;padding:6px 2px;font:inherit;font-size:14px;font-weight:600;color:#1c1a17;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.bk-more{margin:8px 0 14px;border-top:1px solid var(--line-dark,#e4ddd2);border-bottom:1px solid var(--line-dark,#e4ddd2)}
+.bk-more>summary{list-style:none;cursor:pointer;padding:13px 26px 13px 0;position:relative;font-size:15px;font-weight:600;color:#1c1a17}
+.bk-more>summary::-webkit-details-marker{display:none}
+.bk-more>summary span{display:block;font-weight:400;font-size:13px;color:#6b6258;margin-top:2px}
+.bk-more>summary::after{content:'';position:absolute;right:6px;top:50%;width:8px;height:8px;border-right:1.5px solid #1c1a17;border-bottom:1.5px solid #1c1a17;transform:translateY(-70%) rotate(45deg);transition:transform .2s}
+.bk-more[open]>summary::after{transform:translateY(-30%) rotate(-135deg)}
+.bk-more[open]{padding-bottom:10px}
+.bk-me-k{white-space:nowrap}
+.bk-me-sub{white-space:normal}
+.bk-me-sub span{overflow-wrap:anywhere}
+.bk-me-sub span+span::before{content:' · '}
+@media (max-width:640px){.bk-me{gap:12px;padding:13px 14px}.bk-me-pic{flex-basis:38px;height:38px;font-size:17px}.bk-me-sub span{display:block}.bk-me-sub span+span::before{content:none}}
+@media (max-width:640px){.bk-me{position:relative;align-items:flex-start}.bk-me-text{padding-right:64px}.bk-me-edit{position:absolute;top:9px;right:12px}}
+@media (max-width:640px){.bk-me-text{padding-right:0}.bk-me-k,.bk-me-text strong{padding-right:62px}}
+/* Gift and split: in view and easy to spot */
+.bk-opts .ag-options{margin:4px 0 6px}
+.bk-opts #listingGiftToggle + span, .bk-opts #listingSplitToggle + span{position:relative;padding-left:40px}
+.bk-opts label.ag-opt:has(#listingGiftToggle), .bk-opts label.ag-opt:has(#listingSplitToggle){border:1.5px solid #c9a86a;background:#fdf9f1;border-radius:14px;padding:14px 16px;box-shadow:0 2px 10px rgba(138,106,59,.08);transition:border-color .15s, box-shadow .15s, background .15s}
+.bk-opts label.ag-opt:has(#listingGiftToggle:checked), .bk-opts label.ag-opt:has(#listingSplitToggle:checked){border-color:#8a6a3b;background:#f6eedd;box-shadow:0 0 0 3px rgba(138,106,59,.18)}
+.bk-opts label.ag-opt:has(#listingGiftToggle) strong, .bk-opts label.ag-opt:has(#listingSplitToggle) strong{font-size:15.5px}
+.bk-opts #listingGiftToggle + span::before, .bk-opts #listingSplitToggle + span::before{content:'';position:absolute;left:0;top:-2px;width:30px;height:30px;border-radius:50%;background:#8a6a3b center/17px no-repeat}
+.bk-opts #listingGiftToggle + span::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='8' width='18' height='4' rx='1'/%3E%3Cpath d='M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5'/%3E%3C/svg%3E")}
+.bk-opts #listingSplitToggle + span::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.2'/%3E%3Cpath d='M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6'/%3E%3Ccircle cx='17' cy='9' r='2.6'/%3E%3Cpath d='M16 14.2c2.9.2 5 2.6 5 5.8'/%3E%3C/svg%3E")}
