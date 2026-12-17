@@ -5866,3 +5866,35 @@ body.cmp-open .arya-fab, body.cmp-open .arya-fab-panel{ display:none; }
 .arya-fab-panel .arya-homes{ grid-template-columns:repeat(2, minmax(0, 1fr)); }
 .arya-fab-help{ display:block; margin-top:10px; font-size:12.5px; color:#8a6c39; text-decoration:underline; }
 @media (max-width:560px){ .arya-fab{ right:calc(82px + env(safe-area-inset-right, 0px)); bottom:calc(19px + env(safe-area-inset-bottom, 0px)); } .arya-fab-panel{ right:12px; left:12px; width:auto; bottom:calc(70px + env(safe-area-inset-bottom, 0px)); } }
+/* Page pinned while a panel is open (aerva.js aervaPanelScrollLock, 17 Dec 2026) */
+html.aerva-locked, html.aerva-locked body{ overflow:hidden; overscroll-behavior:none; }
+.arya-fab-panel, .guide-pop, .guide-sheet, .mobile-nav-panel, .calendar-dropdown, .hp-overlay, .cmp-view, .wt-overlay,
+.so-overlay, .wn-overlay, .env-overlay, .inq-overlay, .payout-overlay, .avail-peek-overlay, .ag-modal, #inboxTemplatesPanel,
+.arya-ask-out, .arya-homes{ overscroll-behavior:contain; }
+/* My people (17 Dec 2026) */
+.people-list{ list-style:none; padding:0; margin:6px 0 12px; display:grid; gap:8px; }
+.people-list li{ display:flex; align-items:center; justify-content:space-between; gap:10px; border:1px solid #eadfcd; border-radius:12px; padding:10px 12px; background:#fffdf9; }
+.people-list b{ display:block; font-weight:500; } .people-list em{ display:block; font-style:normal; font-size:12.5px; color:#6d5a3d; word-break:break-all; }
+.people-remove{ border:1px solid #e0a99c; background:#fff; color:#a3402f; border-radius:999px; padding:5px 12px; font-size:12.5px; cursor:pointer; flex:0 0 auto; }
+.people-add summary{ cursor:pointer; color:#8a6c39; font-size:13.5px; margin:4px 0 10px; }
+.people-grid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; margin-bottom:10px; }
+@media (max-width:560px){ .people-grid{ grid-template-columns:1fr; } }
+.people-pick{ margin:4px 0 10px; } .people-pick select{ width:100%; }
+
+/* Booking requests (instant book off) — stay page note and request lists */
+.ib-note{ margin:8px 0 0; font-size:13px; line-height:1.55; color:var(--ink-2, #4a4a4a); }
+.ib-sent{ border:1px solid var(--line, #e4ddd2); border-radius:14px; padding:18px; margin-top:12px; background:var(--card, #fffdf9); }
+.ib-sent h3{ margin:0 0 6px; font-size:18px; }
+.ib-sent p{ margin:4px 0; font-size:14px; line-height:1.6; }
+.br-list{ display:grid; gap:12px; }
+.br-card{ border:1px solid var(--line, #e4ddd2); border-radius:14px; padding:14px 16px; background:var(--card, #fffdf9); }
+.br-card .br-top{ display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:baseline; }
+.br-card .br-title{ font-weight:600; font-size:15px; }
+.br-card .br-meta{ font-size:13.5px; line-height:1.6; margin:4px 0 0; }
+.br-card .br-due{ font-size:13px; color:#a3402f; margin:6px 0 0; }
+.br-card .br-actions{ display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+.br-card .br-actions .btn{ padding:8px 16px; font-size:14px; }
+.br-pill{ font-size:12px; border-radius:999px; padding:2px 10px; background:#f1ece3; }
+.br-pill.ok{ background:#e3f1e6; color:#2f6b3a; }
+.br-pill.wait{ background:#fdf1dc; color:#8a5a12; }
+.ag-opt[hidden]{ display:none !important; }

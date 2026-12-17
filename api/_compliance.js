@@ -41,7 +41,7 @@ const MANDATORY = [
   { key: 'mandatory_name', label: 'Property name is missing', what: 'the property name', ok: (l) => str(l.property_name).length > 0 },
   { key: 'mandatory_description', label: 'Description is missing', what: 'a description of the home', ok: (l) => str(l.description).length > 0 },
   { key: 'mandatory_city_area', label: 'City or area is missing', what: 'the city and the area (the village, neighbourhood or locality)', ok: (l) => str(l.city).length > 0 && str(l.area).length > 0 },
-  { key: 'mandatory_pincode', label: 'PIN code is missing', what: 'the PIN code', ok: (l) => /^\s*\d{6}\s*$/.test(str(l.pincode)) },
+  { key: 'mandatory_pincode', label: 'PIN code (postal code) is missing', what: 'the 6-digit PIN code (the postal code, not the map pin)', ok: (l) => /^\s*\d{6}\s*$/.test(str(l.pincode)) },
   { key: 'mandatory_location', label: 'Map location is missing', what: 'the location on the map (pick the address from the suggestions)', ok: (l) => Number(l.latitude) !== 0 && Number(l.longitude) !== 0 && isFinite(Number(l.latitude)) && isFinite(Number(l.longitude)) && l.latitude != null && l.longitude != null },
   { key: 'mandatory_price', label: 'Nightly price is missing', what: 'the price a night', ok: (l) => l.property_type === 'Resort' || Number(l.nightly_rate) > 0 },
   { key: 'mandatory_photo', label: 'Photos are missing', what: 'at least one photo of the home', ok: (l) => photosOf(l.exterior_photo_urls).length > 0 || photosOf(l.interior_photo_urls).length > 0 || str(l.cover_photo_url).length > 0 }
@@ -310,8 +310,23 @@ async function hideListing(sql, listingId, check, key) {
 // their open flags checked for ones that are now fixed. Run when the host
 // opens their dashboard, so a new mandatory field reaches them on their
 // next visit, and a fix done anywhere brings the listing back.
+// A missing PIN code that the home's own address already shows is filled
+// in from it (owner, 17 Dec 2026: the host set the map pin, Google gave no
+// postal code, and the home stayed hidden for "PIN code is missing").
+// Indian PIN codes are 6 digits and never start with 0.
+async function healPincodeFromAddress(sql, hostId = null) {
+  try {
+    await sql`UPDATE listings
+              SET pincode = substring(formatted_address from '\\m([1-9][0-9]{5})\\M')
+              WHERE (pincode IS NULL OR pincode !~ '^\\s*[0-9]{6}\\s*$')
+                AND formatted_address ~ '\\m[1-9][0-9]{5}\\M'
+                AND (${hostId}::int IS NULL OR host_id = ${hostId})`;
+  } catch (err) { console.error('PIN code from address failed (non-fatal):', err.message); }
+}
+
 async function checkHostListings(sql, hostId) {
   const ownBatch = !emailBatch; if (ownBatch) emailBatch = new Map();
+  await healPincodeFromAddress(sql, hostId);
   try {
     const rows = await liveStays(sql, hostId);
     for (const l of rows) {
@@ -333,6 +348,7 @@ async function runAllComplianceScans(sql) {
   const out = [];
   // Flags fixed some other way (an admin edit, a save that did not check)
   // are cleared first, bringing those listings back.
+  await healPincodeFromAddress(sql, null);
   try {
     const open = await sql`SELECT DISTINCT listing_id FROM compliance_flags WHERE resolved_at IS NULL`;
     for (const r of open) await resolveSatisfiedComplianceFlags(sql, r.listing_id, {});

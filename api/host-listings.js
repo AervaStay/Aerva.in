@@ -2235,6 +2235,28 @@ module.exports = async (req, res) => {
     }
   }
   // GET ?coach=1&listingId= → Arya's plan when bookings are not coming (_host-coach.js).
+  // ---- Booking requests (instant book off, _booking-requests.js) ----
+  // GET ?bookingRequests=1 → this host's requests (pending first).
+  // POST { bookingRequest: { id, action: 'accept' | 'decline', note } }
+  if ((req.method === 'GET' && req.query.bookingRequests === '1') || (req.method === 'POST' && req.body && req.body.bookingRequest)) {
+    try {
+      const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
+      if (!g || !g.host_id) return res.status(403).json({ error: 'You do not have permission to do this.' });
+      const R = require('./_booking-requests');
+      if (req.method === 'GET') return res.status(200).json({ requests: await R.listForHost(sql, g.host_id) });
+      const b = req.body.bookingRequest;
+      const out = b.action === 'accept'
+        ? await R.accept(sql, razorpay, { id: b.id, hostId: g.host_id, by: 'host:' + guestId })
+        : b.action === 'decline'
+        ? await R.decline(sql, { id: b.id, hostId: g.host_id, by: 'host:' + guestId, note: b.note })
+        : null;
+      if (!out) return res.status(400).json({ error: 'Choose accept or decline.' });
+      return res.status(200).json(Object.assign(out, { requests: await R.listForHost(sql, g.host_id) }));
+    } catch (err) {
+      if (!err.isUserFacing) console.error('booking request failed:', err);
+      return res.status(err.isUserFacing ? err.status : 500).json({ error: err.isUserFacing ? err.message : 'That could not be done right now. Please try again.' });
+    }
+  }
   if (req.method === 'GET' && req.query.coach === '1') {
     try {
       const g = (await sql`SELECT host_id FROM guests WHERE id = ${guestId}`)[0];
@@ -3526,9 +3548,12 @@ module.exports = async (req, res) => {
       const sums = (await sql`SELECT COALESCE(total, 0)::int AS total, COALESCE(deposit_amount, 0)::int AS deposit,
                                      COALESCE(payout_amount, 0)::int AS payout FROM orders WHERE id = ${orderId}`)[0] || { total: 0, deposit: 0, payout: 0 };
       return res.status(200).json({
-        late: terms.late, asCredit: terms.asCredit, couponNeeded: terms.couponNeeded, pairExperience: terms.pairExperience, sameDayGrace: terms.sameDayGrace,
-        guestGetsBack: Math.max(0, Number(sums.total) || 0),
-        depositRefunded: Math.max(0, Number(sums.deposit) || 0),
+        // The host is told only that the guest gets a full refund — not how
+        // much, nor how it is paid back (Aerva credit, card, deposit): that
+        // is the guest's own payment detail (owner, 16 Dec 2026: "why host
+        // needs to know how much guest will get as aerva credit?").
+        late: terms.late, couponNeeded: terms.couponNeeded, pairExperience: terms.pairExperience, sameDayGrace: terms.sameDayGrace,
+        guestFullRefund: (Number(sums.total) || 0) > 0,
         payoutLost: Math.max(0, Number(sums.payout) || 0),
         countsAgainstLimit: !terms.sameDayGrace,
         canCancel: used < HOST_CANCELLATIONS_PER_YEAR || terms.sameDayGrace,
@@ -3586,7 +3611,7 @@ module.exports = async (req, res) => {
       if (!terms.couponNeeded) {
         const didCancel = await executeCancellationRefund(loaded.order, orderId, reason, loaded.guest.host_id, 'booking_cancelled_by_host', { reasonLabel, details }, terms);
         if (!didCancel) return [409, { error: 'This booking has already been cancelled.' }];
-        return [200, { success: true, couponAmount: 0, asCredit: terms.asCredit }];
+        return [200, { success: true, couponAmount: 0 }];
       }
       if (req.body.cancelBooking.payLater === true && !held) return [400, { error: 'Pay for the guest’s coupon first — the booking is cancelled as soon as it is paid.', needsCoupon: true, amount: await cancellationCouponAmount(loaded.order, orderId) }];
       // Co-host shares are paid in full, without deductions, so a co-host
@@ -3620,7 +3645,7 @@ module.exports = async (req, res) => {
             askHost = { asked: false, error: err.isUserFacing ? err.message : 'The booking is cancelled, but the host could not be asked right now. You can ask from your earnings page within 30 days.' };
           }
         }
-        return [200, { success: true, couponAmount: Number(held.amount), paid: 'now', couponReleaseMinutes: COUPON_RELEASE_DELAY_MINUTES, asCredit: terms.asCredit, ...(askHost ? { askHost } : {}) }];
+        return [200, { success: true, couponAmount: Number(held.amount), paid: 'now', couponReleaseMinutes: COUPON_RELEASE_DELAY_MINUTES, ...(askHost ? { askHost } : {}) }];
       }
       const issued = await issueCouponChargedToNextPayout(loaded.order, orderId, loaded.guest.host_id, amountLater);
       return [200, { success: true, couponAmount: issued.amount, paid: 'next_payout', couponReleaseMinutes: COUPON_RELEASE_DELAY_MINUTES }];
@@ -4607,6 +4632,10 @@ module.exports = async (req, res) => {
       b.deposit_window_ends_at = end > 0 ? new Date(end).toISOString() : null;
       delete b.deposit_tz; delete b.deposit_check_out_time;
     });
+    // How a guest is refunded (Aerva credit, card, wallet) is the guest's own
+    // detail (owner, 16 Dec 2026), so older cancellation notes that said so
+    // are shortened for the host.
+    bookings.forEach(b => { if (b.cancellation_reason) b.cancellation_reason = require('./_cancellations').hostSafeReason(b.cancellation_reason); });
     // Each booking's co-host shares, so the host sees what is theirs after
     // co-hosts. Separate and fail-safe: before migration_cohost_commission.sql
     // has run there is no shares table, and bookings must still load.

@@ -448,7 +448,9 @@ async function executePolicyCancellation(sql, razorpay, { orderId, pct, by, note
     : by === 'admin'
     ? `Cancelled by Aerva${note ? ' — ' + note : ''}`
     : by === 'natural_disaster'
-    ? 'Cancelled at the guest’s request (natural disaster) — approved by Aerva; everything paid is held as Aerva credit (usable for new dates, or refundable to the original payment at any time)'
+    // Hosts read this note too, so it says only that the guest is refunded
+    // in full, not how (Aerva credit, card): that is the guest's own detail.
+    ? 'Cancelled at the guest’s request (natural disaster or government order) — approved by Aerva; the guest is refunded in full'
     : by === 'aerva_emergency'
     ? `Cancelled at the guest’s request (emergency) — approved by Aerva, booking price refunded in full`
     : by === 'timeout_no_refund'
@@ -1422,7 +1424,15 @@ async function withdrawCancellationRequest(sql, { orderId, guestId, ctx = {} }) 
   return { ok: true, caseRef: guestRef };
 }
 
-module.exports = { withdrawCancellationRequest, closeOpenRequests, bellNotifications,
+// A cancellation note as a host or co-host may read it: how the guest is
+// refunded (Aerva credit, card, wallet) is the guest's own detail.
+function hostSafeReason(text) {
+  const t = String(text || '');
+  if (!/aerva credit|wallet|original payment/i.test(t)) return t;
+  return t.replace(/;?\s*everything paid is held as Aerva credit[^;]*$/i, '; the guest is refunded in full')
+    .replace(/[^;—]*(aerva credit|wallet|original payment)[^;]*/gi, ' the guest is refunded in full').replace(/\s{2,}/g, ' ').trim();
+}
+module.exports = { hostSafeReason, withdrawCancellationRequest, closeOpenRequests, bellNotifications,
   requestsForAerva, decideByAerva, closeRequestsAtCheckin,
   POLICIES, HOST_DECISION_TIMEOUT_HOURS, FREE_CANCEL_REFUNDS_SERVICE_FEE, HOST_CANCELLATIONS_PER_YEAR, EMERGENCY_REASONS, RETIRED_REASONS, REQUEST_REASONS, REASON_LABELS, AERVA_REASONS,
   isDisaster, isLegacyEmergency, disasterOutcome,

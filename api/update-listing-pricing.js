@@ -327,6 +327,7 @@ module.exports = async (req, res) => {
                check_in_time, check_out_time, wifi_name, wifi_password, access_code,
                COALESCE((to_jsonb(listings)->>'included_guests')::int, 2) AS included_guests, COALESCE((to_jsonb(listings)->>'extra_guest_fee')::int, 1500) AS extra_guest_fee,
                to_jsonb(listings)->'delivery_info' AS delivery_info,
+               COALESCE((to_jsonb(listings)->>'instant_book')::boolean, true) AS instant_book,
                auto_send_checkin_instructions, checkin_photos, status, rooms_pending_review, status_before_compliance_block, admin_status_reason, timezone,
                COALESCE(to_jsonb(listings)->>'cancellation_policy', 'flexible') AS cancellation_policy,
                -- the host's choice (2026-11-10-06-free-cancel-optin.sql); missing = off
@@ -922,6 +923,21 @@ module.exports = async (req, res) => {
       // (orders.free_cancel_*). Not sent = left as it is. Before
       // 2026-11-10-06-free-cancel-optin.sql it is not saved (every listing
       // is then off) and the host is told.
+      // Instant book on/off (owner, 17 Dec 2026): the host's own choice for a
+      // stay, any time, no review. Off: new bookings arrive as requests the
+      // host accepts or declines within 24 hours (_booking-requests.js).
+      // Requests already sent stay as they are.
+      if (sent('instantBook') && before[0].listing_type !== 'experience') {
+        const want = req.body.instantBook !== false;
+        try {
+          const was = (await sql`SELECT COALESCE((to_jsonb(l)->>'instant_book')::boolean, true) AS ib FROM listings l WHERE id = ${listingId}`)[0];
+          if (was && was.ib !== want) {
+            await sql`UPDATE listings SET instant_book = ${want} WHERE id = ${listingId}`;
+            await logAudit(sql, { action: want ? 'listing_instant_book_on' : 'listing_instant_book_off', success: true, actorType: actorKind,
+              actorIdentifier: requester, targetType: 'listing', targetId: listingId, metadata: {} });
+          }
+        } catch (err) { console.error('instant book not saved (migration 2026-12-17-02 not run?):', err.message); }
+      }
       let freeCancelNote = null;
       if (freeCancelSetting) {
         const want = freeCancelSetting.offered;

@@ -202,6 +202,8 @@ async function deleteAccount(sql, guestId) {
   await tryRun('co-host links', sql`UPDATE cohosts SET status = 'removed', removed_at = now(), invited_email = ${placeholderEmail}
     WHERE (cohost_guest_id = ${guestId} OR host_id = ${hostId || 0}) AND status <> 'removed'`);
   await tryRun('co-host payout details', sql`DELETE FROM cohost_payout_profiles WHERE guest_id = ${guestId}`);
+  // People they saved to book for (My people): other people's details, gone.
+  await tryRun('my people', sql`DELETE FROM guest_people WHERE guest_id = ${guestId}`);
   await tryRun('cancellation request details', sql`UPDATE cancellation_requests SET details = NULL WHERE guest_id = ${guestId}`);
 
   // Bookings they made: amounts stay (tax records), personal details go.

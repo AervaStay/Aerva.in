@@ -516,6 +516,11 @@ module.exports = async (req, res) => {
       x.specialOffer = got.offer;
     }
     const requestedItems = safeStays.length + safeExperiences.length;
+    // Instant book off (_booking-requests.js): the stay is a request the host
+    // accepts or declines; the payment is held, not taken, until then.
+    const reqMode = await require('./_booking-requests').requestModeFor(sql, { stays: safeStays, experiences: safeExperiences, group: !!req.body.group });
+    if (reqMode.error && !quoteOnly) return res.status(400).json({ error: reqMode.error, reason: 'request_only' });
+    const isRequest = !!reqMode.request;
 
     if (requestedItems === 0) {
       return res.status(400).json({ error: 'Please choose your dates first.' });
@@ -834,6 +839,7 @@ module.exports = async (req, res) => {
       await applyCredit(0);
       return res.status(200).json({
         quote: true,
+        request: isRequest, requestError: reqMode.error || undefined, requestHours: isRequest ? require('./_booking-requests').REQUEST_HOURS : undefined,
         lines: priceLines(stayDetails, experienceDetails, { gst: gstShown, fee: grandGuestServiceFee, deposit: grandDeposit, feeCredit: feeCreditUsed }),
         total: totalRupees, subtotal: grandSubtotal, gst: gstShown, guestServiceFee: grandGuestServiceFee, deposit: grandDeposit, feeCredit: feeCreditUsed, creditBalance,
         freeCancel: grandFreeCancel,
@@ -1029,8 +1035,11 @@ module.exports = async (req, res) => {
         cartId,
         email: String(email).trim().slice(0, 200),
         guestId: String(guestId || ''),
-        held: holdIds.length ? '1' : ''
+        held: holdIds.length ? '1' : '',
+        request: isRequest ? '1' : ''
       }),
+      // A request keeps the guest's payment held for the host's 24 hours.
+      manualExpiryMinutes: isRequest ? require('./_booking-requests').AUTH_MINUTES : undefined,
     });
 
     try { await sql`UPDATE checkout_carts SET razorpay_order_id = ${order.id} WHERE id = ${cartId}`; }
@@ -1072,6 +1081,7 @@ module.exports = async (req, res) => {
       // The page shows a countdown and closes the payment window when it ends.
       holdSeconds: holdIds.length ? HOLD_SECONDS : null,
       pricesSeen: current || undefined,
+      request: isRequest || undefined,
     });
   } catch (err) {
     if (holdIds.length) await releaseHolds(sql, { ids: holdIds, reason: 'error' });

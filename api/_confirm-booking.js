@@ -906,10 +906,63 @@ const NOT_TAKEN_TEXT = 'Your payment was approved after the 5-minute payment win
   + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. You can book again.';
 const DATES_TAKEN_TEXT = 'Sorry, these dates were booked on another site while you were paying, so Aerva did not take your payment and nothing was booked. '
   + 'The amount your bank set aside is released back to you automatically, usually within 5 working days. Please pick other dates or another home.';
-async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source = 'browser' }) {
+// Returns null for an ordinary booking; otherwise the answer for a request.
+async function holdAsRequest(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source }) {
+  const order = await razorpay.orders.fetch(razorpayOrderId);
+  const n = (order && order.notes) || {};
+  if (n.request !== '1') return null;
+  const R = require('./_booking-requests');
+  const existing = (await sql`SELECT * FROM booking_requests WHERE razorpay_order_id = ${razorpayOrderId}`)[0];
+  if (existing) {
+    if (existing.status === 'pending' || existing.status === 'accepting') return { status: 'requested', request: { id: existing.id, expiresAt: existing.expires_at } };
+    if (existing.status === 'accepted') return null;                  // booked: the normal answers apply
+    return { status: 'not_taken', message: 'This request was closed, so the payment was not taken.' };
+  }
+  let payment;
+  try { payment = await razorpay.payments.fetch(razorpayPaymentId); }
+  catch (err) { return { status: 'pending', message: 'Could not reach Razorpay to check the payment.' }; }
+  if (!payment || payment.order_id !== razorpayOrderId) return { status: 'error', message: 'This payment does not belong to this order.' };
+  // Razorpay took it straight away (manual capture refused): the money is
+  // already taken, so this books at once, as an instant booking would.
+  if (payment.status === 'captured') {
+    await logAudit(sql, { action: 'booking_request_captured_at_once', success: true, actorType: 'system', targetType: 'order', targetId: null, metadata: { razorpayOrderId, source } });
+    return null;
+  }
+  if (payment.status !== 'authorized') return { status: 'pending', message: `Payment status is ${payment.status}.` };
+  const BR = require('./_booking-rules');
+  const paidAtMs = Number(payment.created_at) * 1000;
+  let late = false;
+  try { late = await BR.paidAfterWindow(sql, razorpayOrderId, paidAtMs); } catch (e) { late = false; }
+  const cart = n.cartId ? await loadCart(sql, String(n.cartId), razorpayOrderId) : null;
+  if (!cart) return { status: 'error', message: 'The booking details for this payment were not found.' };
+  const hold = await BR.holdValidForConfirmation(sql, razorpayOrderId, { heldAtCheckout: !!cart.held, paidAtMs });
+  let stop = null;
+  if (!late && hold.ok) { try { stop = await datesStillFreeBeforeCapture(sql, razorpay, razorpayOrderId); } catch (e) { stop = null; } }
+  if (late || !hold.ok || stop) {
+    try { await releaseHolds(sql, { razorpayOrderId, reason: 'expired' }); } catch (e) {}
+    await logAudit(sql, { action: 'booking_payment_not_taken', success: true, actorType: 'system', targetType: 'order', targetId: null,
+      metadata: { razorpayOrderId, razorpayPaymentId, reason: late ? 'late' : (stop || hold.reason), source, request: true } });
+    return { status: 'not_taken', message: stop ? DATES_TAKEN_TEXT : NOT_TAKEN_TEXT };
+  }
+  const row = await R.createFromPayment(sql, { razorpayOrderId, razorpayPaymentId, cart,
+    amount: Number(payment.amount) / 100, currency: payment.currency || 'INR' });
+  return { status: 'requested', request: { id: row.id, expiresAt: row.expires_at } };
+}
+
+async function confirmBooking(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source = 'browser', acceptRequest = false }) {
   const claim = await claimPaymentConfirmation(sql, razorpayOrderId);
   if (claim === 'duplicate') return { status: 'duplicate' };
   const release = async () => { if (claim === 'claimed') await releasePaymentConfirmation(sql, razorpayOrderId); };
+
+  // 0. A booking request (instant book off, _booking-requests.js): the
+  // payment is checked exactly as below but NOT captured; the request waits
+  // for the host. Only the host's accept (acceptRequest) goes on to book.
+  if (!acceptRequest) {
+    let out = null;
+    try { out = await holdAsRequest(sql, razorpay, { razorpayOrderId, razorpayPaymentId, source }); }
+    catch (err) { console.error('booking request check failed:', err.message); await release(); return { status: 'pending', message: 'We could not check your payment just now. It has not been taken.' }; }
+    if (out) { await release(); return out; }
+  }
 
   // 1. The payment itself, from Razorpay.
   const check = await checkPayment(razorpay, razorpayOrderId, razorpayPaymentId, sql,

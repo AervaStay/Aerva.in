@@ -532,6 +532,18 @@
         <p class="price-history-note">Applies to new bookings only — every booking keeps the policy it was paid under. In every guest cancellation Aerva's service fee is non-refundable and the deposit is refunded in full. What the guest is not refunded is paid to you, less Aerva's commission, on the usual payout day.</p>
       </div>
 
+      <!-- Instant book (owner, 17 Dec 2026): on by default; off → guests send a
+           request the host accepts or declines within 24 hours
+           (api/update-listing-pricing.js instantBook, api/_booking-requests.js). -->
+      <div class="field fc-optin" id="instantBookField">
+        <label class="fc-switch" for="instantBook">
+          <input type="checkbox" id="instantBook" role="switch" aria-describedby="instantBookHelp" checked>
+          <span class="fc-switch-track" aria-hidden="true"></span>
+          <span class="fc-switch-text">Instant book</span>
+        </label>
+        <p class="fc-optin-help" id="instantBookHelp">On: guests book straight away. Off: guests send a booking request. You have 24 hours to accept or decline. Their payment is held, not taken, until you accept; if you decline or do not answer, nothing is charged and the dates open again. Requests already sent are not changed.</p>
+      </div>
+
       <!-- The host's choice, off by default (api/update-listing-pricing.js freeCancelOffered). -->
       <div class="field fc-optin" id="freeCancelField">
         <label class="fc-switch" for="freeCancelOffered">
@@ -916,7 +928,7 @@
     if(mlIssues.length && e.target && e.target.closest && e.target.closest('#pricingForm')) renderComplianceBanner();
   }));
   // After a save: ask the server what is still open.
-  async function mlRefreshIssues(token){
+  async function mlRefreshIssues(token, quiet){
     if(!document.getElementById('complianceBanner')) return;
     try{
       const fresh = await fetch(API_BASE + '/api/update-listing-pricing?token=' + encodeURIComponent(token)).then(r => r.json());
@@ -925,7 +937,9 @@
       mlIssueReason = fresh.listing.admin_status_reason || '';
       mlLiveAgain = !mlIssues.length && fresh.listing.status !== 'blocked';
       renderComplianceBanner();
-      if(mlLiveAgain) document.getElementById('complianceBanner').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // A save made by the host's button brings the good news into view; an
+      // automatic one says it in the status pill instead of moving the page.
+      if(mlLiveAgain && !quiet) document.getElementById('complianceBanner').scrollIntoView({ behavior: 'smooth', block: 'center' });
     }catch(e){}
   }
 
@@ -1051,9 +1065,20 @@
           pincodeHint.style.color = '';
         }
       } else if(pincodeInput && pincodeHint){
-        pincodeInput.value = '';
-        pincodeHint.textContent = 'Your address didn\'t include a PIN/postal code — please enter it yourself.';
-        pincodeHint.style.color = '#a3402f';
+        // No postal code in the picked address (rural ones, or a dragged map
+        // pin): take a 6-digit PIN from the address text, else keep what the
+        // field already had. It used to be emptied, so moving the map pin
+        // wiped a PIN the host had typed and the home was hidden for a
+        // missing PIN code (owner, 17 Dec 2026).
+        const fromText = /\b([1-9]\d{5})\b/.exec(String(place.formatted_address || ''));
+        if(fromText) pincodeInput.value = fromText[1];
+        if(/^\d{6}$/.test(pincodeInput.value.trim())){
+          pincodeHint.textContent = 'Your PIN code (postal code). Check that it is right for this address.';
+          pincodeHint.style.color = '';
+        } else {
+          pincodeHint.textContent = 'This address has no PIN code (postal code). Please type the 6-digit PIN code yourself.';
+          pincodeHint.style.color = '#a3402f';
+        }
       }
     }
 
@@ -2333,6 +2358,8 @@
       }
       document.getElementById('cancellationPolicy').value = l.cancellation_policy === 'firm' ? 'firm' : 'flexible';
       // Free cancellation add-on: stays only (a Resort's rooms book without it).
+      document.getElementById('instantBook').checked = l.instant_book !== false;
+      document.getElementById('instantBookField').style.display = l.listing_type === 'experience' ? 'none' : '';
       document.getElementById('freeCancelOffered').checked = l.free_cancel_offered === true;
       document.getElementById('freeCancelFee').value = l.free_cancel_fee != null && Number(l.free_cancel_fee) >= 0 ? String(Math.round(Number(l.free_cancel_fee))) : '';
       // Switched on before hosts set the price: not offered until they set one.
@@ -2480,7 +2507,8 @@
     }
   }
 
-  document.getElementById('pricingForm').addEventListener('submit', async function(e){
+  document.getElementById('pricingForm').addEventListener('submit', (e) => mlSave(e));
+  async function mlSave(e){
     e.preventDefault();
     const submitBtn = document.getElementById('submitBtn');
     const confirmMsg = document.getElementById('confirmMsg');
@@ -2580,6 +2608,7 @@
           // Extra guests (only where the section is shown: stays, not Resorts).
           ...(document.getElementById('extraGuestField').style.display === 'none' ? {} : { includedGuests: document.getElementById('includedGuests').value.trim(), extraGuestFee: document.getElementById('extraGuestFee').value.trim() }),
           cancellationPolicy: document.getElementById('cancellationPolicy').value,
+          ...(document.getElementById('instantBookField').style.display === 'none' ? {} : { instantBook: document.getElementById('instantBook').checked }),
           freeCancelOffered: document.getElementById('freeCancelOffered').checked,
           freeCancelFee: document.getElementById('freeCancelFee').value.trim() === '' ? null : Number(document.getElementById('freeCancelFee').value),
           sameDayUntil: Number(document.getElementById('sameDayUntil').value) || 24,
@@ -2620,11 +2649,13 @@
         // Never "your changes are live" when part of them is not: say so, and point at the note.
         confirmMsg.textContent = data.warning ? 'Saved — except what the note here says is not live yet.' : 'Saved — your changes are live.';
         confirmMsg.style.display = 'block';
-        await mlRefreshIssues(token);
+        await mlRefreshIssues(token, !!(e && e.aervaAuto));
         // Show what was actually saved (not what was typed): the extra-guest numbers as the server now has them.
         try {
           const fresh = await fetch(API_BASE + '/api/update-listing-pricing?token=' + encodeURIComponent(token)).then(r => r.json());
-          if(fresh && fresh.listing && document.getElementById('extraGuestField').style.display !== 'none'){
+          // Not while the host is typing in one of these two boxes.
+          const typing = ['includedGuests', 'extraGuestFee'].includes(document.activeElement && document.activeElement.id);
+          if(!typing && fresh && fresh.listing && document.getElementById('extraGuestField').style.display !== 'none'){
             document.getElementById('includedGuests').value = fresh.listing.included_guests != null ? String(fresh.listing.included_guests) : '2';
             document.getElementById('extraGuestFee').value = fresh.listing.extra_guest_fee != null ? String(fresh.listing.extra_guest_fee) : '1500';
             syncExtraGuestExample();
@@ -2642,7 +2673,85 @@
     }
     submitBtn.disabled = false;
     submitBtn.textContent = 'Save Changes';
-  });
+  }
+
+  // ---- Saves by itself (owner, 17 Dec 2026: "as soon as user enter the
+  // details in manage listing, it automatically gets saved. User don't
+  // have to click save by scrolling down") ----
+  // The same save as the button (mlSave: its checks, photo uploads, the
+  // server's own rules), run after each finished change:
+  // - a choice (select, tick box, option, photo) saves straight away;
+  // - a text box saves once the host leaves it, or after a pause in typing;
+  // - a number (price, guests, fees) only once the host leaves the box, so
+  //   a half-typed "80" never goes live as the price.
+  // A pill at the top of the screen (the phone keyboard covers the bottom) says Saving… / All changes saved /
+  // what still needs fixing. Save Changes stays for anyone who wants it.
+  (function mlAutoSave(){
+    const form = document.getElementById('pricingForm');
+    if(!form) return;
+    const pill = document.createElement('div');
+    pill.id = 'mlAutoStatus'; pill.className = 'ml-auto'; pill.setAttribute('role', 'status'); pill.setAttribute('aria-live', 'polite'); pill.hidden = true;
+    document.body.appendChild(pill);
+    const css = document.createElement('style');
+    css.textContent = `.ml-auto{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top,0px));z-index:900;max-width:calc(100vw - 32px);background:#1c1a17;color:#f3ede3;border-radius:999px;padding:9px 16px;font-size:13px;box-shadow:0 8px 22px rgba(0,0,0,.2);display:flex;gap:10px;align-items:center}
+      .ml-auto[hidden]{display:none}.ml-auto.is-ok{background:#2f5a2a}.ml-auto.is-err{background:#a3402f;border-radius:14px}.ml-auto button{border:0;background:rgba(255,255,255,.18);color:inherit;border-radius:999px;padding:4px 10px;font-size:12.5px;cursor:pointer}`;
+    document.head.appendChild(css);
+    let timer = null, running = false, again = false, hideT = null, ready = false;
+    const show = (text, kind, action) => {
+      clearTimeout(hideT);
+      pill.className = 'ml-auto' + (kind ? ' is-' + kind : '');
+      pill.innerHTML = '';
+      const span = document.createElement('span'); span.textContent = text; pill.appendChild(span);
+      if(action){ const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label; b.addEventListener('click', action.run); pill.appendChild(b); }
+      pill.hidden = false;
+      if(kind === 'ok') hideT = setTimeout(() => { pill.hidden = true; }, 3500);
+    };
+    async function run(){
+      if(running){ again = true; return; }
+      running = true; again = false;
+      show('Saving…');
+      const errorMsg = document.getElementById('errorMsg'), confirmMsg = document.getElementById('confirmMsg');
+      try{ await mlSave({ preventDefault(){}, aervaAuto: true }); }catch(err){}
+      running = false;
+      if(again){ run(); return; }
+      const err = errorMsg && errorMsg.style.display !== 'none' ? errorMsg.textContent.trim() : '';
+      const saved = confirmMsg && confirmMsg.style.display !== 'none';
+      if(saved && !err){
+        if(confirmMsg) confirmMsg.style.display = 'none';
+        show(mlLiveAgain ? 'All set. Saved, and your listing is live again.' : 'All changes saved', 'ok');
+      } else if(saved && err){
+        show('Saved, with a note to read', 'err', { label: 'Show', run: () => errorMsg.scrollIntoView({ behavior: 'smooth', block: 'center' }) });
+      } else {
+        show('Not saved yet: ' + (err || 'something needs fixing.'), 'err', { label: 'Show', run: () => (errorMsg || form).scrollIntoView({ behavior: 'smooth', block: 'center' }) });
+      }
+    }
+    const later = (ms) => { if(!ready) return; clearTimeout(timer); timer = setTimeout(run, ms); };
+    const skip = (t) => !t || !t.closest || !t.closest('#pricingForm') || t.closest('[data-no-autosave]') || t.type === 'search' || t.id === 'listLocationSearch';
+    const isNumber = (t) => t.type === 'number' || t.inputMode === 'numeric' || t.inputMode === 'decimal';
+    form.addEventListener('change', (e) => { if(!skip(e.target)) later(300); });
+    form.addEventListener('input', (e) => {
+      const t = e.target;
+      if(skip(t) || isNumber(t) || t.type === 'file' || t.type === 'checkbox' || t.type === 'radio' || t.tagName === 'SELECT') return;
+      later(2500);
+    });
+    // An address picked from the suggestions or a dragged map pin fills
+    // fields from code (no change event): the location confirmation shows.
+    const conf = document.getElementById('listLocationConfirm');
+    if(conf) new MutationObserver(() => later(600)).observe(conf, { childList: true, characterData: true, subtree: true });
+    // Nothing is saved while the page is still filling the form in.
+    setTimeout(() => { ready = true; }, 2500);
+    // Leaving with a change still waiting: save it now.
+    const flush = () => { if(timer){ clearTimeout(timer); timer = null; run(); } };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flush(); });
+    const btn = document.getElementById('submitBtn');
+    if(btn){
+      const note = document.createElement('p');
+      note.style.cssText = 'font-size:12px; opacity:0.65; margin-top:8px;';
+      note.textContent = 'Changes save by themselves as you go. This button saves straight away.';
+      btn.insertAdjacentElement('afterend', note);
+    }
+  })();
 
   // ---- Room calendar: 30-day, one-row-per-room availability grid ----
   // Fetched lazily the first time this tab is actually opened, not on

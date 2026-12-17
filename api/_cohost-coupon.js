@@ -128,7 +128,7 @@ function cleanNote(note) {
 function view(r) {
   return {
     id: r.id, orderId: r.order_id, booking: r.code, listing: r.suite_name || '', arrival: r.arrival, departure: r.departure,
-    guestFirstName: firstName(r.guest_first, r.guest_name, 'Guest'), cancelledAt: r.cancelled_at, reason: r.cancellation_reason || '',
+    guestFirstName: firstName(r.guest_first, r.guest_name, 'Guest'), cancelledAt: r.cancelled_at, reason: require('./_cancellations').hostSafeReason(r.cancellation_reason || ''),
     amount: Number(r.amount), note: r.note || '', status: r.status, askedAt: r.created_at, answerBy: r.expires_at, decidedAt: r.decided_at,
     cohostFirstName: firstName(r.cohost_first, r.cohost_name, 'Your co-host'), hostName: r.host_name || 'the host',
     reimbursedAt: r.reimbursed_at, cohostPayoutId: r.cohost_payout_id || null
@@ -415,7 +415,7 @@ async function forCohost(sql, guestId) {
   const seen = new Set();
   const askable = open.filter(o => !seen.has(o.id) && seen.add(o.id)).map(o => ({
     orderId: o.id, booking: o.code, listing: o.suite_name || '', arrival: o.arrival, departure: o.departure, cancelledAt: o.cancelled_at,
-    guestFirstName: firstName(o.guest_first, o.guest_name, 'Guest'), reason: o.cancellation_reason || '', hostName: o.host_name || 'the host',
+    guestFirstName: firstName(o.guest_first, o.guest_name, 'Guest'), reason: require('./_cancellations').hostSafeReason(o.cancellation_reason || ''), hostName: o.host_name || 'the host',
     amount: Number(o.amount), askBy: o.ask_by }));
   return { available: true, askDays: ASK_DAYS, answerDays: ANSWER_DAYS, noteMax: NOTE_MAX, askable, requests: (await load(sql, { cohostGuestId: gid })).map(view) };
 }

@@ -127,6 +127,8 @@ a{color:inherit}
 .brand b{font-family:'Bodoni Moda',Georgia,serif;font-weight:500;letter-spacing:.32em;font-size:22px}
 .brand small{font-size:9.5px;letter-spacing:.3em;color:var(--gold);margin-top:5px}
 .top nav a{font-size:12px;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;margin-left:22px}
+.top nav a{white-space:nowrap}
+@media (max-width:700px){.top{flex-wrap:wrap;padding:14px 18px 0}.top .brand{flex:0 0 100%;margin-bottom:10px}.top nav{flex:0 0 100%;display:flex;gap:18px;overflow-x:auto;padding:10px 0 12px;border-top:1px solid var(--line);scrollbar-width:none;-webkit-overflow-scrolling:touch}.top nav::-webkit-scrollbar{display:none}.top nav a{margin-left:0;font-size:11.5px}}
 main{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
 .crumbs{font-size:13px;color:var(--ink3);margin-bottom:14px}
 .crumbs a{text-decoration:none}.crumbs a:hover{text-decoration:underline}
@@ -174,7 +176,7 @@ footer{border-top:1px solid var(--line);color:var(--ink3);font-size:13px;text-al
 <main>
 ${body}
 </main>
-<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Strange &amp; wonderful India</a> · <a href="/about">About Aerva &amp; safe payments</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva Stays · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a><br>${esc(require('./_legal').line())}</footer>
+<footer><p class="flinks"><a href="/stays-in/">Places to stay</a> · <a href="/getaways-from/">Weekend getaways</a> · <a href="/long-weekends">Long weekends in India</a> · <a href="/did-you-know">Tales from the road</a> · <a href="/about">About Aerva &amp; safe payments</a> · <a href="/index.html">Search homes</a></p>© ${new Date().getFullYear()} Aerva Stays · Hand-picked homes across India, each personally reviewed. · <a href="/index.html?view=help">Help</a><br>${esc(require('./_legal').line())}</footer>
 </body>
 </html>`;
 }
