@@ -7,7 +7,7 @@ require('./_email-shell');
 //
 // A VERIFIED PROFILE is all three of:
 //   1. first and last name saved (guest-profile.js saveName);
-//   2. the phone confirmed with an SMS code (Twilio Verify, as phone sign-in
+//   2. the phone confirmed with a WhatsApp code (_phone-otp.js, as phone sign-in
 //      does): guests.phone_verified_at for guests.phone_verified_number —
 //      a different number on the account is not a confirmed number;
 //   3. a government photo ID verified: Aadhaar, passport, driving licence or
@@ -312,7 +312,9 @@ async function profileStatus(sql, guestId) {
     // hook because the database was slow for a moment.
     required: state !== 'not-migrated' && required(),
     verified: on && allDone(g),
-    smsAvailable: !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID),
+    // Codes go by WhatsApp (_phone-otp.js); the field keeps its old name for the pages.
+    smsAvailable: !!(await require('./_phone-otp').status(sql)).available,
+    phoneChannel: 'whatsapp',
     name: { done: nameDone(g), firstName: g.first_name || '', lastName: g.last_name || '' },
     phone: { done: on && phoneDone(g), hasNumber: !!String(g.phone || '').trim(), number: g.phone || null, verifiedAt: on && phoneDone(g) ? g.phone_verified_at : null },
     id: {
@@ -350,9 +352,10 @@ function profilePrompt(guest) {
 }
 
 // ---------------------------------------------------------------- 2. the phone
-const twilioAuth = () => 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
-const twilioReady = () => !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
-const SMS_OFF = 'Text-message codes are not available right now. Please try again later.';
+// Codes go by WhatsApp (owner, 10 Nov 2026: Meta's WhatsApp Cloud API, no
+// Twilio, no SMS). _phone-otp.js makes, sends and checks them.
+const phoneOtp = require('./_phone-otp');
+const PHONE_OFF = 'Codes on WhatsApp are not available yet. Please try again later.';
 
 // POST { mode: 'sendPhoneCode' } — a code to the number already on the account.
 async function sendPhoneCode(sql, { guestId, ip = null }) {
@@ -362,29 +365,26 @@ async function sendPhoneCode(sql, { guestId, ip = null }) {
   const phone = normalizeToE164(String(g.phone || ''));
   if (!phone || !E164_PATTERN.test(phone)) throw userError('Add your mobile number first.', 400, { needs: ['phone'] });
   if (phoneDone(g)) return { alreadyVerified: true };
-  if (!twilioReady()) throw userError(SMS_OFF, 503);
-  // Every text message is billed: capped per account and per connection
-  // before Twilio is asked (Twilio also limits each number itself).
+  if (!(await phoneOtp.status(sql)).available) throw userError(PHONE_OFF, 503);
+  // Every WhatsApp code is billed: capped per account here, and per number
+  // and per connection in _phone-otp.js, before anything is sent.
   const byAccount = await countRecentAttempts(sql, { action: 'guest_phone_verify_requested', windowMinutes: 60, byActor: String(guestId) });
-  const byIp = ip ? await countRecentAttempts(sql, { action: 'guest_phone_verify_requested', windowMinutes: 60, byIp: ip }) : 0;
-  if (byAccount >= 5 || byIp >= 10) throw userError('Too many codes have been asked for. Please try again in an hour.', 429);
-  let ok = false, status = 0;
+  if (byAccount >= 5) throw userError('Too many codes have been asked for. Please try again in an hour.', 429);
   try {
-    const r = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/Verifications`, {
-      method: 'POST', headers: { 'Authorization': twilioAuth(), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ To: phone, Channel: 'sms' })
-    });
-    ok = !!(r && r.ok); status = r ? r.status : 0;
-  } catch (err) { console.error('Twilio Verify (start) not reached:', err.message); }
-  await logAudit(sql, { action: 'guest_phone_verify_requested', success: ok, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'guest', targetId: guestId,
-    metadata: { ip, ...(ok ? {} : { reason: 'twilio_error', status }) } });
-  if (!ok) {
-    // 401 / 403: Aerva's own SMS account. 429: the provider's limit. Neither is the guest's number.
-    if (status === 429) throw userError('Too many codes have been sent to this number. Please try again in a little while.', 429);
-    if (status >= 400 && status < 500 && status !== 401 && status !== 403) throw userError('That phone number could not be reached. Please check it in your profile.', 400);
-    throw userError('Could not send the code right now. Please try again shortly.', 503);
+    await phoneOtp.sendCode(sql, { phone, purpose: 'guest', ip, actor: 'guest:' + guestId });
+  } catch (err) {
+    await logAudit(sql, { action: 'guest_phone_verify_requested', success: false, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'guest', targetId: guestId,
+      metadata: { ip, reason: err.isUserFacing ? 'not_sent' : 'server_error' } });
+    if (err.isUserFacing) {
+      // A number that is not on WhatsApp: the guest can change it in their profile.
+      const msg = err.notOnWhatsApp ? "We couldn't send a WhatsApp code to this number. Check that it is right and on WhatsApp, or change it in your profile." : err.message.replace(/,? or use your email instead\.?/i, '.').replace(/ Please use your email instead\.?/i, ' Please try again later.');
+      throw userError(msg, err.status || 400, err.waitSeconds ? { waitSeconds: err.waitSeconds } : {});
+    }
+    throw err;
   }
-  return { sent: true, to: maskPhone(phone) };
+  await logAudit(sql, { action: 'guest_phone_verify_requested', success: true, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'guest', targetId: guestId,
+    metadata: { ip, channel: 'whatsapp' } });
+  return { sent: true, channel: 'whatsapp', to: maskPhone(phone) };
 }
 
 // POST { mode: 'checkPhoneCode', code } — confirms the number on the account.
@@ -397,23 +397,14 @@ async function confirmPhoneCode(sql, razorpay, { guestId, code, ip = null }) {
   if (phoneDone(g)) return { verified: true, already: true, confirmed: [] };
   const clean = String(code || '').replace(/\D/g, '');
   if (clean.length < 4 || clean.length > 10) throw userError('Please enter the code you received.');
-  if (!twilioReady()) throw userError(SMS_OFF, 503);
+  if (!(await phoneOtp.status(sql)).available) throw userError(PHONE_OFF, 503);
   const fails = await countRecentAttempts(sql, { action: 'guest_phone_verify_checked', windowMinutes: 60, byActor: String(guestId), onlyFailures: true });
   if (fails >= 10) throw userError('Too many incorrect codes. Please try again later.', 429);
-  let approved = false;
-  try {
-    const r = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`, {
-      method: 'POST', headers: { 'Authorization': twilioAuth(), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ To: phone, Code: clean })
-    });
-    // The provider itself failing is not a wrong code, and is not counted as one.
-    if (r && (r.status >= 500 || r.status === 429 || r.status === 401 || r.status === 403)) throw new Error('provider HTTP ' + r.status);
-    const d = r ? await r.json().catch(() => null) : null;
-    approved = !!(r && r.ok && d && d.status === 'approved');
-  } catch (err) { console.error('Twilio Verify (check) not reached:', err.message); throw userError('Could not check that code right now. Please try again.', 503); }
-  if (!approved) {
+  const check = await phoneOtp.checkCode(sql, { phone, purpose: 'guest', code: clean });
+  if (!check.ok) {
+    if (check.status === 503) throw userError(PHONE_OFF, 503);   // not a wrong code: not counted
     await logAudit(sql, { action: 'guest_phone_verify_checked', success: false, actorType: 'guest', actorIdentifier: String(guestId), targetType: 'guest', targetId: guestId, metadata: { ip, reason: 'code_rejected' } });
-    throw userError('That code is incorrect or has expired. Please ask for a new one.', 400);
+    throw userError(check.error || 'That code is incorrect or has expired. Please ask for a new one.', 400);
   }
   // Only if the number is still the one the code went to.
   const set = await sql`UPDATE guests SET phone_verified_at = now(), phone_verified_number = phone WHERE id = ${guestId} AND btrim(phone) = ${String(g.phone).trim()} RETURNING id`;

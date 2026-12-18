@@ -874,8 +874,8 @@
 <script src="aerva-cohost.js?v=2026-11-11d"></script>
 <script src="aerva-privacy.js?v=2026-10-10a"></script>
 <script src="aerva-id-verify.js?v=2026-11-12a"></script>
-<script src="aerva-policies.js?v=2026-12-18n"></script>
-<script src="aerva-guest-verify.js?v=2026-11-24w"></script>
+<script src="aerva-policies.js?v=2026-12-18w"></script>
+<script src="aerva-guest-verify.js?v=2026-12-18w"></script>
 <script src="aerva-occasions.js?v=2026-11-23b"></script>
 <script src="aerva-arya-host.js?v=2026-11-25b"></script>
 </head>
@@ -1384,7 +1384,7 @@
             </div>
           </div>
           <div class="settings-edit-actions">
-            <button type="button" class="settings-save-btn" id="phoneVerifySendBtn">Send code</button>
+            <button type="button" class="settings-save-btn" id="phoneVerifySendBtn">Send code on WhatsApp</button>
             <button type="button" class="settings-cancel-btn" data-cancel-target="profilePhoneVerifyForm">Cancel</button>
           </div>
           <div class="field" id="phoneVerifyOtpRow" style="display:none; margin-top:12px;">
@@ -3051,9 +3051,9 @@
   });
 
   // ---- Verify the phone number (OTP) — the "Verify your phone number"
-  // step of Getting set up. Same endpoints as the list-property form
-  // (host-listings.js sendHostPhoneOtp / verifyHostPhoneOtp); the verified
-  // number is then saved as the host's phone.
+  // step of Getting set up. The code goes by WhatsApp (host-listings.js
+  // sendHostPhoneOtp / verifyHostPhoneOtp, _phone-otp.js); the server saves
+  // the verified number as the host's phone.
   const PHONE_COUNTRIES = [['IN','+91','India',10],['US','+1','United States',10],['CA','+1','Canada',10],['GB','+44','United Kingdom',10],
     ['AE','+971','United Arab Emirates',9],['AU','+61','Australia',9],['SG','+65','Singapore',8],['NP','+977','Nepal',10],
     ['LK','+94','Sri Lanka',9],['BD','+880','Bangladesh',10],['DE','+49','Germany',11],['FR','+33','France',9]];
@@ -3092,8 +3092,8 @@
       if(!res.ok){ phoneVerifyMsg(data.error || 'Could not send a code. Please try again.', true); }
       else {
         document.getElementById('phoneVerifyOtpRow').style.display = 'block';
-        // otpForTesting exists only while no SMS provider is connected (see host-listings.js).
-        phoneVerifyMsg(data.otpForTesting ? `No SMS provider connected yet — your test code is ${data.otpForTesting}` : 'A code has been sent to this number.');
+        // The code goes by WhatsApp and is never shown on the page.
+        phoneVerifyMsg(`We have sent a 6-digit code on WhatsApp to ${data.sentTo || 'this number'}.`);
         document.getElementById('phoneVerifyOtp').focus();
       }
     }catch(e){ phoneVerifyMsg('Could not reach the server. Please try again.', true); }
@@ -3106,12 +3106,10 @@
     try{
       const post = (body) => fetch(API_BASE + '/api/host-listings', { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionToken }, body: JSON.stringify(body) });
-      const res = await post({ verifyHostPhoneOtp: { otp } });
+      // The code proves this number only; the server saves it as the host's number once it is right.
+      const res = await post({ verifyHostPhoneOtp: { otp, countryCode: document.getElementById('phoneVerifyCountry').value, localNumber: document.getElementById('phoneVerifyNumber').value.trim() } });
       const data = await res.json().catch(() => ({}));
       if(!res.ok){ phoneVerifyMsg(data.error || 'Could not verify this code.', true); this.disabled = false; return; }
-      const c = PHONE_COUNTRIES.find(x => x[0] === document.getElementById('phoneVerifyCountry').value) || PHONE_COUNTRIES[0];
-      const digits = document.getElementById('phoneVerifyNumber').value.replace(/[\s\-().]/g, '').replace(/^0+/, '');
-      await post({ hostPhone: c[1] + digits }).catch(() => {});
       document.getElementById('phoneVerifyOtpRow').style.display = 'none';
       document.getElementById('phoneVerifyOtp').value = '';
       phoneVerifyMsg('');

@@ -437,11 +437,11 @@
       else if(!st.phone.hasNumber || ui.changePhone) phoneBody = '<p class="agv-state">' + (ui.changePhone ? 'Your new mobile number.' : 'Your mobile number — your host uses it to reach you about your stay.') + '</p>'
         + '<form data-agv-form="phone" novalidate><div class="agv-row"><input type="tel" name="phone" inputmode="tel" autocomplete="tel" maxlength="20" aria-label="Mobile number" placeholder="10-digit mobile number">'
         + '<button type="submit" class="agv-btn">Save</button></div>' + (ui.changePhone ? '<button type="button" class="agv-link" data-agv-keep>Keep ' + esc(st.phone.number) + '</button>' : '') + '<p class="agv-msg" role="alert"></p></form>';
-      else if(!ui.codeSent) phoneBody = '<p class="agv-state">' + esc(st.phone.number) + ' — we text you a code to confirm it is yours.</p>'
-        + '<div class="agv-row"><button type="button" class="agv-btn" data-agv-send' + (st.smsAvailable ? '' : ' disabled') + '>Text me a code</button><button type="button" class="agv-link" data-agv-change>Change number</button></div>'
-        + '<p class="agv-msg' + (st.smsAvailable ? '' : ' is-error') + '" role="alert">' + (st.smsAvailable ? '' : 'Text-message codes are not available right now. Please try again later.') + '</p>';
-      else phoneBody = '<p class="agv-state">We texted a code to ' + esc(ui.sentTo || st.phone.number) + '.</p>'
-        + '<form data-agv-form="code" novalidate><div class="agv-row"><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="The code we texted you" placeholder="Enter the code">'
+      else if(!ui.codeSent) phoneBody = '<p class="agv-state">' + esc(st.phone.number) + ' — we send a code on WhatsApp to confirm it is yours.</p>'
+        + '<div class="agv-row"><button type="button" class="agv-btn" data-agv-send' + (st.smsAvailable ? '' : ' disabled') + '>Send code on WhatsApp</button><button type="button" class="agv-link" data-agv-change>Change number</button></div>'
+        + '<p class="agv-msg' + (st.smsAvailable ? '' : ' is-error') + '" role="alert">' + (st.smsAvailable ? '' : 'Codes on WhatsApp are not available yet. Please try again later.') + '</p>';
+      else phoneBody = '<p class="agv-state">We have sent a 6-digit code on WhatsApp to ' + esc(ui.sentTo || st.phone.number) + '.</p>'
+        + '<form data-agv-form="code" novalidate><div class="agv-row"><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="The code we sent on WhatsApp" placeholder="6-digit code">'
         + '<button type="submit" class="agv-btn">Confirm</button></div><button type="button" class="agv-link" data-agv-send>Send it again</button><p class="agv-msg" role="alert"></p></form>';
       html += step(2, st.phone.done ? 'done' : '', 'Your phone number, confirmed with a code', phoneBody);
       // 3. ID
