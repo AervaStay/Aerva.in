@@ -50,6 +50,7 @@
   .status-approved{background:#e3f0e5; color:#3a7d44;}
   .status-deactivated{background:#f1ede6; color:#6b6358;}
   .status-pending{background:#f5ecd7; color:#8a6c39;}
+  .status-gst_pending{background:#fff1dc; color:#9a5b12;}
   .status-rejected{background:#f5e0da; color:#a3402f;}
   .status-draft{background:#e6e6e6; color:#555;}
   .status-paid{background:#e3f0e5; color:#3a7d44;}
@@ -602,7 +603,12 @@
     transition:border-color .15s ease, background .15s ease;
   }
   .listing-tab-btn:hover{ border-color:#8a6c39; }
-  .listing-tab-btn.active{ background:#1c1a17; border-color:#1c1a17; }
+  .listing-tab-btn.active{ background:#1c1a17; border-color:#1c1a17; color:#f4ebe3 !important; }
+  #listingTabs{ flex-wrap:nowrap; gap:6px; }
+  #listingTabs .listing-tab-btn{ padding:8px 10px; font-size:11.5px; letter-spacing:.04em; white-space:nowrap; }
+  #listingTabs .listing-tab-btn .tab-count{ color:inherit !important; margin-left:2px; }
+  @media (max-width:380px){ #listingTabs{ flex-wrap:wrap; } }
+  #tabGstBtn:not(.active){ border-color:#e8c48a; background:#fff8ec; color:#9a5b12; }
 
   /* Buttons: pills everywhere. */
   .add-listing-link, .sidebar-save-btn, .settings-save-btn, .verify-box .btn-small,
@@ -1047,6 +1053,7 @@
       <div>
         <div class="listing-tabs" id="listingTabs">
           <button type="button" class="listing-tab-btn active" data-tab="active" id="tabActiveBtn">Active</button>
+          <button type="button" class="listing-tab-btn" data-tab="gst" id="tabGstBtn" hidden>Pending GSTIN</button>
           <button type="button" class="listing-tab-btn" data-tab="inactive" id="tabInactiveBtn">Inactive</button>
         </div>
         <div id="listingsContainer">
@@ -1611,7 +1618,7 @@
   // ₹18,500 — Indian digit grouping.
   function inrText(n){ const v = Number(n); return Number.isFinite(v) && v > 0 ? '₹' + Math.round(v).toLocaleString('en-IN') : '₹—'; }
   // Plain words for a listing's status on its card.
-  const STATUS_WORDS = { approved: 'Approved', pending: 'Awaiting review', draft: 'Draft', rejected: 'Rejected', deactivated: 'Paused', removed: 'Removed', blocked: 'Blocked — needs a fix' };
+  const STATUS_WORDS = { approved: 'Approved', pending: 'Awaiting review', draft: 'Draft', rejected: 'Rejected', deactivated: 'Paused', removed: 'Removed', gst_pending: 'Pending GSTIN', blocked: 'Blocked — needs a fix' };
   // Single login — same session used across the whole site (see
   // guest-auth.js / guest-phone-auth.js). There's no separate host
   // account/session to check for anymore.
@@ -1971,8 +1978,12 @@
 
   function updateListingTabCounts(){
     const all = [...currentListings, ...currentExperiences];
-    const activeCount = all.filter(l => l.status === 'approved').length;
-    const inactiveCount = all.length - activeCount;
+    const activeCount = all.filter(l => l.status === 'approved' && !gstHeld(l)).length;
+    const gstCount = all.filter(gstHeld).length;
+    const inactiveCount = all.filter(l => l.status !== 'approved').length;
+    const gb = document.getElementById('tabGstBtn');
+    if(gb){ gb.hidden = !gstCount; gb.innerHTML = `Pending GSTIN <span class="tab-count">(${gstCount})</span>`; }
+    if(!gstCount && currentListingsTab === 'gst'){ currentListingsTab = 'active'; ['Active', 'Gst', 'Inactive'].forEach(k => { const b = document.getElementById('tab' + k + 'Btn'); if(b) b.classList.toggle('active', k === 'Active'); }); }
     document.getElementById('tabActiveBtn').innerHTML = `Active <span class="tab-count">(${activeCount})</span>`;
     document.getElementById('tabInactiveBtn').innerHTML = `Inactive <span class="tab-count">(${inactiveCount})</span>`;
   }
@@ -2077,7 +2088,7 @@
         ${thumbHtml}
         <div class="listing-info">
           <h3>${escH(item.property_name || '(Untitled draft)')}</h3>
-          <div class="listing-meta">${escH(item.city || 'No city yet')} · ${inrText(item.nightly_rate)}/night ${statusBadgeHtml(item.status)}</div>
+          <div class="listing-meta">${escH(item.city || 'No city yet')} · ${inrText(item.nightly_rate)}/night ${statusBadgeHtml(gstHeld(item) ? 'gst_pending' : item.status)}</div>
           ${(() => { const n = mgNeeds(item, false).length; return n ? `<span class="mg-needs-pill">${n === 1 ? '1 step' : n + ' steps'} to get more bookings</span>` : ''; })()}
             ${item.status === 'approved' || item.status === 'deactivated' ? cancelRateHtml(item) : ''}
           ${rejectionNoteHtml}
@@ -2086,7 +2097,7 @@
         </div>
         <div class="card-actions" style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
           ${actionLink}
-          ${item.status === 'approved' && !isResort ? `<button type="button" class="manage-link card-action-btn" onclick="event.stopPropagation(); openPriceCheck(${itemId}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">Price check</button>` : ''}
+          ${item.status === 'approved' && !isResort && !gstHeld(item) ? `<button type="button" class="manage-link card-action-btn" onclick="event.stopPropagation(); openPriceCheck(${itemId}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">Price check</button>` : ''}
           ${calLink}
           ${cloneLink}
           ${ownerActions}
@@ -2189,10 +2200,11 @@
       explainEmptyForCohost(container);
       return;
     }
-    const stays = currentListings.filter(l => currentListingsTab === 'active' ? l.status === 'approved' : l.status !== 'approved');
-    const experiences = currentExperiences.filter(e => currentListingsTab === 'active' ? e.status === 'approved' : e.status !== 'approved');
+    const inTab = (x) => currentListingsTab === 'active' ? (x.status === 'approved' && !gstHeld(x)) : currentListingsTab === 'gst' ? gstHeld(x) : x.status !== 'approved';
+    const stays = currentListings.filter(inTab);
+    const experiences = currentExperiences.filter(inTab);
     if(!stays.length && !experiences.length){
-      container.innerHTML = currentListingsTab === 'active'
+      container.innerHTML = currentListingsTab === 'gst' ? '<p class="empty">Nothing waiting for a GSTIN.</p>' : currentListingsTab === 'active'
         ? '<p class="empty">Nothing live yet — approved listings and experiences will show up here.</p>'
         : '<p class="empty">Nothing here — everything is currently live.</p>';
       return;
@@ -3251,7 +3263,14 @@
 
   // Homes not open for booking yet (api/_aerva-gstins.js): Aerva is not yet
   // registered for GST in that state and the host has no GSTIN there.
+  // Homes approved but held back until the host adds a GSTIN for that state
+  // (owner, 18 Dec 2026): their own "Pending GSTIN" group, not Active, and no
+  // "more bookings" nudges, since guests cannot see them yet.
+  let GST_HELD = new Map();
+  const gstHeld = (item) => !!item && item.status === 'approved' && GST_HELD.has(Number(item.id)) && !item.experience_type;
+  const gstHeldState = (item) => GST_HELD.get(Number(item.id)) || 'that state';
   function renderGstHolds(holds){
+    GST_HELD = new Map((holds || []).map(h => [Number(h.listingId), h.state || '']));
     let box = document.getElementById('gstHoldNotice');
     const anchor = document.getElementById('complianceNotice');
     if(!box && anchor){ box = document.createElement('div'); box.id = 'gstHoldNotice'; anchor.parentNode.insertBefore(box, anchor); }
@@ -3480,6 +3499,7 @@
     currentListingsTab = btn.dataset.tab;
     document.getElementById('tabActiveBtn').classList.toggle('active', currentListingsTab === 'active');
     document.getElementById('tabInactiveBtn').classList.toggle('active', currentListingsTab === 'inactive');
+    document.getElementById('tabGstBtn').classList.toggle('active', currentListingsTab === 'gst');
     renderListingsForCurrentTab();
   });
 
@@ -3746,7 +3766,7 @@
   function mgIsDown(l){ return !l || MG_DOWN.includes(String(l.status)) || (mgKey(l) && mgDownKeys.has(mgKey(l))); }
   function mgNeeds(item, isExp){
     const st = item.status, out = [];
-    if(mgIsDown(item)) return out;
+    if(mgIsDown(item) || gstHeld(item)) return out;
     if(isExp) { if(st === 'draft') out.push({ text: 'Not sent for review yet.', lift: 'From 0 bookings to bookable', why: 'live' }); return out; }
     const photos = (Array.isArray(item.exterior_photo_urls) ? item.exterior_photo_urls.length : 0) + (Array.isArray(item.interior_photo_urls) ? item.interior_photo_urls.length : 0);
     if(st === 'draft') out.push({ text: 'Not sent for review yet: finish it to go live.', lift: 'From 0 bookings to bookable', why: 'live' });
@@ -3777,7 +3797,7 @@
     const btn = (cls, icon, label, attrs) => `<button type="button" class="mg-btn ${cls}" ${attrs}>${MG_ICON[icon]}${label}</button>`;
     const link = (cls, icon, label, href, extra) => `<a class="mg-btn ${cls}" href="${escH(href)}" ${extra || ''}>${MG_ICON[icon]}${label}</a>`;
     const acts = [];
-    if(st === 'approved') acts.push(link('is-gold', 'eye', 'See as a guest', `index.html?${isExp ? 'experience' : 'listing'}=${id}`, 'target="_blank" rel="noopener"'));
+    if(st === 'approved' && !(!isExp && gstHeld(item))) acts.push(link('is-gold', 'eye', 'See as a guest', `index.html?${isExp ? 'experience' : 'listing'}=${id}`, 'target="_blank" rel="noopener"'));
     if(isExp){
       if(st === 'pending') acts.push(btn('', 'edit', 'Awaiting review', 'disabled'));
       else acts.push(link(st === 'approved' ? '' : 'is-dark', 'edit', st === 'approved' ? 'Name, photos &amp; details' : 'Manage', `index.html?view=list-experience&edit=${id}`));
@@ -3786,11 +3806,12 @@
     else if(st === 'pending') acts.push(btn('', 'edit', 'Awaiting review', 'disabled'));
     else if(manageHref) acts.push(link(st === 'approved' && !isResort ? '' : 'is-dark', 'edit', isResort ? 'Manage rooms &amp; details' : 'Photos &amp; details', manageHref));
     // Better photos in one tap (owner, 24 Nov 2026): straight to Photos, with tips.
-    if(!isExp && ['approved', 'deactivated'].includes(st) && manageHref && !isResort) acts.push(link('', 'cam', 'Add better photos', manageHref + '#photos'));
+    const held = !isExp && gstHeld(item);
+    if(!isExp && ['approved', 'deactivated'].includes(st) && manageHref && !isResort && !held) acts.push(link('', 'cam', 'Add better photos', manageHref + '#photos'));
     // Arya's plan when bookings are not coming (16 Dec 2026, design A).
-    if(!isExp && st === 'approved' && !isResort) acts.push(`<button type="button" class="mg-btn is-dark" onclick="openCoach(${Number(id)}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.play}Get more bookings</button>`);
+    if(!isExp && st === 'approved' && !isResort && !held) acts.push(`<button type="button" class="mg-btn is-dark" onclick="openCoach(${Number(id)}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.play}Get more bookings</button>`);
     // Price check: similar homes, guest demand, how offers did (16 Dec 2026).
-    if(!isExp && st === 'approved' && !isResort) acts.push(`<button type="button" class="mg-btn is-gold" onclick="openPriceCheck(${Number(id)}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.eye}Price check</button>`);
+    if(!isExp && st === 'approved' && !isResort && !held) acts.push(`<button type="button" class="mg-btn is-gold" onclick="openPriceCheck(${Number(id)}, ${escH(JSON.stringify(String(item.property_name || '')))}, ${escH(JSON.stringify(manageHref || ''))})">${MG_ICON.eye}Price check</button>`);
     if(!isExp && st === 'approved' && manageHref) acts.push(btn('', 'cal', 'Copy calendar link', `data-mg="cal" data-id="${id}" title="Paste it into another site's Import calendar"`));
     if(!isExp) acts.push(btn('', 'clone', 'Clone', `data-mg="clone" data-id="${id}"`));
     if(owner && st === 'approved') acts.push(btn('is-amber', 'pause', 'Deactivate', `data-mg="deactivate" data-id="${id}"`));
@@ -3800,7 +3821,8 @@
     const where = isExp ? (item.experience_type === 'with_stay' ? 'Experience with a stay' : 'Experience') : (item.city || 'No city yet');
     const meta = [where, price, (st === 'approved' || st === 'deactivated') ? mgCancelText(item) : ''].filter(Boolean).join(' · ');
     let note = '';
-    if(st === 'rejected' && item.rejection_reason) note = `<p class="mg-note is-bad">Not approved: ${escH(item.rejection_reason)}</p>`;
+    if(!isExp && gstHeld(item)) note = `<p class="mg-note is-bad">Guests cannot see or book this home yet. Add your GSTIN for ${escH(gstHeldState(item))} in <a href="host-payouts.html#gstBox">Payout details → GST registration</a> and it opens for booking straight away. Your price, dates and offers below are kept.</p>`;
+    else if(st === 'rejected' && item.rejection_reason) note = `<p class="mg-note is-bad">Not approved: ${escH(item.rejection_reason)}</p>`;
     else if(st === 'pending') note = '<p class="mg-note">Aerva is reviewing this. Price, dates and offers open here once it is approved.</p>';
     else if(st === 'draft') note = '<p class="mg-note">A draft: finish it and send it for review to go live.</p>';
     else if(st === 'deactivated') note = '<p class="mg-note">Not shown to guests and taking no new bookings. Bookings already made go ahead.</p>';
@@ -3815,13 +3837,15 @@
         </div>` : '';
     return `<div class="mg-hero">
         ${photo ? `<img class="mg-photo" src="${escH(photo)}" alt="">` : `<div class="mg-photo">${escH((item.property_name || '?').charAt(0).toUpperCase())}</div>`}
-        <div>${statusBadgeHtml(st)}
+        <div>${statusBadgeHtml(gstHeld(item) ? 'gst_pending' : st)}
           <h2 class="mg-name">${escH(item.property_name || (st === 'draft' ? '(Untitled draft)' : '(Untitled)'))}</h2>
           <p class="mg-meta">${escH(meta)}</p>${note}${mgNeedsHtml(item, isExp, manageHref)}
           <div class="mg-acts">${acts.join('')}</div>
         </div></div>${tabs}`;
   }
   // Arya's follow-up on this home's recent changes (_arya-review.js).
+  // Older changes were saved as “price ₹A → ₹B”; read as a sentence after “You”.
+  const aryaSaid = (t) => String(t || '').replace(/(^|; )price (₹[\d,]+) → (₹[\d,]+)/g, '$1changed the price from $2 to $3').replace(/(^|; )stay discount changed/g, '$1changed the stay discount').replace(/(^|; )stay discount removed/g, '$1removed the stay discount').replace(/(^|; )photos (\d+) → (\d+)/g, '$1added photos ($2 → $3)');
   async function mgAryaFollow(id){
     const A = window.AervaAryaHost; if(!A) return;
     let d = null;
@@ -3832,8 +3856,8 @@
     const old = head.querySelector('.mg-arya'); if(old) old.remove();
     const when = (v) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     const lines = ch.slice(0, 3).map(c => c.reviewed
-      ? `You ${A.esc(c.summary)} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`
-      : `You ${A.esc(c.summary)}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`);
+      ? `You ${A.esc(aryaSaid(c.summary))} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`
+      : `You ${A.esc(aryaSaid(c.summary))}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`);
     const wrap = document.createElement('div'); wrap.className = 'mg-arya';
     wrap.innerHTML = A.card({ title: 'How your changes are doing', lines });
     const hero = head.querySelector('.mg-hero'); (hero ? hero.parentNode : head).insertBefore(wrap, hero ? hero.nextSibling : null);
@@ -3941,7 +3965,8 @@
     const b = e.target.closest('[data-ht-open]'); if(!b) return;
     const [type, id] = b.dataset.htOpen.split(':');
     const item = mgFind(type, id); if(!item) return;
-    if(item.status !== 'approved') currentListingsTab = 'inactive', document.getElementById('tabActiveBtn').classList.remove('active'), document.getElementById('tabInactiveBtn').classList.add('active'), renderListingsForCurrentTab();
+    { const want = item.status !== 'approved' ? 'inactive' : gstHeld(item) ? 'gst' : null;
+      if(want && currentListingsTab !== want){ currentListingsTab = want; ['Active', 'Gst', 'Inactive'].forEach(k => { const b = document.getElementById('tab' + k + 'Btn'); if(b) b.classList.toggle('active', k.toLowerCase() === want); }); renderListingsForCurrentTab(); } }
     if(item.status === 'approved' && type === 'stay' && item.property_type !== 'Resort') selectListingForSidebar(Number(id));
     else if(item.status === 'approved' && type === 'experience') selectExperienceForCalendar(Number(id));
     else mgShowOnly(type, Number(id));

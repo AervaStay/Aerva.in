@@ -448,8 +448,10 @@
         const ch = (d && d.changes) || []; if(!ch.length) return;
         const done = ch.filter(c => c.reviewed).slice(0, 3), wait = ch.filter(c => !c.reviewed).slice(0, 2);
         const when = (v) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-        const more = done.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(c.summary)} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`)
-          .concat(wait.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(c.summary)}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`));
+        // Older changes were saved as “price ₹A → ₹B”; read as a sentence after “you”.
+        const aryaSaid = (t) => String(t || '').replace(/(^|; )price (₹[\d,]+) → (₹[\d,]+)/g, '$1changed the price from $2 to $3').replace(/(^|; )stay discount changed/g, '$1changed the stay discount').replace(/(^|; )stay discount removed/g, '$1removed the stay discount').replace(/(^|; )photos (\d+) → (\d+)/g, '$1added photos ($2 → $3)');
+        const more = done.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(aryaSaid(c.summary))} on ${A.esc(when(c.changedAt))}. ${A.esc(c.text)}`)
+          .concat(wait.map(c => `<b>${A.esc(c.listing)}</b>: you ${A.esc(aryaSaid(c.summary))}. I'll tell you how it did after ${A.esc(c.window)} (${A.esc(when(c.dueAt))}).`));
         const body = box.querySelector('.arya-host-body'); if(!body) return;
         body.insertAdjacentHTML('beforeend', `<div class="arya-host-follow"><p class="arya-host-k">How your changes did</p>${more.map(l => `<p>${l}</p>`).join('')}</div>`);
       }).catch(() => {});
