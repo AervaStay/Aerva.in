@@ -246,7 +246,8 @@ async function checkCode(sql, { phone: rawPhone, purpose, code: rawCode }) {
   let row;
   try { row = (await sql`SELECT code_hash, expires_at, attempts FROM phone_otps WHERE phone = ${phone} AND purpose = ${purpose}`)[0]; }
   catch (err) { if (isMissingTable(err)) return { ok: false, error: MSG.off, status: 503 }; throw err; }
-  if (!row || !row.code_hash) return { ok: false, error: 'Please ask for a code first.' };
+  if (!row) return { ok: false, error: 'Please ask for a code first.' };
+  if (!row.code_hash) return { ok: false, error: 'That code has already been used or has expired. Please ask for a new one.' };
   if (new Date(row.expires_at).getTime() < Date.now()) {
     return { ok: false, error: 'That code has expired. Please ask for a new one.' };
   }

@@ -418,7 +418,7 @@ window.AERVA_POLICIES = {
         'Details you give: name, email, phone, profile, bookings, messages and reviews.',
         'Photos and documents you send as evidence when reporting a problem with a stay, and what you send in a Resolution Center request.',
         'From hosts and co-hosts: verification results, PAN, bank details and listing details.',
-        'To confirm your phone number: the number, and when it was confirmed by a code sent by text message.',
+        'To confirm your phone number: the number, and when it was confirmed by a code sent on WhatsApp.',
         'ID verification for bookings: you send a photo of one government photo ID. It is read automatically to check the type of ID, the name, the expiry date and that you are 18 or over, and the image is not kept after the check. Aerva stores only: the type of ID, the last 4 characters of its number, whether the name matched your profile, when it was verified, and whether it was checked automatically or by Aerva. Never the image, the full number, your date of birth or your address.',
         'If you send your ID to Aerva to check instead, the image is kept privately only until Aerva’s team has checked it, and is then deleted.',
         'If you verify through DigiLocker, you approve the sharing in DigiLocker itself. Aerva reads your name, your date of birth and the masked Aadhaar number from what you approve, checks them, and keeps only the type of ID, its last 4 digits, whether the name matched, when, and that DigiLocker was used. Your photo, your address and your full Aadhaar number are never stored.',
@@ -433,7 +433,7 @@ window.AERVA_POLICIES = {
       ]},
       { id: 'share', title: 'Who receives it', points: [
         'The other party to your booking, as needed for the stay. A host is given your name and phone number only once the booking is confirmed, and never your ID or its details.',
-        'Service providers that operate Aerva, such as payment, email, text-message, hosting, sign-in and automated checking providers (an ID you verify is read by one, and not kept by it or by Aerva).',
+        'Service providers that operate Aerva, such as payment, email, WhatsApp messaging, hosting, sign-in and automated checking providers (an ID you verify is read by one, and not kept by it or by Aerva).',
         'Authorities, where the law requires.'
       ]},
       { id: 'keep', title: 'How long', points: [
@@ -663,7 +663,7 @@ window.AERVA_POLICIES = {
       ]},
       { title: 'Verifying your details', points: [
         'Aerva may ask you to verify your name, phone and a government photo ID before a booking is confirmed. If it does, you are informed right after paying, with the deadline; if the details are not verified by then, the booking is not made and your payment is refunded in full. If you are not asked, your booking is confirmed as soon as you pay.',
-        'Verifying is three things, done once on your profile: your first and last name; your phone number, confirmed with a code sent by text message; and a government photo ID — ONE of Aadhaar, passport, driving licence or voter ID. A PAN card is not accepted as a photo ID.',
+        'Verifying is three things, done once on your profile: your first and last name; your phone number, confirmed with a code sent on WhatsApp; and a government photo ID — ONE of Aadhaar, passport, driving licence or voter ID. A PAN card is not accepted as a photo ID.',
         'The ID must be yours, in the name on your profile, not expired, and you must be 18 or over. It is checked in a few seconds. You have 5 tries a day; you can also send it to Aerva to check instead, and you are emailed the result.',
         'If DigiLocker is offered, it is the quickest way: you sign in to your own DigiLocker and approve sharing your Aadhaar, with nothing to photograph or upload. Aerva then keeps only the same few things it keeps for a photo ID — the type, the last 4 digits, whether the name matched, when, and that DigiLocker was used — and never your full Aadhaar number, your address or your photo.',
         'Once verified, you stay verified: you are not asked again, and your bookings are confirmed as soon as you pay. Changing your phone number means confirming the new number; changing your name means verifying your ID again.',
@@ -1082,7 +1082,7 @@ window.AERVA_POLICIES = {
             'Aerva may ask you to verify your details before a booking is confirmed. If it does, you are informed right after paying, with the deadline, and My Bookings shows “Waiting for your details”. If you were not asked, there is nothing to do: your booking is confirmed as soon as you pay.',
             'If you were asked: your payment was received and the dates are held for you. The booking is confirmed once your details are verified: your first and last name, your phone number (with a code we text you) and a government photo ID.',
             'Open My Bookings and complete the steps shown there before the deadline. As soon as the last one is verified, the booking is confirmed and you are emailed the confirmation.',
-            'No code by text message? Check the number on your profile, wait a minute and ask for it again. ID not accepted? Use a clear, straight photo of the whole ID — Aadhaar, passport, driving licence or voter ID, in the name on your profile — or choose “Send it to Aerva to check instead”.',
+            'No code on WhatsApp? Check that the number on your profile is right and is on WhatsApp, wait a minute and ask for it again. ID not accepted? Use a clear, straight photo of the whole ID — Aadhaar, passport, driving licence or voter ID, in the name on your profile — or choose “Send it to Aerva to check instead”.',
             'The deadline is 24 hours after you pay, or 10 AM (the property’s time) on the check-in day if that is earlier, and never less than 1 hour. If it passes, no booking is made and your payment is refunded in full to the original payment method; a coupon or Aerva credit you used is given back.'
           ]}
         ], docs: ['booking-requirements', 'payments', 'privacy'] },

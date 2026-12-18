@@ -1030,21 +1030,16 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         } else {
           otpRow.style.display = 'flex';
           otpMsgEl.style.display = 'block';
-          // otpForTesting exists ONLY because no real SMS provider is
-          // connected yet (see the backend comment) — this line is
-          // exactly what needs to be deleted the moment one is, since
-          // showing the code on-screen defeats the purpose of an OTP
-          // the second real delivery exists.
-          otpMsgEl.textContent = data.otpForTesting
-            ? `No SMS provider connected yet — your test code is ${data.otpForTesting}`
-            : 'A verification code has been sent.';
+          // The code goes by WhatsApp and is never shown on the page.
+          otpMsgEl.style.color = '';
+          otpMsgEl.textContent = `We have sent a 6-digit code on WhatsApp to ${data.sentTo || 'this number'}.`;
         }
       } catch(err){
         errorEl.textContent = 'Could not reach the server — please try again.';
         errorEl.style.display = 'block';
       }
       sendBtn.disabled = false;
-      sendBtn.textContent = 'Send verification code';
+      sendBtn.textContent = 'Send code on WhatsApp';
     });
 
     verifyBtn.addEventListener('click', async () => {
@@ -1061,7 +1056,7 @@ function visibleOnly(list){ return hiddenListingIds.size ? (list || []).filter(l
         const res = await fetch(LISTINGS_API_BASE + '/api/host-listings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + hostSessionToken },
-          body: JSON.stringify({ verifyHostPhoneOtp: { otp } })
+          body: JSON.stringify({ verifyHostPhoneOtp: { otp, countryCode: countrySelect.value, localNumber: localInput.value.trim() } })
         });
         const data = await res.json();
         if(!res.ok){

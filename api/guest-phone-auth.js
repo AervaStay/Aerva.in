@@ -1,32 +1,22 @@
 // /api/guest-phone-auth.js
-// Phone + OTP login for guests, using Twilio Verify — Twilio generates,
-// sends, expires, and rate-limits the OTP itself server-side, so this
-// file never stores or compares a code directly. That's deliberately
-// simpler and safer than rolling a custom OTP system.
+// Phone sign-in for guests, with a code sent on WhatsApp (api/_phone-otp.js;
+// owner, 10 Nov 2026: Meta's WhatsApp Cloud API directly, no Twilio, no SMS;
+// anyone not on WhatsApp signs in with their email). Aerva makes the code,
+// stores only a hash of it, and checks it itself.
 //
-//   POST { mode: 'request', phone }
-//     Triggers an SMS with a one-time code to the given phone number
-//     (E.164 format, e.g. +919876543210).
-//
-//   NOTE: every code Twilio sends costs money, per message. Confirming an
-//   account is therefore done by EMAIL instead (guest-auth.js, mode
-//   'emailOtp…'), which costs nothing — this stays only for hosts and
-//   guests who prefer to sign in with their number.
-//
+//   GET ?status=1                               — { available } for the sign-in page
+//   POST { mode: 'request', phone }             — sends a 6-digit code on WhatsApp
 //   POST { mode: 'verify', phone, code }        — sign in by phone
-//   POST { mode: 'link', phone, code }           — signed in already:
+//   POST { mode: 'link', phone, code }          — signed in already:
 //     attaches this verified number to THAT account instead of switching
 //     to another one. Every account ends up linked to a number its owner
-//     proved by OTP, which is what a host is given to reach the guest.
-//     Checks the code with Twilio. If correct, finds or creates a guest
-//     account by phone number and returns a 30-day session token — the
-//     same token type/shape as email+password login, so the existing
-//     GET /api/guest-auth session check works for phone-based logins too.
+//     proved by code, which is what a host is given to reach the guest.
+//     On 'verify' a correct code finds or creates the account for the
+//     number and returns a 30-day session token — the same token as email
+//     sign-in, so GET /api/guest-auth works for phone sign-ins too.
 //
-// Requires env vars: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
-// TWILIO_VERIFY_SERVICE_SID (a Verify Service created in the Twilio
-// console — not the same as a phone number SID), and PHONE_LOGIN_ENABLED
-// = true. Without that flag every mode is refused with a clear message.
+// On as soon as WhatsApp codes are set up (see _phone-otp.js for the Vercel
+// settings); PHONE_LOGIN_ENABLED=0 switches phone sign-in off on purpose.
 
 require('./_env'); // production vs UAT safety rails — must load first
 const { neon } = require('@neondatabase/serverless');
@@ -38,24 +28,16 @@ const { E164_PATTERN, normalizeToE164, phoneMatchSuffix } = require('./_phone-va
 
 const sql = neon(process.env.DATABASE_URL);
 
-// Phone sign-in is built but switched off until Twilio is set up (the
-// sign-in page hides it). 'true' or '1' in Vercel turns it on.
 // Same string as TERMS_VERSION in guest-auth.js and guest-login.html.
 const TERMS_VERSION = '1.0 (26 September 2026)';
-const PHONE_LOGIN_ENABLED = /^(1|true|yes|on)$/i.test(String(process.env.PHONE_LOGIN_ENABLED || ''));
+const PHONE_LOGIN_OFF = /^(0|false|no|off)$/i.test(String(process.env.PHONE_LOGIN_ENABLED || ''));
+const phoneOtp = require('./_phone-otp');
 
 const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000; // 30 days — matches email login
 
-// Twilio Verify rate-limits per DESTINATION number on its own, which
-// stops someone hammering one person's phone. What it does not stop is
-// one script requesting codes for thousands of DIFFERENT numbers — every
-// one of those is a real SMS that Aerva pays for. That's SMS pumping
-// (a.k.a. toll fraud), and the bill lands before anyone notices the
-// traffic. These caps are the actual protection; Twilio's own limits are
-// a second layer underneath, not a substitute.
-const OTP_REQUESTS_PER_IP_PER_HOUR = 10;
-const OTP_REQUESTS_PER_NUMBER_PER_HOUR = 5;
-// Verification is cheap (no SMS sent), but uncapped it's a brute-force
+// Every WhatsApp code is billed by Meta: _phone-otp.js caps codes per
+// number and per connection before anything is sent.
+// Checking a code costs nothing, but uncapped it's a brute-force
 // surface against a 6-digit code, so it gets a looser limit of its own.
 const OTP_VERIFY_FAILURES_PER_IP_PER_HOUR = 20;
 
@@ -64,10 +46,6 @@ const OTP_VERIFY_FAILURES_PER_IP_PER_HOUR = 20;
 // both shared with guest-auth.js's signup so every write to guests.phone
 // lands in one consistent format. See _phone-validation.js.
 
-function twilioAuthHeader() {
-  const creds = `${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`;
-  return 'Basic ' + Buffer.from(creds).toString('base64');
-}
 
 function safeGuest(guest) {
   return { id: guest.id, email: guest.email, name: guest.name, phone: guest.phone };
@@ -76,23 +54,23 @@ function safeGuest(guest) {
 module.exports = async (req, res) => {
   const allowedOrigin = 'https://aerva.in';
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   // Authorization: the 'link' mode is used by someone already signed in.
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') return res.status(200).end();
+  // GET ?status=1: may the sign-in page offer "Log in with phone"?
+  if (req.method === 'GET') {
+    const st = PHONE_LOGIN_OFF ? { available: false } : await phoneOtp.status(sql);
+    return res.status(200).json({ available: !!st.available, channel: 'whatsapp' });
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  // Off unless PHONE_LOGIN_ENABLED is set in Vercel: the sign-in page hides
-  // phone login, and every text message is billed, so nothing here may
-  // send one — or sign anyone in — until it is switched on on purpose.
-  if (!PHONE_LOGIN_ENABLED) {
-    return res.status(503).json({ error: 'Logging in by phone is not available. Please log in with your email instead.', phoneLoginDisabled: true });
-  }
-
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN || !process.env.TWILIO_VERIFY_SERVICE_SID) {
-    console.error('Twilio env vars not fully set — phone login cannot work.');
-    return res.status(500).json({ error: 'Phone login is not available right now. Please try email instead.' });
+  // Off until WhatsApp codes are set up (or switched off on purpose): nothing
+  // here may send a code, or sign anyone in, before then.
+  const st = PHONE_LOGIN_OFF ? { available: false } : await phoneOtp.status(sql);
+  if (!st.available) {
+    return res.status(503).json({ error: 'Logging in by phone is not available yet. Please log in with your email instead.', phoneLoginDisabled: true, emailFallback: true });
   }
 
   const { mode, phone, code } = req.body || {};
@@ -100,8 +78,7 @@ module.exports = async (req, res) => {
 
   // Accept whatever the person typed and normalize it, rather than
   // rejecting anything that isn't already perfect E.164 — "098765 43210"
-  // and "+91 98765-43210" are the same number, and Twilio only ever sees
-  // the canonical form.
+  // and "+91 98765-43210" are the same number.
   const cleanPhone = normalizeToE164(phone);
   if (!cleanPhone || !E164_PATTERN.test(cleanPhone)) {
     return res.status(400).json({ error: 'Please enter your phone number with its country code, like +919876543210.' });
@@ -109,73 +86,25 @@ module.exports = async (req, res) => {
 
   // ---- Request an OTP ----
   if (mode === 'request') {
-    // Checked BEFORE the Twilio call — the whole point is to not send
-    // (and not pay for) the message in the first place. countRecentAttempts
-    // fails open on a database error, which is the right trade here: a
-    // broken rate-limit check shouldn't lock every real guest out of
-    // logging in.
-    const requestsByIp = await countRecentAttempts(sql, {
-      action: 'guest_phone_otp_requested', windowMinutes: 60, byIp: clientIp, onlyFailures: false
-    });
-    if (requestsByIp >= OTP_REQUESTS_PER_IP_PER_HOUR) {
-      await logAudit(sql, {
-        action: 'guest_phone_otp_blocked', success: false, actorType: 'guest', actorIdentifier: cleanPhone,
-        metadata: { reason: 'ip_rate_limited', ip: clientIp }
-      });
-      return res.status(429).json({ error: 'Too many codes requested from this connection. Please try again later.' });
-    }
-
-    const requestsByNumber = await countRecentAttempts(sql, {
-      action: 'guest_phone_otp_requested', windowMinutes: 60, byActor: cleanPhone, onlyFailures: false
-    });
-    if (requestsByNumber >= OTP_REQUESTS_PER_NUMBER_PER_HOUR) {
-      await logAudit(sql, {
-        action: 'guest_phone_otp_blocked', success: false, actorType: 'guest', actorIdentifier: cleanPhone,
-        metadata: { reason: 'number_rate_limited', ip: clientIp }
-      });
-      return res.status(429).json({ error: 'Too many codes requested for this number. Please try again later.' });
-    }
-
+    // _phone-otp.js caps codes per number and per connection before any
+    // message is paid for, and stores only a hash of the code.
     try {
-      const verifyRes = await fetch(
-        `https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/Verifications`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': twilioAuthHeader(),
-            'Content-Type': 'application/x-www-form-urlencoded'
-          },
-          body: new URLSearchParams({ To: cleanPhone, Channel: 'sms' })
-        }
-      );
-
-      if (!verifyRes.ok) {
-        let detail;
-        try { detail = await verifyRes.json(); } catch { detail = { message: verifyRes.statusText }; }
-        console.error('Twilio Verify (start) failed:', verifyRes.status, detail);
-        await logAudit(sql, {
-          action: 'guest_phone_otp_requested', success: false, actorType: 'guest', actorIdentifier: cleanPhone,
-          metadata: { reason: 'twilio_error', status: verifyRes.status, ip: clientIp }
-        });
-        // A 4xx here is almost always an invalid/unreachable number.
-        if (verifyRes.status >= 400 && verifyRes.status < 500) {
-          return res.status(400).json({ error: "That phone number couldn't be reached. Please double check it." });
-        }
-        return res.status(500).json({ error: 'Could not send the code right now. Please try again shortly.' });
-      }
-
+      const out = await phoneOtp.sendCode(sql, { phone: cleanPhone, purpose: 'guest', ip: clientIp, actor: 'phone_sign_in' });
       await logAudit(sql, {
         action: 'guest_phone_otp_requested', success: true, actorType: 'guest', actorIdentifier: cleanPhone,
-        metadata: { ip: clientIp }
+        metadata: { ip: clientIp, channel: 'whatsapp' }
       });
-      return res.status(200).json({ success: true });
+      return res.status(200).json({ success: true, channel: 'whatsapp', resendAfterSeconds: out.resendAfterSeconds, expiresInMinutes: out.expiresInMinutes });
     } catch (err) {
+      if (err.isUserFacing) {
+        return res.status(err.status || 400).json({ error: err.message, emailFallback: !!err.emailFallback, notOnWhatsApp: !!err.notOnWhatsApp, waitSeconds: err.waitSeconds || undefined });
+      }
       console.error('guest-phone-auth (request) error:', err);
       await logAudit(sql, {
         action: 'guest_phone_otp_requested', success: false, actorType: 'guest', actorIdentifier: cleanPhone,
         metadata: { reason: 'server_error', ip: clientIp }
       });
-      return res.status(500).json({ error: 'Could not send the code right now. Please try again shortly.' });
+      return res.status(500).json({ error: 'Could not send the code right now. Please try again shortly, or log in with your email.', emailFallback: true });
     }
   }
 
@@ -187,8 +116,8 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Please enter the code you received.' });
     }
 
-    // A 6-digit code is only 10^6 possibilities; Twilio expires codes and
-    // caps checks per verification, but nothing there stops one IP
+    // A 6-digit code is only 10^6 possibilities; each code allows 5 guesses
+    // (_phone-otp.js), but nothing there stops one IP
     // grinding away across many numbers at once.
     const failedVerifies = await countRecentAttempts(sql, {
       action: 'guest_phone_otp_verified', windowMinutes: 60, byIp: clientIp, onlyFailures: true
@@ -202,27 +131,13 @@ module.exports = async (req, res) => {
     }
 
     try {
-      const checkRes = await fetch(
-        `https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': twilioAuthHeader(),
-            'Content-Type': 'application/x-www-form-urlencoded'
-          },
-          body: new URLSearchParams({ To: cleanPhone, Code: code.trim() })
-        }
-      );
-
-      const checkData = await checkRes.json().catch(() => null);
-
-      if (!checkRes.ok || !checkData || checkData.status !== 'approved') {
-        console.error('Twilio Verify (check) not approved:', checkRes.status, checkData);
+      const check = await phoneOtp.checkCode(sql, { phone: cleanPhone, purpose: 'guest', code });
+      if (!check.ok) {
         await logAudit(sql, {
           action: 'guest_phone_otp_verified', success: false, actorType: 'guest', actorIdentifier: cleanPhone,
           metadata: { reason: 'code_rejected', ip: clientIp }
         });
-        return res.status(401).json({ error: 'That code is incorrect or has expired. Please request a new one.' });
+        return res.status(check.status || 401).json({ error: check.error });
       }
 
       // Who holds this number now, and did they prove it? A number that was
@@ -257,7 +172,7 @@ module.exports = async (req, res) => {
         try { await sql`UPDATE guests SET phone_verified = true WHERE id = ${id}`; }
         catch (err) { require('./_not-migrated').skipIfMissing(err, 'phone sign-in session bookkeeping'); }
         // The same proof a booking needs (_guest-verify.js): the number on
-        // the account, confirmed by SMS code, with when.
+        // the account, confirmed by a WhatsApp code, with when.
         await require('./_guest-verify').markPhoneProved(sql, null, id);
       };
 

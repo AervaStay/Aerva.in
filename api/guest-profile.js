@@ -2058,8 +2058,8 @@ module.exports = async (req, res) => {
         if (taken.length) {
           // "Log in with it instead" used to be the whole answer, which
           // asked for something the product does not currently offer:
-          // phone login is built but switched off until Twilio is set up
-          // (PHONE_LOGIN_ENABLED in guest-login.html). So the person was
+          // phone login is off until WhatsApp codes are set up
+          // (guest-phone-auth.js ?status=1). So the person was
           // told to do a thing with no button and no way to do it.
           // Owner, 21 Nov 2026: "provide login option there as well".
           // signIn tells the pop-up to show a Log in button to the normal

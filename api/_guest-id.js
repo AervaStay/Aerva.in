@@ -15,7 +15,7 @@
 //
 //   A booking is only confirmed once the guest's details are submitted and
 //   verified — a VERIFIED PROFILE: first and last name saved, the phone
-//   confirmed with an SMS code (Twilio Verify; guests.phone_verified_at for
+//   confirmed with a WhatsApp code (_phone-otp.js; guests.phone_verified_at for
 //   that number, cleared when the number changes), and a government photo
 //   ID verified (Aadhaar, passport, driving licence or voter ID; read in
 //   memory and never stored — only the type, the last 4 characters, the

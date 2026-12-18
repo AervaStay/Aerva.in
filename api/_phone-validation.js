@@ -32,7 +32,7 @@ function findCountryRule(countryCode) {
 
 // E.164: a leading +, then 8-15 digits, first digit 1-9. This is the
 // storage format for guests.phone (see schema.sql's comment on that
-// column) and the format Twilio Verify expects.
+// column) and the format WhatsApp codes are sent to.
 const E164_PATTERN = /^\+[1-9]\d{7,14}$/;
 
 // The default assumed when someone types a bare local number with no
