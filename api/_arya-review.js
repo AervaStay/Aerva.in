@@ -49,14 +49,14 @@ const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 // What changed, in the host's words.
 function diff(a, b) {
   const kinds = [], bits = [];
-  if (a.price !== b.price && b.price) { kinds.push('price'); bits.push(`price ${inr(a.price)} → ${inr(b.price)}`); }
-  if (a.discount !== b.discount) { kinds.push('discount'); bits.push(b.discount ? 'stay discount changed' : 'stay discount removed'); }
+  if (a.price !== b.price && b.price) { kinds.push('price'); bits.push(`changed the price from ${inr(a.price)} to ${inr(b.price)}`); }
+  if (a.discount !== b.discount) { kinds.push('discount'); bits.push(b.discount ? 'changed the stay discount' : 'removed the stay discount'); }
   const added = b.offers.filter(o => !a.offers.includes(o)), gone = a.offers.filter(o => !b.offers.includes(o));
   if (added.length) { kinds.push('offer'); bits.push('added ' + added.map(o => b.offerNames[o] || 'an offer').join(', ')); }
   if (gone.length && !added.length) { kinds.push('offer'); bits.push(`ended ${gone.length} offer${gone.length === 1 ? '' : 's'}`); }
   if (!a.cover && b.cover) { kinds.push('photos'); bits.push('chose a cover photo'); }
   else if (a.cover && b.cover === false) { /* cover removed: not a suggestion of ours */ }
-  if (b.photos > a.photos) { kinds.push('photos'); bits.push(`photos ${a.photos} → ${b.photos}`); }
+  if (b.photos > a.photos) { kinds.push('photos'); bits.push(`added photos (${a.photos} → ${b.photos})`); }
   const newDetails = b.details.filter(d => !a.details.includes(d));
   if (newDetails.length || b.description > a.description + 40) { kinds.push('details'); bits.push('filled in missing details'); }
   return { kinds: [...new Set(kinds)], summary: bits.join('; ') };
